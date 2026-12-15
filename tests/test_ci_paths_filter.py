@@ -64,6 +64,7 @@ LOAD_BEARING = [
     "tasks/uat-plan.md",
     "tasks/lab-test-runbook.md",
     "tools/regression.md",
+    "tools/parser_check.md",
     "tools/specificity.md",
     "tools/coverage_snapshot.md",
     "pyproject.toml",
