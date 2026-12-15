@@ -57,6 +57,12 @@ Claims that have not been validated against a live vendor build or a real host a
 - The web installer checks the locked Node engine range. The sample cache evicts
   one least recently used entry at capacity.
 
+### Keep regression requirements and measured field counts intact
+
+- The [regression runner](tools/regression.md#compare-with-a-reviewed-run)
+  rejects duplicate YAML keys and incomplete field baselines. JSON and
+  JUnit identify per-field row count changes even if totals stay constant.
+
 ### Compare offline suites with reviewed results
 
 - The [regression runner](tools/regression.md#compare-with-a-reviewed-run)
