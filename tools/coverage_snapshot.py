@@ -324,9 +324,11 @@ def snapshot(
     days: int,
     pilot: Path | None = None,
     current_scope: Path | None = None,
+    *,
+    details: bool = False,
 ) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
-    records, invalid = inventory(root, catalog, vendor, now, days)
+    records, invalid = inventory(root, catalog, vendor, now, days, details=details)
     orch = Orchestrator(catalog, Settings(vendor=vendor))
     scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id("SCEN-005")
     plan = compose(

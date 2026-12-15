@@ -1,0 +1,185 @@
+# Copyright 2026 Imran Hafeez (RZA)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Check local plan and receipt readiness, expiration and optional independent pilot evidence."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+from typing import Any
+
+from replicant.config.settings import VENDORS
+from replicant.core.models import load_catalog
+from replicant.resources import TECHNIQUE_CATALOG
+from tools.attack_gaps import ACTIONS, _priority
+from tools.coverage_snapshot import snapshot
+
+DAY = 86400
+
+
+def latest(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
+    """A later stale observation needs investigation before reusing an older pass."""
+    if not rows:
+        return dict(status="not_run")
+
+    # At equal completion times prefer a verified failure, then stale evidence, then a pass.
+    def rank(row: dict[str, Any]) -> tuple[int, int, str]:
+        priority = 1 if row["stale"] else (0 if row[key] == "pass" else 2)
+        return row["ended"], priority, row["run"]
+
+    row = max(rows, key=rank)
+    result = dict(run=row["run"], ended=row["ended"], status=row[key])
+    if row["stale"]:
+        result.update(status="stale", reasons=row["stale"])
+        if row.get("reason"):
+            result["reason"] = row["reason"]
+    return result
+
+
+def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
+    catalog = load_catalog(TECHNIQUE_CATALOG)
+    ids = {t.id for t in catalog.techniques}
+    selected = set(args.technique) or ids
+    if (
+        args.warn_days < 0
+        or args.seed < 0
+        or selected - ids
+        or (args.pilot and "REP-001" not in selected)
+    ):
+        raise ValueError("invalid scope")
+    data = snapshot(
+        args.directory,
+        args.vendor,
+        now,
+        args.max_days,
+        args.pilot,
+        args.current_scope,
+        details=True,
+    )
+    groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    outside = 0
+    for row in data["runs"]:
+        if (
+            row["technique"] not in selected
+            or row["seed"] != args.seed
+            or row["intensity"] != args.intensity
+            or row["transport"] not in ("none", args.transport)
+            or row["reason"] == "nonstandard validation settings"
+        ):
+            outside += 1
+            continue
+        groups[row["technique"]].append(row)
+
+    deadlines: list[int] = []
+
+    def date_measurement(measurement: dict[str, Any]) -> None:
+        if "ended" not in measurement or measurement.get("status") == "stale":
+            return
+        # Coverage includes the final whole second of the age limit.
+        expires = measurement["ended"] + args.max_days * DAY + 1
+        measurement.update(expires_at=expires, expiring=expires <= now + args.warn_days * DAY)
+        deadlines.append(expires)
+
+    entries: list[dict[str, Any]] = []
+    for technique in catalog.techniques:
+        if technique.id not in selected:
+            continue
+        rows = groups[technique.id]
+        plan = latest(rows, "generated")
+        receipt = latest([r for r in rows if r["tier"] == "ingest"], "received")
+        date_measurement(plan)
+        date_measurement(receipt)
+        status = _priority(plan["status"], receipt["status"])
+        action = ACTIONS[status]
+        if status == "current" and (plan["expiring"] or receipt["expiring"]):
+            status = "expiring"
+            action = "repeat checks before expiration"
+        entries.append(
+            dict(
+                technique=technique.id,
+                status=status,
+                plan=plan,
+                receipt=receipt,
+                action=action,
+                transferability=technique.transferability,
+                limitation=technique.transferability_note,
+            )
+        )
+    order = ["failed", "stale", "missing_plan", "missing_receipt", "expiring", "current"]
+    entries.sort(key=lambda e: (order.index(e["status"]), e["technique"]))
+    # A private pair is a different experiment with fixed controls and duration.
+    pilot = {
+        k: v for k, v in data["pilot"].items() if k in {"parsed", "alerted", "ended", "reason"}
+    }
+    date_measurement(pilot)
+    verdict = "current"
+    if any(e["status"] != "current" for e in entries) or (
+        args.pilot
+        and (pilot["parsed"] != "pass" or pilot["alerted"] != "pass" or pilot["expiring"])
+    ):
+        verdict = "action_required"
+    if data["invalid"] or "inconclusive" in (pilot["parsed"], pilot["alerted"]):
+        verdict = "inconclusive"
+    return dict(
+        schema="replicant-scorecard-1",
+        as_of=now,
+        max_days=args.max_days,
+        warn_days=args.warn_days,
+        seed=args.seed,
+        vendor=args.vendor,
+        intensity=args.intensity,
+        transport=args.transport,
+        scope="Local checks and optional separate FortiGate REP-001 pair",
+        local_detection="not_run",
+        pilot=pilot,
+        next_expiry=min(deadlines, default=None),
+        verdict=verdict,
+        totals=Counter(e["status"] for e in entries),
+        entries=entries,
+        outside_scope=outside,
+        invalid=data["invalid"],
+    )
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("directory", type=Path)
+    cli.add_argument("--technique", action="append", default=[], help="Repeat to limit catalog IDs")
+    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
+    cli.add_argument("--transport", choices=("tcp", "udp"), default="tcp")
+    cli.add_argument("--seed", type=int, default=1337)
+    cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
+    cli.add_argument("--max-days", type=int, default=30)
+    cli.add_argument(
+        "--warn-days", type=int, default=0, help="Flag checks expiring within this many days"
+    )
+    cli.add_argument("--pilot", type=Path)
+    cli.add_argument("--current-scope", type=Path)
+    try:
+        report = scorecard(cli.parse_args(), int(time.time()))
+    except (ValueError, KeyError, TypeError, OSError, OverflowError, ImportError, AttributeError):
+        report = dict(
+            verdict="inconclusive",
+            local_detection="not_run",
+            reason="Check the evidence directory, preset, ages and pilot scope.",
+        )
+    print(json.dumps(report, indent=2))
+    return {"current": 0, "action_required": 1, "inconclusive": 2}[report["verdict"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -395,6 +395,7 @@ Use a new output directory for each run. Keep lab data outside the repository.
 | Did a plan, field or local receipt check regress? | [Run a regression suite](tools/regression.md) | Case differences, JSON, JUnit and evidence packs |
 | Does a candidate rule also alert on scheduled services? | [Score the synthetic benchmark](tools/specificity.md) | Misses, repeat alerts, false alerts by role, latency and optional limits |
 | Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, field gaps, scenario joins and a [targeted refresh plan](tools/coverage_snapshot.md#plan-a-targeted-refresh) |
+| Which checks expire first? | [Build an evidence scorecard](tools/scorecard.md) | Plan and loopback deadlines, optional advance warnings and a separate private pilot result |
 | What does a completed lab test establish? | [Review private REP-001 exports](docs/detection-specs/pilot-review.md) | Receipt, parsing, rule outcome and delay for a specific pair |
 
 For an [offline REP-001 release review](tools/release_readiness.md), combine

@@ -100,6 +100,10 @@ It can contain owner, rule, revision and run IDs. Neither the pilot inputs
 nor the snapshot is signed. The owner must confirm provenance and query
 completeness. Never substitute the numerical fixture for a lab export.
 
+For automatic checks against original packs, [generate a scorecard](scorecard.md).
+It reports the earliest expiration across selected local checks and any
+requested private pilot. It can flag a deadline before evidence goes stale.
+
 ## Plan a targeted refresh
 
 From a source checkout, point the planner at the directory containing the
