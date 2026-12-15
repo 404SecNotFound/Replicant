@@ -9,7 +9,8 @@ python -m tools.regression --catalog --out out/all-low
 ```
 
 The [example suite](regression.yaml) covers three vendor profiles on local TCP
-and a grouped plan expectation. Copy it to define a different matrix. Each
+and plan checks for grouped ports, login paths and VPN history. Copy it to
+define a different matrix. Each
 case needs a unique ID, technique, vendor, intensity, seed and tier. Only
 `plan` and `ingest` are accepted. Each case includes both streams where the
 catalog supports them. There is no destination or live profile option.

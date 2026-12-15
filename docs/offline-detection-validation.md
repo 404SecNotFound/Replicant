@@ -65,6 +65,28 @@ replicant validate show REP-005 --json
 replicant validate REP-005 --tier plan --intensity high --json
 ```
 
+### History and correlation checks
+
+The following comparisons use both streams of the generated preset. Inspect the
+`control-separated` check for the observed values or the first broken join.
+
+| Case | Positive behavior | Benign comparison |
+|---|---|---|
+| REP-005 | Bulk transfer after three low-volume buckets for this host | Matching current transfer after three high-volume buckets |
+| REP-013 | Each generation starts from accepted destinations in the preceding generation | Stable source set on the same port |
+| REP-014 | Small symmetric exchanges within distinct sessions | Matching share cadence with more variable outbound bytes |
+| REP-016 | Distinct failing names at the preset NXDOMAIN ratio | Up to five recurring failed names on the same source |
+| REP-018 | VPN address joins successive logins and flows, with the preset identity switch | One administrator and one source |
+| REP-019 | More than two destination and port combinations per source | At most two per source, with the same gap bounds |
+| REP-022 | Ordered IPS stages on one endpoint pair, allowing a final direction reversal | Matched alerts in reverse stage order on another pair |
+| REP-043 | Alert, accepted continuation and later egress on each victim | Broken victim join and reversed order |
+| REP-046 | Fresh address on a network new to that user | Fresh address on a rarely used network already in that user's history |
+
+REP-008, REP-017 and REP-020 embed their history in the positive stream. Their
+checks cover per-host destination novelty, the resolver-to-HTTPS switch and the
+pause before paired known and new FQDN queries. Standalone control dimensions
+remain `not_run`. These checks establish neither encrypted content nor domain age.
+
 ## Tier 1 ingestion
 
 The emitter sends marked CEF to a private local receiver. The receiver streams
@@ -153,7 +175,8 @@ Replay regenerates the plan without opening a collector. It compares parameters,
 event count and canonical event digest. Recipe 1.1 also checks each of the other
 seven files against its SHA-256 digest. Run replay on the unpacked directory.
 The recipe also fingerprints the resolved technique, contract and available
-engine, renderer, serializer, parser and evaluator source files. A changed
+engine, renderer, serializer, parser and evaluator source files, including the
+relationship checks. A changed
 component or a changed or missing artifact returns exit code 1 even if plan
 reproduction passes. A source change can be cosmetic, so review the diff. Older recipes report artifact integrity as unknown. These hashes detect
 changes relative to the stored recipe. The recipe is unsigned, so retain a trusted

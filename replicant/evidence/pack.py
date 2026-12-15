@@ -65,7 +65,7 @@ def component_digests(
 
     from replicant.cef import serializer
     from replicant.scenario import engine
-    from replicant.validation import evaluator
+    from replicant.validation import evaluator, relationships
     from replicant.validation.sources import file as parser
 
     result: dict[str, str] = {}
@@ -78,6 +78,7 @@ def component_digests(
         ("parser", parser),
         ("engine", engine),
         ("evaluator", evaluator),
+        ("relationships", relationships),
     ):
         if module.__file__ and Path(module.__file__).is_file():
             result[name] = file_digest(Path(module.__file__))
