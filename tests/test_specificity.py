@@ -78,7 +78,10 @@ def test_latency_repeats_and_window_boundaries(sample):
             )
         )
     repeated = alerts[0].model_copy(update=dict(alert_id="again", fired_at=END - 1))
-    warmup = export.alerts[0].model_copy(update=dict(alert_id="warm", fired_at=START - 1))
+    # The first exported alert can belong to an entity that appears only after warm-up.
+    seen = {(e.src, e.dst, e.dpt) for e in export.events if e.eventtime < START}
+    active = next(a for a in export.alerts if a.key in seen)
+    warmup = active.model_copy(update=dict(alert_id="warm", fired_at=START - 1))
     metrics = score(truth, export.model_copy(update=dict(alerts=[warmup, repeated, *alerts])))
     assert metrics["seconds_from_eighth_callback"] == dict(n=12, p50=5, p95=11)
     assert metrics["repeat_alerts"] == metrics["warmup_alerts_excluded"] == 1
