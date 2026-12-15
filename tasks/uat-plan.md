@@ -1,7 +1,7 @@
 # Replicant — User Acceptance Test (UAT) Plan
 
 Owner (QA lead): Claude Code (automated suites) + DJR/RZA (manual suites)
-Status: **Revision 6**. Round 1 automated scope executed and signed **GO**, with
+Status: **Revision 7**. Round 1 automated scope executed and signed **GO**, with
 manual Suites C/D still open; Round 2 (Phase 4
 scenarios + Linux installer) executed to **CONDITIONAL GO**, with manual and
 unprivileged-host cases still open; Round 3 (live SIEM
@@ -34,18 +34,20 @@ Authored: 2026-07-19 · Revised: 2026-12-15
   control selection and timing. Record the exact revision under test with the
   private results. Prior execution records and manual outcomes are unchanged.
 
+- **r7 (2026-12-15)** aligns the quality gates and Linux installer cases
+  with CI. It separates the reported raw receipt from the pending paired
+  detection review. The execution log and previous verdicts are unchanged.
+
 ## 1. Purpose & scope
 
 Validate that Replicant meets its stated requirements and non-negotiable safety rules across **every surface and every claim** before it is treated as production-ready. Round 1 was the quality gate on Phases 1, 1.5, 2, and 3. Round 2 extends that gate over Phase 4 scenario composition and the Linux install script, neither of which existed when this plan was first written. Round 4 adds focused regression criteria for the changed browser trust boundary and vendor identity controls; it does not alter the earlier verdicts.
 
-**Product under test:** Round 4 targets PR #101 on
-`codex/validation-trust-foundations`; pin the merge commit in the execution
-record before running it. Round 3 targets `main` @ `f9894dc` (v0.3.1 plus the
-light theme and screenshot work). Round 2 was authored against `main` @
-`0af51f7` (PR #8 merge); Round 1 ran against `main` @ `8fe3d31`. The delta into
-Round 3 is the v0.2.0 catalog expansion (11 → 24 techniques), the web UI access
-and navigation work, multi-vendor `[Unverified]` references, the v0.3.1
-packaging fix, and the light theme.
+**Record the exact commit for each new run.** The
+current lab procedure requires per-control counts and the current marker
+and timing behavior. Round 3 was originally written against `f9894dc`.
+Use a checkout that supports the [lab runbook](lab-test-runbook.md) for
+new evidence. Round 4 targets PR #101 or its merge commit. The execution
+log records the revisions actually tested in earlier rounds.
 
 **In scope — Round 1 (executed)**
 - 11 techniques (REP-001..REP-011), each with a unique `ndr_uc`.
@@ -63,7 +65,7 @@ packaging fix, and the light theme.
 - `scripts/install.sh` on a real Linux host: flags, consent and sudo scope, the distribution package mappings, and the self-verification step.
 - The use-case detail panel shipped in PR #6, to the extent Suite D touches it.
 
-**In scope — Round 3 (new)**
+**In scope — Round 3 (pending)**
 - **Live ingestion into a real LogRhythm deployment.** Every transport test in Rounds 1 and 2 used a loopback receiver, so nothing in this plan has ever proved that a real SIEM identifies the log source, parses the CEF, or fires on it.
 - Live event time with the default and `--anchor now`, plus a separate explicitly historical warning case.
 - MPE parsing fidelity against the field-mapping table in `docs/fortigate-cef-reference.md`, which is the oracle for what each field is supposed to become.
@@ -95,7 +97,17 @@ packaging fix, and the light theme.
 
 ## 2. Environment & entry criteria
 
-Historical setup used before the Round 1/2 Suite A/B execution:
+For a new automated run use a clean checkout, an isolated Python environment
+and the [CI workflow](../.github/workflows/ci.yml) for the supported matrix.
+Record `git rev-parse HEAD`, Python and Node versions, and the actual
+results for each gate. Install the development dependencies with
+`python -m pip install -e ".[dev]"` and `(cd webui && npm ci)` before
+running CORE-10, CORE-11, WEB-00 and INST-00. The Python suite needs
+local loopback sockets. Keep lab files outside the checkout.
+
+<details>
+<summary>Historical setup for Rounds 1 and 2</summary>
+
 
 ```bash
 git checkout main && git pull                 # UAT the shipping product
@@ -108,7 +120,7 @@ mkdir -p out                                   # Suite F writes scenario CEF to 
 **Historical Round 1/2 entry criteria**
 
 These criteria applied to their recorded execution. They are not prerequisites
-for Round 4, which targets the open validation branch below.
+for a new execution.
 
 - [ ] On `main` @ `0af51f7`, clean working tree.
 - [ ] `.venv` tools runnable: pytest 9.1.1, black, ruff, mypy, Python 3.12.13. Record the exact versions at execution time.
@@ -117,25 +129,25 @@ for Round 4, which targets the open validation branch below.
 - [ ] `manifests/` snapshotted or emptied before Suite F, so CHAIN-03 can prove `scenario show` writes nothing.
 - [ ] **No other session or process holds the working tree during Suite F.** CHAIN-03 and CHAIN-11 assert that nothing was written; a concurrent edit inside the measurement window produces a false FAIL. This happened during the 2026-07-21 run (see OBS-D).
 
-**Round 4 entry criteria (current)**
+</details>
 
-- [ ] PR #101 or its merge commit is checked out and recorded; do not use the
-  historical Round 1 to 3 commit pins above for WEB-07..15 or UI-07..08.
+**Round 4 entry criteria**
+
+- [ ] Check out and record PR #101 or its merge commit for WEB-07..15 and UI-07..08.
 - [ ] For UI-08, ports 8000 and 5173 are free, the backend is loopback-bound with
   the terminal enabled, and browser developer tools are open before navigation.
 - [ ] Record automated results and manual results separately. Passing pytest or
   Vitest is not evidence that the live Vite browser flow was driven.
 
-**Suite G entry criteria (installer — additional, and currently unmet)**
-- [ ] A disposable Linux VM with sudo and network access. Suite G changes system packages, so it must not run on a host anyone cares about.
-- [ ] At minimum one host from each group: a distro shipping Python ≥ 3.11 (Debian 12, Ubuntu 24.04, Fedora) and one shipping < 3.11 (Ubuntu 22.04, RHEL/Rocky 9). The second group is what confirms or clears DEF-004.
-- [ ] Ability to snapshot and roll back the VM between cases. INST-06/07/11/17 deliberately leave the host in a changed or failed state.
-- [ ] **Status 2026-07-21: NOT MET.** No Linux host is available. Every Suite G case except INST-03 and INST-04 is BLOCKED. `scripts/install.sh` has never been executed on Linux.
-- **Later correction, 2026-07-21:** the preceding entry criterion records the
-  state before execution. Suite G was subsequently exercised in Debian 12,
-  Rocky 9, and Ubuntu 22.04 containers and reached 18/20; the interactive
-  consent, no-TTY refusal, and unprivileged `sudo` path remain open. See the
-  execution record and Round 2 verdict below.
+**Suite G entry criteria**
+
+- [ ] Use disposable, clean Linux environments for the distribution cases
+  in Suite G. Record the image, package sources, flags, package counts
+  before and after, and exit code. Discard the environment after each case.
+- [ ] For interactive consent and privilege checks use a disposable host
+  with an unprivileged login and a terminal. Keep a rollback point.
+- The Round 2 record reports 18 of 20 cases passed, including the container runs. INST-11, INST-12
+  and the unprivileged part of INST-13 remain open.
 
 **Suite H entry criteria (live SIEM — additional)**
 - [ ] A LogRhythm deployment DJR controls and is authorised to send test data into. Suite H writes synthetic events into a real log store; they are indistinguishable from production data to anyone who did not run the test, so the destination must be a lab, not a customer or a shared production estate.
@@ -170,21 +182,21 @@ for Round 4, which targets the open validation branch below.
 | FR-14 | Vite preserves the browser-facing Host through bootstrap, API, and WebSocket proxying so the backend Origin comparison remains valid | WEB-12, UI-08 | Both |
 | FR-15 | All 31 techniques have machine-readable offline validation contracts; Tier 0 evaluates plans without I/O and Tier 1 observes loopback UDP/TCP delivery and parseability without claiming a rule alert | CORE-13, CORE-14, WEB-16 | Claude |
 | FR-16 | Every validation writes a bounded eight-file evidence pack and a replay recipe that reproduces the canonical event-plan bytes | CORE-15 | Claude |
-| IN-1 | Installer fails closed and names the failing step on every error path (install design §7, exit codes §9) | INST-01, INST-02, INST-04, INST-17..19 | DJR |
+| IN-1 | Installer fails closed with a diagnostic. Unexpected command failures identify the step (install design §7, exit codes §9). | INST-01, INST-02, INST-04, INST-17..19 | DJR |
 | IN-2 | `sudo` used solely for package installs; consent explicit; declining leaves the host unchanged (§6) | INST-11, INST-12, INST-13 | DJR |
 | IN-3 | Documented flags behave as documented; `--dry-run` changes nothing (§5) | INST-03, INST-05, INST-08..10 | DJR |
-| IN-4 | Distro package mappings actually reach Python ≥ 3.11 and Node ≥ 18 — **known gap, see DEF-004** | INST-06, INST-07 | DJR |
+| IN-4 | Resolve Python ≥ 3.11 and, for web builds, Node `20.19+ within 20.x or >=22.12.0`. Refuse unsupported prerequisites before package installation. | INST-05..07 | DJR |
 | IN-5 | Verification proves a working install without leaving loopback or the repository (§6) | INST-14, INST-15, INST-16 | DJR |
 | LR-1 | A real collector receives what Replicant sends, over the chosen transport, with no loss at the tested rate (blueprint: syslog to a SIEM, LogRhythm first) | SIEM-01, SIEM-07, SIEM-13 | DJR |
 | LR-2 | A live SIEM identifies the log source and applies the intended vendor MPE policy without hand-tuning the parser | SIEM-02, SIEM-03 | DJR |
-| LR-3 | Parsed fields match the vendor reference's field-mapping table; the `[Unverified]` signature IDs resolve or are corrected | SIEM-04, SIEM-10, SIEM-14 | DJR |
+| LR-3 | Compare parsed fields with the reference mapping and record each signature classification. Device fidelity requires independent evidence. | SIEM-04, SIEM-10, SIEM-14 | DJR |
 | LR-4 | Event time reaching the SIEM is correct for a live send (`--anchor now`), and a stale anchor warns before emitting (`STALE_ANCHOR_DAYS = 2`) | SIEM-05, SIEM-06 | DJR |
 | LR-5 | Live sends respect the eps cap and do not overrun the collector (safety 4, on real infrastructure rather than loopback) | SIEM-07 | DJR |
 | LR-6 | The targeted detection fires on the malicious pattern **and does not fire on the benign baseline** | SIEM-08, SIEM-09 | DJR |
-| QG-1 | Full test suite green; the count is recorded per round, not fixed (Round 1: 179, Round 2: 235, Round 3: 526 Python + 89 frontend) | CORE-10 | Claude |
+| QG-1 | Run both full suites on the commit under review and record the observed totals and any skips | CORE-10 | Claude |
 | QG-2 | black / ruff / mypy clean | CORE-11 | Claude |
 | QG-3 | Frontend builds | WEB-00 | Claude |
-| QG-4 | `shellcheck scripts/install.sh` clean | INST-00 | Claude |
+| QG-4 | Check both shell scripts with the ShellCheck version pinned in CI and verify Bash syntax | INST-00 | Claude |
 
 ## 4. Suite A — Automated core & CLI (Claude-driven)
 
@@ -201,8 +213,8 @@ Each case: run the command, capture output, record PASS/FAIL + evidence. Actual/
 | CORE-07 | SR-1 | Fail closed when send requested but no collector | `replicant run REP-001` with no `--host`/`--profile` and no `--to-file`/`--no-send` | Raises fail-closed RuntimeError; nothing emitted | |
 | CORE-08 | SR-4 | eps cap honored / `--rate` semantics | `pytest tests/test_safety_constraints.py tests/test_plan_pacing.py tests/test_cli_pacing.py tests/test_web_pacing.py -k 'rate or eps_cap or non_sending'` | Collector-bound gaps respect the effective ceiling; direct, scenario, CLI, and API overrides above the configured cap are rejected; file-only and dry runs are unthrottled and record `rate=null` | |
 | CORE-09 | FR-5 | CLI headless parity for a full run | `replicant run REP-007 --intensity high --seed 7 --to-file <f> --no-send` | Produces expected line volume; same as menu path would | |
-| CORE-10 | QG-1 | Full suite green | `pytest` (note: the repo sets `addopts = "-q"`; do not pass `-q` again or `-qq` suppresses the summary line) | Suite passes and the actual count is recorded for this execution; no historical count is used as a gate | |
-| CORE-11 | QG-2 | Lint/format/type clean | `black --check .`; `ruff check .`; `mypy replicant` | All clean | |
+| CORE-10 | QG-1 | Full Python and frontend suites | `pytest` and `(cd webui && npm test)` | Both pass. Record each summary separately. Pytest already uses `-q`, so adding it again hides the summary. | |
+| CORE-11 | QG-2 | Format, lint and type checks | `black --check replicant tests tools experiments/typesafe/run.py`, `ruff check replicant tests tools experiments/typesafe/run.py` and `mypy replicant tools experiments/typesafe/run.py` | All pass | |
 | CORE-12 | SR-5 | Write-ahead manifest lifecycle and failure evidence | `pytest tests/test_manifest_write_ahead.py tests/test_manifest_naming.py` | A durable `running` record precedes output; checkpoints preserve exact rendered progress; done, stopped, and error states finalize the same path; preflight failure emits nothing; same-second runs have distinct timestamp-and-token paths; a scenario emission error writes no advisory | |
 | CORE-13 | FR-15 | Contract and negative-control matrix | `pytest tests/test_validation_contracts.py tests/test_remaining_controls.py tests/test_controls.py` | Exactly 31 contracts load; all 93 presets (31 techniques x 3 intensities) pass Tier 0 without truncation; REP-002/003/005/010 controls preserve irrelevant distributions and separate on the intended axis across every intensity and five seeds; REP-011 is explicitly unsupported | |
 | CORE-14 | FR-15 | Real Tier 1 receiver and named failure path | `pytest tests/test_validation_ingest.py -k 'real_transport or dropped_receiver'` | UDP and TCP pass only after exact run-tagged counts and required fields are observed; deliberately dropping one record returns `fail_no_events`; detection remains `NOT RUN` | |
@@ -223,7 +235,7 @@ predate this note and are not covered by it.
 
 | ID | Req | Objective | Command / method | Expected | Result |
 |----|-----|-----------|------------------|----------|--------|
-| WEB-00 | QG-3 | Frontend builds | `(cd webui && npm run build)` | `tsc -b && vite build` succeed; packaged assets are produced under `replicant/webui_dist` | |
+| WEB-00 | QG-3 | Build the packaged frontend | `(cd webui && npm run build)` and `(cd webui && test -f ../replicant/webui_dist/index.html)` | TypeScript and Vite succeed and the entry page exists | |
 | WEB-01 | FR-7 | API contract green | `pytest tests/test_web_api.py` | Every collected API contract case passes; record the current selected-test count | |
 | WEB-02 | FR-7 | Server launches on loopback with token | `replicant web --no-browser` | Prints `http://127.0.0.1:<port>/?token=…`; bound to 127.0.0.1 only | |
 | WEB-03 | FR-1/FR-7 | Catalog endpoint serves 31 techniques | `GET /api/health`, `GET /api/catalog` (with token) | health is public and healthy; authenticated catalog has 31 entries with unique ids and `ndr_uc` values | |
@@ -348,42 +360,53 @@ Note the CLI/menu asymmetry recorded as OBS-005: `scenario run` takes `--to-file
 
 ## 10. Suite G — Linux installer (DJR-driven, requires a Linux host)
 
-New in r2. Covers `scripts/install.sh` (PR #8) against `docs/linux-install-script-design.md`.
+Use the installer job in [CI](../.github/workflows/ci.yml) as the reference
+for clean container runs of `scripts/install.sh`. The flags below include
+noninteractive consent for those disposable environments only. Test consent
+separately in INST-11..13. A dry run cannot establish a successful install.
 
-**This is the least-validated component in the product.** The script has never been executed on Linux. Every claim made about it to date came from `--dry-run`, PATH-shimmed function harnesses, or driving the underlying commands against the existing venv. `docs/linux-install-script-design.md` §8 states outright that it carries no pytest coverage and that final confirmation is a real run on a Linux host.
+| Clean image | Flags | Exit | Require zero package count change |
+|---|---|---:|---|
+| `debian:12` | `--yes --no-web` | 0 | no |
+| `debian:13` | `--yes` | 0 | no |
+| `rockylinux:9` | `--yes --no-web` | 0 | no |
+| `ubuntu:22.04` | `--yes` | 3 | yes |
 
-**Executability today:** INST-00 is automated. INST-03 and INST-04 run from the macOS dev host. **INST-01, INST-02, INST-05..19 are BLOCKED** pending a VM. Do not record them as passed on the basis of a dry run.
+Review the install log too. Equal package counts alone cannot establish
+that no package was replaced. Check the CI desktop package guard and keep
+the separate interactive results with their host details.
 
 | ID | Req | Objective | Steps | Expected | Result |
 |----|-----|-----------|-------|----------|--------|
-| INST-00 | QG-4 | Static analysis clean | `shellcheck scripts/install.sh` | No findings | |
+| INST-00 | QG-4 | Static analysis | Use the pinned ShellCheck job in CI on `scripts/install.sh` and `scripts/verify-systemd-unit.sh`. Run `bash -n scripts/install.sh` and `bash -n scripts/verify-systemd-unit.sh`. | No findings or syntax errors | |
 | INST-01 | IN-1 | Help text complete and accurate | `./scripts/install.sh --help` | Exit 0; documents `--no-web`, `--dev`, `--yes/-y`, `--dry-run`, `--help/-h`; carries the install-time-egress note distinguishing PyPI/npm from the runtime collector-only rule | |
 | INST-02 | IN-1 | Unknown flag rejected | `./scripts/install.sh --bogus` | Usage printed to **stderr**, exit 1 (`EX_USAGE`) | |
 | INST-03 | IN-3 | `--dry-run` is completely inert (runnable on macOS) | Record `.venv` mtime + `git status`; `./scripts/install.sh --dry-run`; re-check | Warns host is not Linux and continues; prints the full `would run:` plan; closes with the dry-run notice. Nothing installed, no file mtime changed, working tree unchanged | |
 | INST-04 | IN-1 | Real run refuses non-Linux (runnable on macOS) | `./scripts/install.sh` on the dev Mac | Dies `EX_USAGE` (1) at preflight, **before** any package manager or sudo interaction | |
-| INST-05 | IN-3 | Clean install where the distro already satisfies the minimums | Fresh Debian 12 / Ubuntu 24.04 / Fedora VM | All 9 steps pass (Preflight → Package manager → Prerequisites → Install prerequisites → Virtual environment → Install Replicant → Web UI → Verify → Done); report block prints; `replicant list` works from the venv | |
-| INST-06 | IN-4 | **The [Unverified] distro gap, Debian family** | Fresh Ubuntu 22.04 VM (ships Python 3.10) | **Expected to FAIL today:** consents, installs the default `python3`, re-checks, dies `still missing after install: …` (exit 3) having changed the system for no benefit. Confirms DEF-004. Capture the exact output | |
-| INST-07 | IN-4 | **The [Unverified] distro gap, RHEL family** | Fresh RHEL/Rocky/Alma 9 VM (ships Python 3.9, `nodejs` < 18) | Same failure as INST-06. RHEL is the core audience for a SIEM tool, so this case gates release more than INST-06 does | |
+| INST-05 | IN-3, IN-4 | Debian web and CLI installs | Run both Debian cases in the table | Each completes verification. The web build produces `replicant/webui_dist/index.html`. The CLI-only run skips the frontend. | |
+| INST-06 | IN-4 | Refuse unavailable prerequisites safely | Run the Ubuntu case in the table and compare the package inventory | Refuse before installation with exit 3 and an unchanged package count. Record the diagnostic. | |
+| INST-07 | IN-4 | Resolve a supported versioned Python | Run the Rocky Linux case in the table | CLI verification passes with Python ≥ 3.11. Record the selected version. | |
 | INST-08 | IN-3 | `--no-web` skips Node entirely | `--no-web` on a clean VM | No node/npm install attempted, no frontend build; report shows `not built (--no-web)` plus the manual build hint | |
 | INST-09 | IN-3 | `--dev` installs the dev extra | `--dev` on a clean VM | pytest/black/ruff/mypy present in `.venv`; `pytest` runs from it | |
 | INST-10 | IN-3 | `--dev --no-web` interaction is explained | `--dev --no-web` | Info line stating the dev extra still installs fastapi/uvicorn but no frontend is built | |
 | INST-11 | IN-2 | Consent required; declining is safe | Run without `--yes` on a host with missing packages; answer no | Exits 3 with `declined; install the packages above and re-run`; **nothing installed**; host unchanged | |
 | INST-12 | IN-2 | No TTY and no `--yes` fails closed | Run with stdin closed / non-interactively, packages missing | `no terminal available to confirm; re-run with --yes to install non-interactively`. Confirms consent is read from `/dev/tty`, never stdin | |
 | INST-13 | IN-2 | sudo scope limited to package installs | `bash -x` trace, or audit the sudo log | `sudo` appears only around package-manager calls. Never for venv creation, pip, npm, or verification. Running as root triggers the EUID warning | |
-| INST-14 | SR-1, IN-5 | Verification transmits to loopback only | Packet-capture or observe the verify step | UDP datagrams to `127.0.0.1:<ephemeral>` only. No egress to anything else, consistent with safety rule 1 | |
-| INST-15 | IN-5 | Verification actually proves the install | Read the Verify step output | `replicant list` succeeds; first line of the file run matches `^CEF:0\|`; loopback listener receives > 0 datagrams | |
+| INST-14 | SR-1, IN-5 | Verification transmits to loopback only | Packet-capture or observe the verify step | UDP verification and any web health and catalog checks stay on `127.0.0.1` using ephemeral ports. No external verification traffic. | |
+| INST-15 | IN-5 | Verify the installed product | Inspect the Verify step | Catalog loads, the file starts with `CEF:0` and at least one loopback datagram arrives. A web install must also return 200 for health and 401 for the unauthenticated catalog. Record any skipped web check as unverified. | |
 | INST-16 | IN-5, SR-5 | Nothing written outside the repository | Marker file + `find` for newer files outside the repo, excluding package-manager paths | Only the repo and package-manager paths touched. Verification manifests are **deliberately kept** in `manifests/` as the safety-rule-5 audit record; confirm they are present rather than cleaned up | |
 | INST-17 | IN-1 | Stale sub-3.11 venv rejected with a usable fix | Pre-create a Python 3.9 `.venv`, then run the installer | Dies `EX_VENV` (4) with `existing .venv uses Python 3.9, below 3.11; remove it and re-run: rm -rf <venv>` | |
-| INST-18 | IN-1 | ERR trap names the failing step | Induce a failure in an **unguarded** command. Dropping the network during pip does NOT reach the trap: every substantive command is `\|\| die`-guarded and dies cleanly (see OBS-E). Use `chmod 000 /usr/bin/mktemp` after a green baseline, which models a read-only or full `/tmp` | Exactly three stderr lines: `installation failed during "<step>"`, then `line N, exit C: <command>`, then the `--dry-run` hint. Confirms `set -E` is live. More than three means the trap is also firing inside a subshell (DEF-007) | |
+| INST-18 | IN-1 | Verify failure handling in isolated Bash processes | `pytest tests/test_uat_plan.py::test_installer_verification_requires_a_temp_file tests/test_uat_plan.py::test_installer_error_banner_names_the_step` | Missing temporary storage prevents verification and returns a failure. An unguarded failure produces one three-line diagnostic naming the step. Leave system utilities untouched. | |
 | INST-19 | IN-1 | Clean output when not a TTY | `./scripts/install.sh --dry-run > log 2>&1`, then again with `NO_COLOR=1` | No ANSI escape sequences in either log | |
 
 ## 11. Suite H — Live SIEM ingestion (DJR-driven, requires a LogRhythm lab)
 
-New in r3. This is the **oldest open item in the project**; it predates v0.1.0 and has never had pass criteria written against it.
-
-**Live validation remains incomplete.** The raw receipt reported on 3 August 2026 was from an unidentified source. Verify the MPE policy, parsed fields, event times, alert and matched benign result using the [lab runbook](lab-test-runbook.md).
-
-**Executability today: every case is BLOCKED** pending a LogRhythm deployment. Do not record any case as passed on the basis of a loopback receiver, a `--to-file` inspection, or the golden-line tests. Those already pass and are not evidence for anything in this suite.
+**Live validation remains incomplete.** Project notes report raw receipt
+on 3 August 2026 as an unidentified source. No Suite H pass follows from
+that observation. Use the [lab runbook](lab-test-runbook.md) with the
+authorized lab owner to verify receipt, source recognition, mapping,
+timestamps and the paired rule outcome. Record blocked cases and the
+missing dependency. Loopback and file results are offline checks only.
 
 **Order matters.** Run these in sequence and stop at the first failure; SIEM-04 onward are meaningless if SIEM-03 shows the message is not being parsed. Use FortiGate throughout unless a case says otherwise.
 
@@ -486,17 +509,24 @@ Any Critical against a safety rule is an automatic **No-Go** and blocks release.
 container evidence validates the recorded distributions and refusal paths; it
 does not validate the remaining unprivileged, interactive, or manual TUI cases.
 
-### Round 3 — Live SIEM ingestion (authored 2026-07-29, not started)
+### Round 3 — Live SIEM ingestion (pending acceptance)
 
 - [ ] SIEM-01..06 pass. These are the gate: delivery, identification, parsing, field fidelity, and event time. A failure in any of them stops the round, because the cases after them assume the events are being parsed correctly.
 - [ ] SIEM-07 passes and the lab's practical rate ceiling is **recorded**, not just observed.
 - [ ] SIEM-08 and SIEM-09 both pass **as a pair**. SIEM-08 alone is not a result: a rule that fires on the technique and also on its benign baseline has told you nothing about whether it detects anything. If the lab has no matching rule, both are marked BLOCKED rather than passed, and Round 3 is explicitly recorded as reaching "parses correctly" and no further.
-- [ ] SIEM-10 dispositioned. Either the two `[Unverified]` markers come off, or the correct signature IDs are recorded and `replicant/profiles/fortigate.py`, `docs/fortigate-cef-reference.md`, the technique catalog and the CHANGELOG are corrected **together**. Changing one of the four is the failure mode this project keeps hitting.
+- [ ] Record the SIEM-10 parser classification for every listed signature.
+  Retain device-fidelity caveats until independent appliance evidence is available.
+  If a signature needs correction, update the profile, catalog, reference and
+  changelog together.
 - [ ] SIEM-11, SIEM-12, SIEM-13 pass. These are safety rules 1, 2 and 5 tested against real infrastructure for the first time. **Any failure here is Critical and an automatic No-Go**, under the existing rule in §13.
 - [ ] SIEM-14 run or explicitly skipped, with the reason recorded.
-- [ ] QG-1 (526 Python + 89 frontend green), QG-2, QG-3, QG-4 all green on the commit under test.
+- [ ] QG-1 through QG-4 pass on the exact revision under review. Attach the
+  current results and tool versions.
 
-**Blocking note:** Round 3 cannot start without a LogRhythm deployment, which is the single dependency and has never been available. Until it runs, the honest status is *Round 3 authored, not run*, and **Replicant must not be described as validated against a SIEM, or as having working detections**. Passing golden-line tests proves the CEF matches a reference document; it does not prove a parser accepts it or a rule fires on it. Those are different claims and only Suite H tests the second one.
+**Round 3 remains open.** Keep receipt, source recognition, parsing and
+rule evidence separate. A detection claim requires the completed positive
+and benign pair for the recorded rule and parser revisions. Missing
+telemetry or an incomplete query leaves the rule outcome inconclusive.
 
 ### Round 4: PR #101 validation trust foundations (authored 2026-09-06, not started)
 
