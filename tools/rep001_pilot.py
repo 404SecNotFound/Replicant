@@ -171,7 +171,12 @@ def _review(
     first, last = expected[0].eventtime, expected[-1].eventtime
     ended = _epoch(manifest.ended_at)
     deadline = max(last, ended) + scope.settle_seconds
-    report.update(stage="observation", deadline=deadline, observed_through=export.observed_through)
+    report.update(
+        stage="observation",
+        deadline=deadline,
+        query_start=export.query_start,
+        observed_through=export.observed_through,
+    )
     if not (
         export.run_id == run
         and export.revision == scope.revision

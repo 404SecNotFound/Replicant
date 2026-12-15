@@ -78,6 +78,13 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 0.07 bits under its 3.5 limit; it now covers every preset with the boundary at 4.0 (foil
 3.05 to 3.43, cluster 4.98 to 5.00, 24 seeds).
 
+### Compare private REP-001 review decisions
+
+- The [review worksheet](docs/detection-specs/pilot-review.md#compare-normal-and-replicant-assisted-review)
+  checks that both methods reviewed the same evidence. It records regression
+  catches and distinguishes time to approval from time to withhold. The
+  paired evidence report now includes the start of each query window.
+
 ### Added (coverage evidence, 2026-12-14)
 
 - The Coverage dossier can read a local snapshot for the selected vendor. It
