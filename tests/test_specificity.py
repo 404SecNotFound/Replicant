@@ -248,3 +248,84 @@ def test_legacy_single_score_still_works(tmp_path, sample, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["specificity", str(tmp_path), "--score", str(path)])
     assert main() == 0
     assert json.loads(capsys.readouterr().out)["false_alerts"] == 6
+
+
+def _execute(monkeypatch, capsys, directory, *options):
+    monkeypatch.setattr(sys, "argv", ["specificity", str(directory), *map(str, options)])
+    code = main()
+    out = capsys.readouterr()
+    return code, json.loads(out.out) if out.out else out.err
+
+
+@pytest.mark.parametrize("seed", [1337, 1, 4294967295])
+def test_exercise_reproduces_each_comparison(tmp_path, monkeypatch, capsys, seed):
+    root = tmp_path / "exercise"
+    code, summary = _execute(monkeypatch, capsys, root, "--seed", seed, "--exercise")
+    assert code == 0 and summary["status"] == "pass"
+    assert summary == json.loads((root / "exercise.json").read_bytes())
+    assert "synthetic" in summary["scope"].lower()
+    assert summary["seed"] == seed
+    assert (root / "EXERCISE.md").is_file()
+    expected = {
+        "unchanged": (0, "no_regression", None),
+        "missed": (1, "regression", "minimum"),
+        "noisy": (1, "regression", "below_minimum"),
+        "incomplete": (2, "inconclusive", None),
+    }
+    assert set(summary["cases"]) == set(expected)
+    for case, (exit_code, verdict, role) in expected.items():
+        outcome = summary["cases"][case]
+        assert outcome["matched"] is True
+        assert outcome["observed"] == outcome["expected"] == verdict
+        rc, replay = _execute(
+            monkeypatch,
+            capsys,
+            root,
+            "--seed",
+            seed,
+            "--compare",
+            root / "reference.json",
+            root / f"{case}.json",
+        )
+        assert rc == exit_code
+        assert replay == json.loads((root / f"{case}.comparison.json").read_bytes())
+        if role:
+            assert len(replay["changes"]) == 6
+            assert all(row["role"] == role for row in replay["changes"])
+        if case == "incomplete":
+            assert "parsed events" in replay["reason"] and "changes" not in replay
+        if case == "unchanged":
+            assert replay["changes"] == []
+            assert replay["baseline"]["false_alerts"] == 6
+    assert not (root / "scope.json").exists()
+
+
+def test_exercise_never_replaces_evidence(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "reference.json"
+    path.write_text("preserve this export")
+    assert _execute(monkeypatch, capsys, tmp_path, "--exercise")[0] == 2
+    assert path.read_text() == "preserve this export"
+
+
+@pytest.mark.parametrize("defect", ["wrong_entity", "wrong_verdict", "unrelated_error"])
+def test_exercise_fails_when_the_comparator_is_wrong(tmp_path, monkeypatch, capsys, defect):
+    from tools import specificity
+
+    compare = specificity.compare
+
+    def broken(truth, expected, baseline, candidate):
+        if defect == "unrelated_error" and not candidate.complete:
+            raise ValueError("mismatched parser")
+        result = compare(truth, expected, baseline, candidate)
+        if result["changes"]:
+            if defect == "wrong_entity":
+                result["changes"][0]["src"] = "unrelated"
+            elif defect == "wrong_verdict":
+                result["verdict"] = "no_regression"
+        return result
+
+    monkeypatch.setattr(specificity, "compare", broken)
+    root = tmp_path / "exercise"
+    code, report = _execute(monkeypatch, capsys, root, "--exercise")
+    assert code == 1 and report["status"] == "fail"
+    assert any(not row["matched"] for row in report["cases"].values())
