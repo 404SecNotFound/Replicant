@@ -19,13 +19,50 @@ catalog supports them. There is no destination or live profile option.
   counts and `require_checks` for checks that must have run and passed.
   Use the IDs from a previous pack's `result.json`. For example, require
   `control-separated` to make an unmeasured discriminator fail the case.
-- `require_fields` names native CEF keys required on every line. The report
-  locates the first missing key. A bounded sample cannot establish full field
-  coverage, so this option fails on truncated packs. Use family-specific
-  validation for mixed cases.
+- `require_fields` accepts native CEF keys for every line and keys scoped
+  to a logical family. This check requires the full set of CEF rows. A
+  sampled pack fails the check.
 - The catalog mode derives every technique and vendor from the checkout.
   It uses seed 1337 and the low preset for plan checks. No sockets are
   needed for this mode. Historical anchors in the TCP smoke test are expected.
+
+## Check fields on a mixed stream
+
+Use `log_type:subtype/key` to require a nonblank native key on every row
+of a given family. Find logical family names in `expected_event_families`
+in the pack's `contract.yaml`. Check the CEF spelling for the selected vendor
+in `telemetry.cef`.
+
+The example suite includes a FortiGate REP-018 case with these requirements.
+
+```yaml
+require_fields:
+  - src
+  - event:vpn/FTNTFGTtunnelip
+  - event:system/duser
+  - traffic:forward/dst
+  - traffic:forward/dpt
+```
+
+At low intensity and seed 1337, the case checks `src` on all ten records.
+It checks the tunnel address on the two VPN events, the user on four
+system events and the destination and port on four forwarded sessions.
+For the same VPN address check on PAN-OS use `event:vpn/PanOSPrivateIPv4`.
+On Check Point use `event:vpn/office_mode_ip`.
+
+The runner reads values from the CEF. A plan supplies the logical family
+for each rendered row. On loopback, the runner follows the matched plan
+link in receiver order. An ambiguous, repeated or missing link fails a
+scoped check. An absent requested family also fails. These tests cover
+Replicant's rendering and local parsing only.
+
+## Read the report
+
+In `results.json`, `field_coverage` gives the number of rows checked and
+missing for each selector. Missing values include the first affected CEF
+line, numbered from one. A selector with zero rows fails even if the
+validation verdict passes. An empty object means no field counts are
+available. See `differences` and the corresponding JUnit failure for details.
 
 `results.json` records each resolved case, plan hash, check differences,
 dimensions and evidence directory. Component hashes are available for

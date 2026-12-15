@@ -48,3 +48,16 @@ cases:
     seed: 1337
     tier: plan
     require_checks: ["control-separated"]
+  - id: login-path-fields
+    technique: REP-018
+    vendor: fortigate
+    intensity: low
+    seed: 1337
+    tier: ingest
+    expected_events: 10
+    require_fields:
+      - src
+      - event:vpn/FTNTFGTtunnelip
+      - event:system/duser
+      - traffic:forward/dst
+      - traffic:forward/dpt

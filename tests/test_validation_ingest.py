@@ -333,3 +333,4 @@ def test_repeated_expected_payloads_preserve_multiplicity_without_guessing_contr
     lines, links = receipt.sample(source, [0, 1], events)
     assert lines == [payload, payload]
     assert all(link["match"] == "ambiguous" and link["control"] is None for link in links)
+    assert all(link["family"] is None for link in links)
