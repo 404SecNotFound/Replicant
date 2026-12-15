@@ -255,7 +255,7 @@ export default function App() {
                 disabled={vendorLocked} reason={vendorLockReason} />} />
           </section>
           <section hidden={tab !== "techniques"} aria-label="Coverage" className="mx-auto max-w-[1600px]">
-            <CoverageBoard techniques={catalogReady ? catalog.techniques : []} selectedId={selected?.id ?? null}
+            <CoverageBoard vendor={vendor} techniques={catalogReady ? catalog.techniques : []} selectedId={selected?.id ?? null}
               onSelect={(technique) => { setSelected(technique); navigate("emitter"); }} />
           </section>
           <section hidden={tab !== "collector"} className="mx-auto max-w-[680px]">

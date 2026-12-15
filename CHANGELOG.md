@@ -78,6 +78,13 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 0.07 bits under its 3.5 limit; it now covers every preset with the boundary at 4.0 (foil
 3.05 to 3.43, cluster 4.98 to 5.00, 24 seeds).
 
+### Added (coverage evidence, 2026-12-14)
+
+- The Coverage dossier can read a local snapshot for the selected vendor. It
+  separates generation and loopback receipt from owner-supplied pilot evidence,
+  flags stale history and lists field gaps and the two SCEN-005 plan joins.
+  The checkout helper and format are documented in `tools/coverage_snapshot.md`.
+
 ### Added (scenarios, 2026-11-10): SCEN-005, unfamiliar VPN source to lateral movement to SMB write fan-out
 
 - **SCEN-005.** REP-046 (unfamiliar VPN source), then REP-018 (login chain), then REP-052

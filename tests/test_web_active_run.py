@@ -32,7 +32,9 @@ from __future__ import annotations
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
+from queue import Queue
 from types import SimpleNamespace
 from typing import Any
 
@@ -56,10 +58,22 @@ COLLECTOR = {"host": "127.0.0.1", "port": 9, "transport": "udp"}
 
 
 @pytest.fixture()
-def client(tmp_path: Path) -> TestClient:
+def client(tmp_path: Path) -> Iterator[TestClient]:
     settings = Settings(manifest_dir=str(tmp_path / "manifests"))
     app = create_app(CATALOG, settings, token=TOKEN)
-    return TestClient(app, base_url="http://localhost")
+    with TestClient(app, base_url="http://localhost") as session:
+        yield session
+        # A stop request signals the worker asynchronously. Drain it before
+        # another test can replace its callbacks or inherit a collector lock.
+        active = session.get("/api/runs/active", headers=HEADERS).json()
+        if run_id := active["run_id"]:
+            session.post(f"/api/runs/{run_id}/stop", headers=HEADERS)
+            # A short run may complete between the active query and Stop.
+            deadline = time.monotonic() + 5.0
+            while session.get("/api/runs/active", headers=HEADERS).json()["run_id"] == run_id:
+                if time.monotonic() > deadline:
+                    pytest.fail(f"worker {run_id} still active during teardown")
+                time.sleep(0.01)
 
 
 def _start(client: TestClient, **over: object) -> dict:
@@ -395,10 +409,13 @@ def test_restored_run_endpoints_track_each_render_before_progress_callback(
     progress_published = threading.Event()
     release_worker = threading.Event()
     terminal_published = threading.Event()
+    reserved = _reserve(client)
     original_publish = RunHandle.publish
 
     def publish_then_pause(self: RunHandle, item: dict[str, object]) -> None:
         original_publish(self, item)
+        if self.run_id != reserved["run_id"]:
+            return
         if item.get("type") == "line" and not line_published.is_set():
             line_published.set()
             release_worker.wait(timeout=5.0)
@@ -408,7 +425,10 @@ def test_restored_run_endpoints_track_each_render_before_progress_callback(
             terminal_published.set()
 
     monkeypatch.setattr(RunHandle, "publish", publish_then_pause)
-    started = _start(client, intensity="low", duration="20m")
+    # A stopped worker can publish its final count while another run starts.
+    previous = RunHandle(run_id="earlier-run", orchestrator=None, queue=Queue(), total=2)
+    previous.publish({"type": "progress", "count": 2, "total": 2})
+    started = _start(client, admission_id=reserved["admission_id"], intensity="low", duration="20m")
 
     try:
         assert line_published.wait(timeout=5.0), "worker published no rendered line"
