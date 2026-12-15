@@ -99,3 +99,49 @@ coexist with a missed positive or a benign alert. Keep the snapshot private.
 It can contain owner, rule, revision and run IDs. Neither the pilot inputs
 nor the snapshot is signed. The owner must confirm provenance and query
 completeness. Never substitute the numerical fixture for a lab export.
+
+## Plan a targeted refresh
+
+From a source checkout, point the planner at the directory containing the
+unpacked `RUN-*` folders. It reads those packs again using the same replay,
+age and consistency checks as Coverage. It never sends events, runs the
+suggested commands, rewrites a pack or deletes history.
+
+```sh
+python -m tools.refresh_plan manifests/evidence --vendor fortigate --max-days 30
+```
+
+Read the JSON by action. Exit 0 means the represented standard requests
+are current. Exit 1 means there is work to review. Exit 2 means no matching
+evidence was found or the inventory could not be built.
+
+| List | Next step |
+|---|---|
+| `refresh` | Inspect `history` for the run IDs, age, version, plan, changed component names and artifact names behind each recommendation. Review the `argv` array before repeating the validation. |
+| `investigate` | The latest current measurement failed. Inspect its report and individual checks before repeating anything. |
+| `current` | A current pass already covers this request. Its stale predecessors stay in `history`. |
+| `review` | Resolve future timestamps, legacy recipes, changes to the manifest or result, and custom settings manually. The CLI may be unable to reproduce that request. |
+| `invalid` | Inspect the original pack by ID. The planner cannot reliably assign these packs to a request or even a vendor. |
+
+Within the selected vendor, a request groups one technique, intensity,
+seed, tier and transport. TCP, UDP and plan checks are separate. A
+current measurement takes precedence over stale history. When current
+results share the latest completion second, a failure takes precedence.
+This inventory cannot identify techniques that were never run or recover
+extra assertions from a regression suite. Rerun the original suite when
+you need those assertions.
+
+For example, if the receipt matcher changed for an earlier
+low-preset REP-011 TCP run, its suggestion has this form. This example
+adds an explicit evidence directory so the next scan can see the new pack.
+
+```sh
+replicant validate REP-011 --vendor fortigate --intensity low --seed 1337 \
+  --tier ingest --transport tcp --evidence-dir manifests/evidence
+```
+
+Use the same checkout with default validation settings. Plan commands
+render locally. Ingestion commands use a local loopback receiver. After
+reviewing the new measurement, rerun the planner and rebuild Coverage.
+A new run cannot renew a lab observation. Pilot review and live detection
+remain outside this inventory.

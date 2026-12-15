@@ -384,7 +384,7 @@ Use a new output directory for each run. Keep lab data outside the repository.
 | Which fields broke or recovered between parser revisions? | [Compare parser output to the plan](tools/parser_check.md) | Use `--compare` for line-by-line changes and `--full-cef` for rows beyond the archive sample |
 | Did a plan, field or local receipt check regress? | [Run a regression suite](tools/regression.md) | Case differences, JSON, JUnit and evidence packs |
 | Does a candidate rule also alert on scheduled services? | [Score the synthetic benchmark](tools/specificity.md) | Misses, repeat alerts, false alerts by role, latency and optional limits |
-| Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, stale runs, field gaps and scenario joins |
+| Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, field gaps, scenario joins and a [targeted refresh plan](tools/coverage_snapshot.md#plan-a-targeted-refresh) |
 | What does a completed lab test establish? | [Review private REP-001 exports](docs/detection-specs/pilot-review.md) | Receipt, parsing, rule outcome and delay for a specific pair |
 
 For an [offline REP-001 release review](tools/release_readiness.md), combine
