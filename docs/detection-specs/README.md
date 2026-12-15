@@ -22,6 +22,8 @@ human-authored reference for the detection its telemetry is shaped to exercise.
   parser?) and repeats the standing delivery caveat: every timing and delivery
   claim in this project is loopback-only until the first observed rule fire.
 
+For paired REP-001 evidence, see the [offline pilot review](pilot-review.md).
+
 ## Logical families and vendor-native fields
 
 Detection specs name the vendor-neutral logical event families the engine emits.
