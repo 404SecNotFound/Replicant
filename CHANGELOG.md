@@ -199,6 +199,12 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
   catches and distinguishes time to approval from time to withhold. The
   paired evidence report now includes the start of each query window.
 
+### Prioritize offline evidence by ATT&CK mapping
+
+- [ATT&CK evidence gaps](tools/attack_gaps.md) ranks local validation
+  work by evidence status and selected ATT&CK IDs. The report keeps
+  field gaps and parser-only limits visible without assigning live coverage.
+
 ### Reconcile Coverage claims with individual checks
 
 - [Coverage](tools/coverage_snapshot.md) marks results from a different
