@@ -38,6 +38,7 @@ START = DEFAULT_ANCHOR_EPOCH + 900
 END = START + 1800
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 Key = tuple[str, str, int]
+AlertTimes = dict[Key, list[int]]
 
 
 class Record(BaseModel):
@@ -202,7 +203,9 @@ def _numeric(telemetry: bytes, *, minimum: int, revision: str, missing: bool = F
     )
 
 
-def _measure(truth: dict[str, Any], export: Export) -> tuple[dict[str, Any], Counter[Key]]:
+def _measure(
+    truth: dict[str, Any], export: Export, expected: list[Event] | None
+) -> tuple[dict[str, Any], AlertTimes]:
     """Score only a complete evaluation with a known denominator."""
     if not (
         export.complete
@@ -212,19 +215,27 @@ def _measure(truth: dict[str, Any], export: Export) -> tuple[dict[str, Any], Cou
         and export.observed_through >= END - 1
     ):
         raise ValueError("missing, incomplete or mismatched observation")
+    first_event: dict[Key, int] = {}
+    rows = expected if expected is not None else export.events
+    if rows is not None:
+        for event in rows:
+            key = (event.src, event.dst, event.dpt)
+            first_event[key] = min(first_event.get(key, END), event.eventtime)
     cases = {(c["src"], c["dst"], c["dpt"]): c for c in truth["cases"]}
-    matches: dict[Key, list[int]] = defaultdict(list)
+    matches: AlertTimes = {key: [] for key in cases}
     ids: set[str] = set()
     warmup = 0
     for a in export.alerts:
         if a.alert_id in ids or a.key not in cases or not DEFAULT_ANCHOR_EPOCH <= a.fired_at < END:
             raise ValueError("duplicate ID, unknown entity or alert outside benchmark")
         ids.add(a.alert_id)
+        if rows is not None and a.fired_at < first_event.get(a.key, END):
+            raise ValueError("alert cannot be attributed to an observed entity")
+        if cases[a.key]["positive"] and a.fired_at < cases[a.key]["eligible"]:
+            raise ValueError("positive alert precedes the eighth callback")
         if a.fired_at < START:
             warmup += 1
             continue
-        if cases[a.key]["positive"] and a.fired_at < cases[a.key]["eligible"]:
-            raise ValueError("positive alert precedes the eighth callback")
         matches[a.key].append(a.fired_at)
 
     positives = [k for k, c in cases.items() if c["positive"]]
@@ -261,17 +272,59 @@ def _measure(truth: dict[str, Any], export: Export) -> tuple[dict[str, Any], Cou
             n=len(latency), p50=percentile(0.5), p95=percentile(0.95)
         ),
     )
-    return metrics, Counter({k: len(ts) for k, ts in matches.items()})
+    return metrics, matches
 
 
-def score(truth: dict[str, Any], export: Export) -> dict[str, Any]:
-    return _measure(truth, export)[0]
+def score(
+    truth: dict[str, Any], export: Export, expected: list[Event] | None = None
+) -> dict[str, Any]:
+    return _measure(truth, export, expected)[0]
+
+
+def _positive_change(
+    case: dict[str, Any],
+    before: list[int],
+    after: list[int],
+    limits: dict[str, int],
+) -> dict[str, Any] | None:
+    """Compare first-alert delay and any further alerts on a retained positive."""
+    old_delay = min(before) - case["eligible"]
+    new_delay = min(after) - case["eligible"]
+    delay = new_delay - old_delay
+    repeats = len(after) - len(before)
+    if not delay and not repeats:
+        return None
+    exceeded = []
+    if "max_delay_increase" in limits and delay > limits["max_delay_increase"]:
+        exceeded.append("delay")
+    if "max_extra_repeats" in limits and repeats > limits["max_extra_repeats"]:
+        exceeded.append("repeats")
+    return dict(
+        src=case["src"],
+        dst=case["dst"],
+        dpt=case["dpt"],
+        role=case["role"],
+        baseline_delay_seconds=old_delay,
+        candidate_delay_seconds=new_delay,
+        delay_delta_seconds=delay,
+        baseline_repeats=len(before) - 1,
+        candidate_repeats=len(after) - 1,
+        repeat_delta=repeats,
+        exceeded=exceeded,
+    )
 
 
 def compare(
-    truth: dict[str, Any], expected: list[Event], baseline: Export, candidate: Export
+    truth: dict[str, Any],
+    expected: list[Event],
+    baseline: Export,
+    candidate: Export,
+    *,
+    max_delay_increase: int | None = None,
+    max_extra_repeats: int | None = None,
 ) -> dict[str, Any]:
     """Measure regressions per entity so a gain cannot cancel another case's loss."""
+    limits = _limits(max_delay_increase, max_extra_repeats)
     if baseline.rule != candidate.rule or baseline.rule_revision == candidate.rule_revision:
         raise ValueError("expected two distinct revisions of the same rule")
     if baseline.parser_revision != candidate.parser_revision:
@@ -283,29 +336,31 @@ def compare(
         raise ValueError("query windows differ")
 
     rows = Counter(expected)
-    first_event: dict[Key, int] = {}
-    for event in rows:
-        key = (event.src, event.dst, event.dpt)
-        first_event[key] = min(first_event.get(key, END), event.eventtime)
 
-    def measure(side: str, export: Export) -> tuple[dict[str, Any], Counter[Key]]:
+    def measure(side: str, export: Export) -> tuple[dict[str, Any], AlertTimes]:
         if export.events is None or Counter(export.events) != rows:
             raise ValueError(f"{side} parsed events missing or mismatched")
-        if any(a.fired_at < first_event.get(a.key, END) for a in export.alerts):
-            raise ValueError(f"{side} alert cannot be attributed to an observed entity")
         try:
-            return _measure(truth, export)
+            return _measure(truth, export, expected)
         except ValueError as exc:
             raise ValueError(f"{side} {exc}") from exc
 
     old, before = measure("baseline", baseline)
     new, after = measure("candidate", candidate)
     changes = []
+    positive_changes = []
+    compared = 0
     for c in truth["cases"]:
         key = c["src"], c["dst"], c["dpt"]
-        a, b = before[key], after[key]
+        a, b = len(before[key]), len(after[key])
         if c["positive"]:
-            if bool(a) == bool(b):
+            if a and b:
+                compared += 1
+                detail = _positive_change(c, before[key], after[key], limits)
+                if detail:
+                    positive_changes.append(detail)
+                continue
+            if not a and not b:
                 continue
             change = "missed_positive" if a else "recovered_positive"
         else:
@@ -324,7 +379,8 @@ def compare(
             )
         )
     worse = any(c["change"] in ("missed_positive", "more_false_alerts") for c in changes)
-    return dict(
+    worse = worse or any(row["exceeded"] for row in positive_changes)
+    result: dict[str, Any] = dict(
         verdict="regression" if worse else "no_regression",
         observed_from=baseline.observed_from,
         observed_through=baseline.observed_through,
@@ -332,6 +388,26 @@ def compare(
         candidate=new,
         changes=changes,
     )
+    if positive_changes or limits:
+        result.update(positive_changes=positive_changes, compared_positives=compared)
+    if limits:
+        result["limits"] = limits
+        if not compared and not worse:
+            result.update(verdict="inconclusive", reason="no shared positive alerts to compare")
+    return result
+
+
+def _limits(max_delay_increase: int | None, max_extra_repeats: int | None) -> dict[str, int]:
+    limits = {}
+    for name, value in (
+        ("max_delay_increase", max_delay_increase),
+        ("max_extra_repeats", max_extra_repeats),
+    ):
+        if value is not None:
+            if type(value) is not int or value < 0:
+                raise ValueError("comparison limits must be nonnegative integers")
+            limits[name] = value
+    return limits
 
 
 def _read_export(path: Path, side: str) -> tuple[Export, str]:
@@ -343,12 +419,12 @@ def _read_export(path: Path, side: str) -> tuple[Export, str]:
 
 
 def _comparison(
-    truth: dict[str, Any], expected: list[Event], before: Path, after: Path
+    truth: dict[str, Any], expected: list[Event], before: Path, after: Path, **limits: int
 ) -> dict[str, Any]:
     baseline, first = _read_export(before, "baseline")
     candidate, second = _read_export(after, "candidate")
     try:
-        result = compare(truth, expected, baseline, candidate)
+        result = compare(truth, expected, baseline, candidate, **limits)
     except ValueError as exc:
         return dict(verdict="inconclusive", reason=str(exc))
     result["export_sha256"] = dict(baseline=first, candidate=second)
@@ -456,9 +532,24 @@ def main() -> int:
         help="build and check four synthetic rule comparisons in a new directory",
     )
     action.add_argument("--score", type=Path, help="score an existing export instead of building")
+    parser.add_argument(
+        "--max-delay-increase",
+        type=int,
+        metavar="SECONDS",
+        help="allowed first-alert delay increase per retained positive with --compare",
+    )
+    parser.add_argument(
+        "--max-extra-repeats",
+        type=int,
+        metavar="COUNT",
+        help="allowed increase in repeat alerts per retained positive with --compare",
+    )
     args = parser.parse_args()
     root = args.directory
     try:
+        limits = _limits(args.max_delay_increase, args.max_extra_repeats)
+        if limits and not args.compare:
+            raise ValueError("alert limits require --compare")
         data, truth, expected = _fixture(args.seed)
         if args.score or args.compare:
             if (root / "telemetry.cef").read_bytes() != data or json.loads(
@@ -466,7 +557,8 @@ def main() -> int:
             ) != truth:
                 raise ValueError("benchmark input changed, check generator revision and seed")
             if args.compare:
-                result = _comparison(truth, expected, *args.compare)
+                baseline, candidate = args.compare
+                result = _comparison(truth, expected, baseline, candidate, **limits)
                 print(json.dumps(result, indent=2))
                 return {"no_regression": 0, "regression": 1, "inconclusive": 2}[result["verdict"]]
             export, _ = _read_export(args.score, "score")
@@ -484,7 +576,7 @@ def main() -> int:
                 summary = _exercise(root, data, truth, expected)
                 print(json.dumps(summary, indent=2))
                 return int(summary["status"] != "pass")
-        print(json.dumps(score(truth, export), indent=2))
+        print(json.dumps(score(truth, export, expected), indent=2))
         return 0
     except (OSError, ValueError) as exc:
         if args.compare:

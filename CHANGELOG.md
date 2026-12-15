@@ -12,6 +12,13 @@ Claims that have not been validated against a live vendor build or a real host a
   results, missed positives, increased benign alerts and missing telemetry.
   The offline regression workflow retains the synthetic exports and reports.
 
+### Check REP-001 alert delays and repeats per entity
+
+- The [offline comparison](tools/specificity.md#check-first-alert-delay-and-repeat-alerts)
+  shows changes in first-alert delay and repeat counts for each positive
+  detected by both revisions. Optional limits can fail a comparison.
+  Single-export scoring now rejects alerts before an entity's first event.
+
 ### Compare REP-001 rule revisions offline
 
 - The [specificity tool](tools/specificity.md) compares alert changes by
