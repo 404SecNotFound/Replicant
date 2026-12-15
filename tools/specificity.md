@@ -189,3 +189,49 @@ python -m tools.specificity out/cadence --seed 1337 \
   is inconclusive unless another check already establishes a regression. Incomplete telemetry always takes precedence.
 - Use comparable event-clock timestamps. These delays describe the
   supplied synthetic exports. They cannot establish live SIEM latency.
+
+## Track changes across revisions
+
+Use `tools.quality_trends` with two or more complete [rule exports](#compare-rule-revisions).
+Each `--point` takes the actual observation time in Unix seconds and one
+file. Supply points oldest first. Use positive, strictly increasing
+timestamps through the current second and distinct revisions of one
+rule. Keep the parser revision, seed, fixture and query bounds fixed.
+Start another series when any of these change.
+
+Try this rehearsal with the numeric exercise above. The times here
+are illustrative labels for synthetic observations.
+
+```sh
+python -m tools.quality_trends --seed 1337 \
+  --point 1700000000 out/exercise/reference.json \
+  --point 1700086400 out/exercise/missed.json \
+  --point 1700172800 out/exercise/noisy.json \
+  --point 1700259200 out/exercise/unchanged.json
+```
+
+Read `points` in order. Each point reports recall as a fraction, misses,
+benign alerts by role, repeats and first-alert delays from the eighth
+callback. Delay percentiles use only detected positives. A null delay
+means none was detected. A lower delay alongside more misses may reflect
+the changed denominator.
+
+- `vs_previous` shows the effect of the last change. `vs_first` exposes
+  losses that persist through an otherwise unchanged revision. Both use
+  per-entity comparisons. Recovering one case cannot offset losing another.
+- Exit 1 flags new misses or increased alerts on any benign entity in
+  **either** comparison for the final point. Slower first alerts and
+  extra repeats on retained positives are informational.
+- Exit 0 means neither final comparison regressed. In the example, the
+  second revision misses six positives. The third recovers them and
+  alerts on six additional benign entities. The final revision returns
+  to the original six benign alerts. Apply [absolute limits](#set-absolute-limits-on-misses-and-false-alerts)
+  separately when those six alerts would be unacceptable.
+- Exit 2 withholds the series for inconsistent, incomplete or unreadable
+  evidence. Check the indicated point and its comparison partners. The
+  tool never skips a gap to connect the surrounding points.
+
+The report omits event and alert rows. Keep labels non-sensitive and
+reports private. Observation times are supplied by the reviewer. The
+report measures synthetic history and cannot establish evidence freshness,
+live rule execution or production alert rates.

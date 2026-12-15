@@ -50,6 +50,12 @@ Claims that have not been validated against a live vendor build or a real host a
   detected by both revisions. Optional limits can fail a comparison.
   Single-export scoring now rejects alerts before an entity's first event.
 
+### Track REP-001 quality over time
+
+- [Quality trends](tools/specificity.md#track-changes-across-revisions)
+  show recall, false alerts by role, repeats and delays across dated
+  synthetic rule exports. Incomparable observations stop the series.
+
 ### Compare REP-001 rule revisions offline
 
 - The [specificity tool](tools/specificity.md) compares alert changes by
