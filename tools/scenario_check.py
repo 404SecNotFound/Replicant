@@ -1,0 +1,232 @@
+# Copyright 2026 Imran Hafeez (RZA)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Check SCEN-005 address joins in normalized offline parser output."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from collections import defaultdict
+from pathlib import Path
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from replicant.config.settings import VENDORS, Settings
+from replicant.core.models import EventRecord, load_catalog, load_scenario_catalog
+from replicant.core.orchestrator import Orchestrator
+from replicant.evidence.pack import file_digest, plan_digest
+from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
+from replicant.scenario.composer import ComposedPlan, compose
+from replicant.scenario.engine import DEFAULT_ANCHOR_EPOCH
+from replicant.validation.sources import file as parser
+from tools.evidence_json import load_evidence
+
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+FIELDS = ("eventtime", "src", "dst", "dpt", "duser", "tunnelip")
+
+
+class Row(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    line: int = Field(gt=0)
+    fields: dict[str, int | str | None]
+
+
+class Export(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    parser: Name
+    parser_revision: Name
+    telemetry_sha256: str
+    complete: bool
+    events: list[Row]
+
+
+class Inconclusive(ValueError):
+    """Only fixed diagnostics can leave the private input boundary."""
+
+
+def _groups(plan: ComposedPlan) -> dict[str, set[int]]:
+    """Establish the expected joins before using source line numbers as the answer key."""
+    if [s.technique_id for s in plan.stages] != ["REP-046", "REP-018", "REP-052"] or any(
+        s.truncated or not s.event_count or s.intensity != "medium" for s in plan.stages
+    ):
+        raise Inconclusive("unexpected SCEN-005 stages")
+    vpn, path, shares = plan.stages
+    positive = [i for i, e in enumerate(plan.events, 1) if e.control == "positive"]
+    benign = {i for i, e in enumerate(plan.events, 1) if e.control == "negative"}
+    # Only positive stage counts are meaningful. Their intervals must be disjoint.
+    first = vpn.event_count
+    last = first + path.event_count
+    before, chain, after = positive[:first], positive[first:last], positive[last:]
+
+    def event(line: int) -> EventRecord:
+        return plan.events[line - 1]
+
+    if not (
+        len(after) == shares.event_count
+        and len(benign) == plan.negative_count > 0
+        and len(path.path) >= 3
+        and len(chain) == 1 + 2 * (len(path.path) - 1)
+        and event(before[-1]).eventtime < event(chain[0]).eventtime
+        and event(chain[-1]).eventtime < event(after[0]).eventtime
+        and all(event(i).extra.get("tunnelip") == path.path[0] for i in [*before, chain[0]])
+        and all(event(i).src == path.path[-1] and event(i).dpt == 445 for i in after)
+    ):
+        raise Inconclusive("broken reference handoff or missing controls")
+    for hop, line in enumerate(chain[2::2]):
+        login, flow = event(chain[1 + hop * 2]), event(line)
+        if not (
+            login.action == "login"
+            and login.duser
+            and event(chain[hop * 2]).eventtime < login.eventtime < flow.eventtime
+            and login.src == flow.src == path.path[hop]
+            and flow.dst == path.path[hop + 1]
+        ):
+            raise Inconclusive("broken reference login path")
+    return {
+        "vpn_to_path": set(before + chain[:3]),
+        "login_path": set(chain),
+        "path_to_shares": {chain[-1], *after},
+        "benign": benign,
+    }
+
+
+def _local(orch: Orchestrator, lines: list[str], digest: str) -> Export:
+    # Parse only the CEF. Do not use plan stages, control labels or expected field values.
+    key = orch.profile.detection_field_name("FTNTFGTtunnelip", log_type="event", subtype="vpn")
+    rows = []
+    for i, line in enumerate(lines, 1):
+        record = parser.parse_cef_line(line)
+        fields: dict[str, int | str | None] = {"eventtime": parser.event_epoch(record)}
+        for name in ("src", "dst", "duser"):
+            if name in record:
+                fields[name] = record[name]
+        if key and key in record:
+            fields["tunnelip"] = record[key]
+        if "dpt" in record:
+            value = record["dpt"]
+            fields["dpt"] = int(value) if value.isascii() and value.isdecimal() else value
+        rows.append(Row(line=i, fields=fields))
+    return Export(
+        parser="replicant",
+        parser_revision=file_digest(Path(parser.__file__)),
+        telemetry_sha256=digest,
+        complete=True,
+        events=rows,
+    )
+
+
+def _compare(plan: ComposedPlan, rows: list[Row], groups: dict[str, set[int]]) -> dict[str, Any]:
+    indexed: dict[int, list[Row]] = defaultdict(list)
+    for row in rows:
+        if row.line > len(plan.events) or row.fields.keys() - set(FIELDS):
+            raise Inconclusive("unknown source line or field")
+        indexed[row.line].append(row)
+
+    problems: dict[int, dict[str, Any]] = {}
+    for number, event in enumerate(plan.events, 1):
+        found = indexed[number]
+        if len(found) != 1:
+            problems[number] = dict(line=number, rows=len(found))
+            continue
+        changed = [
+            key
+            for key in FIELDS
+            if found[0].fields.get(key) != getattr(event, key, event.extra.get(key))
+        ]
+        if changed:
+            problems[number] = dict(line=number, fields=changed)
+    checks = {}
+    for name, group in groups.items():
+        failed = len(group.intersection(problems))
+        checks[name] = dict(checked=len(group), failed=failed, status="fail" if failed else "pass")
+    return dict(
+        verdict="fail" if problems else "pass",
+        expected=len(plan.events),
+        observed=len(rows),
+        matched=len(plan.events) - len(problems),
+        problems=list(problems.values()),
+        checks=checks,
+    )
+
+
+def check(vendor: str, seed: int, prepare: Path | None, export: Path | None) -> dict[str, Any]:
+    catalog = load_catalog(TECHNIQUE_CATALOG)
+    orch = Orchestrator(catalog, Settings(vendor=vendor))
+    scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id("SCEN-005")
+    plan = compose(
+        scenario,
+        catalog.by_id,
+        orch.engine,
+        seed,
+        DEFAULT_ANCHOR_EPOCH,
+        orch.entities,
+        controls="both",
+    )
+    groups = _groups(plan)
+    lines = [orch.render_line(e) for e in plan.events]
+    raw = ("\n".join(lines) + "\n").encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    if prepare is not None:
+        parsed = _local(orch, lines, digest)
+        data = (parsed.model_dump_json(indent=2) + "\n").encode()
+        if prepare.exists():
+            raise Inconclusive("choose a new directory for the fixture")
+        prepare.mkdir(parents=True)
+        (prepare / "telemetry.cef").write_bytes(raw)
+        (prepare / "local.json").write_bytes(data)
+    elif export is not None:
+        data = export.read_bytes()
+        parsed = Export.model_validate(load_evidence(data))
+        if not parsed.complete or parsed.telemetry_sha256 != digest:
+            raise Inconclusive("incomplete export or different CEF input")
+    else:
+        raise Inconclusive("provide a fixture directory or parser export")
+    return dict(
+        scenario=plan.scenario_id,
+        vendor=vendor,
+        seed=seed,
+        source="local" if prepare is not None else "export",
+        parser=parsed.parser,
+        parser_revision=parsed.parser_revision,
+        telemetry_sha256=digest,
+        export_sha256=hashlib.sha256(data).hexdigest(),
+        plan_sha256=plan_digest(plan.events),
+        detection="not_run",
+        **_compare(plan, parsed.events, groups),
+    )
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
+    cli.add_argument("--seed", type=int, default=1337)
+    mode = cli.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--prepare", type=Path, help="new directory for CEF and local parser output")
+    mode.add_argument(
+        "--export", type=Path, help="complete parser output for the same vendor and seed"
+    )
+    args = cli.parse_args()
+    try:
+        report = check(args.vendor, args.seed, args.prepare, args.export)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+        reason = str(exc) if isinstance(exc, Inconclusive) else "invalid evidence, settings or path"
+        report = dict(verdict="inconclusive", reason=reason, detection="not_run")
+    print(json.dumps(report, indent=2))
+    return {"pass": 0, "fail": 1, "inconclusive": 2}[report["verdict"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
