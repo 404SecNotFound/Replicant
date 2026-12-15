@@ -106,6 +106,15 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
   catches and distinguishes time to approval from time to withhold. The
   paired evidence report now includes the start of each query window.
 
+### Fixed (coverage freshness)
+
+- [Coverage](tools/coverage_snapshot.md) now ages each run, the paired pilot
+  and both scenario joins while the board stays open. Pilot age starts
+  at the earlier run completion. Late baselines and older snapshots that
+  lack pilot completion times cannot establish a current pilot result.
+- The board rejects contradictory run IDs and incomplete pilot identities.
+  Scope validation errors no longer print private input values.
+
 ### Added (coverage evidence, 2026-12-14)
 
 - The Coverage dossier can read a local snapshot for the selected vendor. It

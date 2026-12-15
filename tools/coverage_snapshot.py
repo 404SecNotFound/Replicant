@@ -26,6 +26,8 @@ from importlib import import_module
 from pathlib import Path
 from typing import Any
 
+from pydantic import ValidationError
+
 from replicant.cef import serializer
 from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import Catalog, RunManifest, load_catalog, load_scenario_catalog
@@ -101,6 +103,8 @@ def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict
     if date.utcoffset() is None:
         raise ValueError("ambiguous completion time")
     ended = int(date.timestamp())
+    if ended <= 0:
+        raise ValueError("invalid completion time")
     reasons: list[str] = []
     if ended > now or now - ended > days * 86400:
         reasons.append("age")
@@ -139,21 +143,31 @@ def pilot_status(
 ) -> dict[str, Any]:
     """The two pilot runs are distinct from any full-preset loopback runs."""
     stale = {"parsed": "stale", "alerted": "stale"}
+    inconclusive = {"parsed": "inconclusive", "alerted": "inconclusive"}
     if not result.get("revision"):
-        return {"parsed": "inconclusive", "alerted": "inconclusive"}
-    if (
-        baseline.get("vendor") != "fortigate"
-        or baseline.get("pilot_key") != key
-        or result.get("revision") != current.get("revision")
-        or result.get("owner") != current.get("owner")
-    ):
-        return stale
+        return inconclusive
+    if result["revision"] != current.get("revision") or result.get("owner") != current.get("owner"):
+        return dict(stale, reason="scope")
+    if baseline.get("pilot_key") != key:
+        return dict(stale, reason="components")
     sides = [result.get(k, {}) for k in ("positive", "negative")]
-    if any(now - s.get("observed_through", now) > days * 86400 for s in sides):
-        return stale
     if not all(s.get("stage") == "rule" for s in sides):
-        return {"parsed": "inconclusive", "alerted": "inconclusive"}
+        return inconclusive
+
+    # A new query or a baseline captured after the runs cannot date the evidence.
+    as_of = baseline.get("as_of")
+    if (
+        baseline.get("schema") != "replicant-coverage-1"
+        or baseline.get("vendor") != "fortigate"
+        or type(as_of) is not int
+        or not 0 < as_of <= min(s["started"] for s in sides)
+    ):
+        return dict(stale, reason="baseline")
+    ended = min(s["ended"] for s in sides)
+    if now - ended > days * 86400:
+        return dict(stale, reason="age")
     return dict(
+        ended=ended,
         observed=min(s["observed_through"] for s in sides),
         parsed="pass",
         alerted=result["verdict"],
@@ -215,7 +229,7 @@ def snapshot(
             raise ValueError("invalid pilot baseline")
         lab = pilot_status(checker.review(pilot, now), scope, key, baseline, now, days)
         if scope != recorded:
-            lab = {"parsed": "stale", "alerted": "stale"}
+            lab = {"parsed": "stale", "alerted": "stale", "reason": "scope"}
     return dict(
         schema="replicant-coverage-1",
         vendor=vendor,
@@ -246,6 +260,13 @@ def main() -> int:
             args.pilot,
             args.current_scope,
         )
+    except ValidationError:
+        # Pydantic errors include fragments of the original private input.
+        print(
+            "Cannot build coverage snapshot. Check the recorded and current scope files.",
+            file=sys.stderr,
+        )
+        return 2
     except (ValueError, ImportError, OSError, KeyError) as exc:
         print(f"Cannot build coverage snapshot: {exc}", file=sys.stderr)
         return 2

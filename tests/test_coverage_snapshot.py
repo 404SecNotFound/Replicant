@@ -14,6 +14,7 @@
 """Ensure coverage state follows the observed run and goes stale on drift."""
 
 import json
+import sys
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -25,7 +26,8 @@ from replicant.core.models import RunRequest, load_catalog, load_scenario_catalo
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
 from replicant.scenario.composer import compose
-from tools.coverage_snapshot import joins, pilot_status, snapshot
+from tests.test_rep001_pilot import NOW, make_pair
+from tools.coverage_snapshot import joins, main, pilot_status, snapshot
 
 
 @pytest.fixture
@@ -88,14 +90,14 @@ def test_scenario_joins_fail_independently():
 def test_stale_pilot_and_benign_failures():
     revision = dict(rule_id="fixture", rule_revision="2", parser_revision="3")
     current = dict(revision=revision, owner="lab")
-    side = dict(stage="rule", observed_through=1000)
+    side = dict(stage="rule", started=850, ended=950, observed_through=1000)
     result = dict(
         **current,
         verdict="fail",
         positive=dict(**side, run_id="a"),
         negative=dict(**side, run_id="b"),
     )
-    baseline = dict(vendor="fortigate", pilot_key="hash")
+    baseline = dict(schema="replicant-coverage-1", vendor="fortigate", pilot_key="hash", as_of=800)
     row = pilot_status(result, current, "hash", baseline, 1200, 30)
     assert row["parsed"] == "pass" and row["alerted"] == "fail"
     for field in ("rule_revision", "parser_revision"):
@@ -103,3 +105,67 @@ def test_stale_pilot_and_benign_failures():
         assert pilot_status(result, updated, "hash", baseline, 1200, 30)["alerted"] == "stale"
     assert pilot_status(result, current, "changed", baseline, 1200, 30)["parsed"] == "stale"
     assert pilot_status({}, current, "hash", baseline, 1200, 30)["alerted"] == "inconclusive"
+
+
+def test_pilot_age_starts_at_the_earliest_run_end_even_with_later_queries(tmp_path):
+    pilot = make_pair(tmp_path)
+    root = tmp_path / "empty"
+    root.mkdir()
+    start = NOW - 4000
+    ended = start + 900
+    baseline = snapshot(root, "fortigate", start - 1, 1)
+
+    def read(now):
+        (pilot / "baseline.json").write_text(json.dumps(baseline))
+        return snapshot(root, "fortigate", now, 1, pilot, pilot / "scope.json")["pilot"]
+
+    current = read(ended + 86400)
+    assert current["parsed"] == current["alerted"] == "pass"
+    assert current["observed"] == ended + 120
+    assert current["ended"] == ended
+    expired = read(ended + 86401)
+    assert expired["parsed"] == expired["alerted"] == "stale"
+    assert expired["reason"] == "age"
+    baseline["as_of"] = start + 1
+    late = read(NOW)
+    assert late["alerted"] == "stale" and late["reason"] == "baseline"
+
+
+@pytest.mark.parametrize("stamp", [None, False, True, -1, "100", 0, 200.5, 851])
+def test_unusable_baseline_cannot_promote_a_pilot(stamp):
+    current = dict(revision=dict(rule_id="x", rule_revision="2", parser_revision="3"), owner="lab")
+    side = dict(stage="rule", started=850, ended=950, observed_through=1000)
+    result = dict(
+        **current,
+        verdict="pass",
+        positive=dict(**side, run_id="a"),
+        negative=dict(**side, run_id="b"),
+    )
+    baseline = dict(
+        schema="replicant-coverage-1", vendor="fortigate", pilot_key="hash", as_of=stamp
+    )
+    status = pilot_status(result, current, "hash", baseline, 1200, 30)
+    assert status["alerted"] == status["parsed"] == "stale"
+    assert status["reason"] == "baseline"
+
+
+def test_invalid_scope_does_not_dump_private_values(tmp_path, monkeypatch, capsys):
+    scope = tmp_path / "private.json"
+    scope.write_text(json.dumps({"owner": ["private-owner-example"]}))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "coverage_snapshot",
+            str(tmp_path),
+            "--pilot",
+            str(tmp_path),
+            "--current-scope",
+            str(scope),
+        ],
+    )
+    assert main() == 2
+    output = capsys.readouterr()
+    assert not output.out
+    assert "Cannot build coverage snapshot" in output.err
+    assert "private-owner-example" not in output.err

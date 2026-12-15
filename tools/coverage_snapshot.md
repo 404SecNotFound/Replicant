@@ -24,8 +24,17 @@ smaller directories. No upload or server-side evidence listing is involved.
   the current checkout. A mismatch, unknown integrity in a legacy pack,
   a future timestamp or exceeding the age limit marks history stale.
   The default limit is 30 days. Regenerate after changing versions. A
-  static snapshot cannot see later changes on disk. The clock in the
-  browser is used to check age on display.
+  static snapshot cannot see later changes on disk. The board uses
+  whole Unix seconds and keeps checking age while open and when the
+  tab resumes. A result stays current through the last second of the
+  limit. A snapshot dated more than five minutes ahead of the browser
+  clock is stale. Check the clock before relying on any age.
+- Once the snapshot expires, both plan joins are stale. Regenerate it
+  to recompute the joins. Each run ages from its own completion time.
+  Rebuilding the snapshot cannot renew an old run. Expand a stale row
+  to inspect the original result or repeat the validation for new evidence.
+- The board rejects duplicate run IDs, an ID that is both listed and
+  excluded, and a run newer than the snapshot without an age warning.
 - Invalid run identities are excluded and counted. Exit 1 means review
   the `invalid` IDs. Exit 2 means the snapshot could not be built. Exit
   0 means the inventory was read, even when evidence failed or was stale.
@@ -45,17 +54,30 @@ the checkout pilot helper installed. Without that evidence they remain
 unmeasured. Before testing, save a snapshot from the exact checkout
 used to generate the paired runs as `baseline.json` alongside the private
 pilot files. Retain this baseline with the originals. Follow the
-[reference procedure](../docs/detection-specs/REP-001.md) and the pilot
-helper's `pilot-review.md` instructions. Obtain the current approved scope
-in the same shape as `scope.json` independently.
+[reference procedure](../docs/detection-specs/REP-001.md) and the
+[private review instructions](../docs/detection-specs/pilot-review.md).
+Obtain the current approved scope in the same shape as `scope.json`
+independently.
 
 ```bash
 python -m tools.coverage_snapshot manifests/evidence --vendor fortigate \
   --pilot /private/pilot --current-scope /private/current.json > /private/coverage.json
 ```
 
-The helper rechecks both exports. Rule, parser, scope, generator, profile
-or contract drift makes the pilot stale. A completed mapping check can
+The helper rechecks both exports. The baseline must be a FortiGate
+coverage snapshot with a matching checkout key and an `as_of` time no
+later than either run start. A missing or late timestamp leaves a
+completed pilot stale. Preserve the original pre-run baseline. If it
+was never captured, collect a new baseline and repeat the pair.
+
+The pilot's `ended` timestamp is the earlier of the two run completions.
+It sets the age limit. The earlier query completion (`observed`) is kept
+for reference. Older snapshots with only `observed` can still show local
+runs. Regenerate them with the original files to check pilot age. A stale
+pilot can give a reason of `age`, `baseline`, `components` or `scope`.
+
+Rule, parser, scope, generator, profile or contract drift makes the
+pilot stale. A completed mapping check can
 coexist with a missed positive or a benign alert. Keep the snapshot private.
 It can contain owner, rule, revision and run IDs. Neither the pilot inputs
 nor the snapshot is signed. The owner must confirm provenance and query
