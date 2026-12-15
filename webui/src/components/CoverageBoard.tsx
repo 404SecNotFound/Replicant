@@ -15,16 +15,18 @@
 // The catalog as an ATT&CK coverage matrix: one column per tactic in kill-chain
 // order, one cell per technique, and a dossier for the cell in focus. Tactics no
 // technique reaches are named, not drawn as empty columns, because a firewall log
-// cannot express them. The board reports catalog facts only; whether a rule fired
+// cannot express them. An optional local snapshot separates supplied evidence from the catalog. A live rule fire
 // is not something Replicant can see.
 
 import { useMemo, useRef, useState } from "react";
+import { CoverageEvidence } from "./CoverageEvidence";
 import { ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { absentTactics, filterTechniques, groupByTactic, logTypeOf, logTypesOf } from "@/lib/catalogView";
 import type { Technique } from "@/lib/api";
 
 interface Props {
+  vendor?: string;
   techniques: Technique[];
   selectedId: string | null;
   onSelect: (t: Technique) => void;
@@ -38,7 +40,7 @@ function FieldList({ values, empty }: { values: string[]; empty: string }) {
   return <span className="flex flex-wrap gap-1">{values.map((v) => <span key={v} className="border bg-well px-1.5 py-px font-mono text-micro text-foreground">{v}</span>)}</span>;
 }
 
-function Dossier({ technique, isLoaded, onLoad }: { technique: Technique; isLoaded: boolean; onLoad: () => void }) {
+function Dossier({ technique, vendor, isLoaded, onLoad }: { vendor?: string; technique: Technique; isLoaded: boolean; onLoad: () => void }) {
   return (
     <div className="flex min-w-0 flex-col">
       <div className="border-b p-5">
@@ -69,6 +71,7 @@ function Dossier({ technique, isLoaded, onLoad }: { technique: Technique; isLoad
           Parser-only: a pass exercises field mapping, not the shipped rule.{technique.transferability_note ? ` ${technique.transferability_note}` : ""}
         </p>}
       </div>
+      {vendor && <CoverageEvidence key={vendor} vendor={vendor} technique={technique} />}
       <div className="p-5">
         <button type="button" onClick={onLoad} disabled={!technique.implemented} className="action-button w-full">
           {isLoaded ? "Open in run workspace" : "Load into run workspace"}<ArrowRight aria-hidden="true" className="h-4 w-4" />
@@ -79,7 +82,7 @@ function Dossier({ technique, isLoaded, onLoad }: { technique: Technique; isLoad
   );
 }
 
-export function CoverageBoard({ techniques, selectedId, onSelect }: Props) {
+export function CoverageBoard({ techniques, selectedId, onSelect, vendor }: Props) {
   const [query, setQuery] = useState("");
   const [logTypes, setLogTypes] = useState<string[]>([]);
   const [focusId, setFocusId] = useState<string | null>(null);
@@ -182,7 +185,7 @@ export function CoverageBoard({ techniques, selectedId, onSelect }: Props) {
       </div>
 
       {focus && <aside ref={dossierRef} aria-label="Technique dossier" className="min-w-0 scroll-mt-4 border-t bg-frame xl:sticky xl:top-0 xl:w-[360px] xl:flex-none xl:self-start xl:border-t-0">
-        <Dossier technique={focus} isLoaded={focus.id === selectedId} onLoad={() => onSelect(focus)} />
+        <Dossier vendor={vendor} technique={focus} isLoaded={focus.id === selectedId} onLoad={() => onSelect(focus)} />
       </aside>}
     </div>
   );

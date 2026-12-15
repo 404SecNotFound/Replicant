@@ -1,0 +1,257 @@
+# Copyright 2026 Imran Hafeez (RZA)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Create a read-only, vendor-specific evidence snapshot for the Coverage board."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+import time
+from datetime import datetime
+from importlib import import_module
+from pathlib import Path
+from typing import Any
+
+from replicant.cef import serializer
+from replicant.config.settings import VENDORS, Settings
+from replicant.core.models import Catalog, RunManifest, load_catalog, load_scenario_catalog
+from replicant.core.orchestrator import Orchestrator
+from replicant.evidence.replay import replay_evidence
+from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
+from replicant.scenario import engine
+from replicant.scenario.composer import ComposedPlan, compose
+from replicant.validation.sources import file as parser
+from replicant.validation.verdict import ValidationResult
+
+RUN = re.compile(r"RUN-\d{8}T\d{6}Z-[a-f0-9]{6}")
+
+
+def joins(plan: ComposedPlan) -> dict[str, bool]:
+    """Test the two address joins independently, including stage ordering."""
+    vpn, chain, shares = plan.stages
+    return {
+        "vpn_to_path": bool(
+            not vpn.truncated
+            and not chain.truncated
+            and vpn.end_epoch
+            and chain.start_epoch
+            and vpn.end_epoch < chain.start_epoch
+            and chain.path
+            and vpn.top_tunnelip == chain.path[0]
+        ),
+        "path_to_shares": bool(
+            not chain.truncated
+            and not shares.truncated
+            and chain.end_epoch
+            and shares.start_epoch
+            and chain.end_epoch < shares.start_epoch
+            and chain.path
+            and chain.path[-1] == shares.top_src
+            and shares.top_src_count == shares.event_count > 0
+        ),
+    }
+
+
+def _pilot_key(orch: Orchestrator) -> str:
+    digest = hashlib.sha256()
+    for model in (orch.catalog.by_id("REP-001"), orch.validation_contract("REP-001")):
+        digest.update(json.dumps(model.model_dump(mode="json"), sort_keys=True).encode())
+    for module in (engine, serializer, parser, sys.modules[type(orch.profile).__module__]):
+        if not module.__file__:
+            raise ValueError("cannot identify pilot inputs")
+        digest.update(Path(module.__file__).read_bytes())
+    return digest.hexdigest()
+
+
+def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict[str, Any] | None:
+    if pack.is_symlink() or any(p.is_symlink() for p in pack.iterdir()):
+        raise ValueError("linked evidence")
+    result = ValidationResult.model_validate_json((pack / "result.json").read_bytes())
+    manifest = RunManifest.model_validate_json((pack / "manifest.json").read_bytes())
+    recipe = json.loads((pack / "replay.json").read_bytes())
+    if not isinstance(recipe, dict) or not (
+        manifest.run_id == result.run_id == pack.name
+        and manifest.technique_id == result.technique_id == recipe["technique_id"]
+        and manifest.vendor == recipe["vendor"]
+        and manifest.seed == result.seed == recipe["seed"]
+        and manifest.intensity == result.intensity == recipe["intensity"]
+        and manifest.ended_at
+        and not manifest.partial
+        and manifest.status == "done"
+        and result.tier in ("plan", "ingest")
+    ):
+        raise ValueError("inconsistent evidence identity")
+    if manifest.vendor != vendor:
+        return None
+    date = datetime.fromisoformat(manifest.ended_at)
+    if date.utcoffset() is None:
+        raise ValueError("ambiguous completion time")
+    ended = int(date.timestamp())
+    reasons: list[str] = []
+    if ended > now or now - ended > days * 86400:
+        reasons.append("age")
+    if recipe.get("schema_version") != "1.1":
+        reasons.append("unverifiable recipe")
+    else:
+        replay = replay_evidence(pack, catalog, Settings(vendor=vendor)).model_dump()
+        if not replay["matches"]:
+            reasons.append("plan")
+        if replay.get("artifacts_match") is not True:
+            reasons.append("artifacts")
+        if replay.get("changed_components") != []:
+            reasons.append("components")
+    return dict(
+        technique=manifest.technique_id,
+        run=pack.name,
+        ended=ended,
+        seed=manifest.seed,
+        intensity=manifest.intensity,
+        tier=result.tier,
+        stale=reasons,
+        generated=result.dimensions.get("plan", "not_run"),
+        received=(
+            result.dimensions.get("delivery", "not_run") if result.tier == "ingest" else "not_run"
+        ),
+    )
+
+
+def pilot_status(
+    result: dict[str, Any],
+    current: dict[str, Any],
+    key: str,
+    baseline: dict[str, Any],
+    now: int,
+    days: int,
+) -> dict[str, Any]:
+    """The two pilot runs are distinct from any full-preset loopback runs."""
+    stale = {"parsed": "stale", "alerted": "stale"}
+    if not result.get("revision"):
+        return {"parsed": "inconclusive", "alerted": "inconclusive"}
+    if (
+        baseline.get("vendor") != "fortigate"
+        or baseline.get("pilot_key") != key
+        or result.get("revision") != current.get("revision")
+        or result.get("owner") != current.get("owner")
+    ):
+        return stale
+    sides = [result.get(k, {}) for k in ("positive", "negative")]
+    if any(now - s.get("observed_through", now) > days * 86400 for s in sides):
+        return stale
+    if not all(s.get("stage") == "rule" for s in sides):
+        return {"parsed": "inconclusive", "alerted": "inconclusive"}
+    return dict(
+        observed=min(s["observed_through"] for s in sides),
+        parsed="pass",
+        alerted=result["verdict"],
+        owner=result["owner"],
+        rule=result["revision"]["rule_id"],
+        revision=result["revision"]["rule_revision"],
+        parser=result["revision"]["parser_revision"],
+        runs=[s["run_id"] for s in sides],
+    )
+
+
+def snapshot(
+    root: Path,
+    vendor: str,
+    now: int,
+    days: int,
+    pilot: Path | None = None,
+    current_scope: Path | None = None,
+) -> dict[str, Any]:
+    if vendor not in VENDORS:
+        raise ValueError("unknown vendor")
+    if days < 1 or not root.is_dir():
+        raise ValueError("provide a directory of unpacked evidence and a positive maximum age")
+    catalog = load_catalog(TECHNIQUE_CATALOG)
+    orch = Orchestrator(catalog, Settings(vendor=vendor))
+    scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id("SCEN-005")
+    plan = compose(
+        scenario,
+        catalog.by_id,
+        orch.engine,
+        1337,
+        engine.DEFAULT_ANCHOR_EPOCH,
+        orch.entities,
+        controls="positive",
+    )
+    key = _pilot_key(orch)
+    records: list[dict[str, Any]] = []
+    invalid = []
+    for pack in sorted(root.iterdir()):
+        if not RUN.fullmatch(pack.name):
+            continue
+        try:
+            row = _run(pack, catalog, vendor, now, days)
+            if row:
+                records.append(row)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            invalid.append(pack.name)
+    lab: dict[str, Any] = {"parsed": "not_run", "alerted": "not_run"}
+    if pilot or current_scope:
+        if not (pilot and current_scope and vendor == "fortigate"):
+            raise ValueError("pilot requires FortiGate, --pilot and --current-scope together")
+        checker = import_module("tools.rep001_pilot")
+        scope = checker.Scope.model_validate_json(current_scope.read_bytes()).model_dump()
+        recorded = checker.Scope.model_validate_json(
+            (pilot / "scope.json").read_bytes()
+        ).model_dump()
+        baseline = json.loads((pilot / "baseline.json").read_bytes())
+        if not isinstance(baseline, dict):
+            raise ValueError("invalid pilot baseline")
+        lab = pilot_status(checker.review(pilot, now), scope, key, baseline, now, days)
+        if scope != recorded:
+            lab = {"parsed": "stale", "alerted": "stale"}
+    return dict(
+        schema="replicant-coverage-1",
+        vendor=vendor,
+        as_of=now,
+        max_days=days,
+        pilot_key=key,
+        pilot=lab,
+        joins=joins(plan),
+        invalid=invalid,
+        runs=sorted(records, key=lambda r: (r["ended"], r["run"]), reverse=True),
+    )
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("directory", type=Path)
+    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
+    cli.add_argument("--max-days", type=int, default=30)
+    cli.add_argument("--pilot", type=Path)
+    cli.add_argument("--current-scope", type=Path)
+    args = cli.parse_args()
+    try:
+        data = snapshot(
+            args.directory,
+            args.vendor,
+            int(time.time()),
+            args.max_days,
+            args.pilot,
+            args.current_scope,
+        )
+    except (ValueError, ImportError, OSError, KeyError) as exc:
+        print(f"Cannot build coverage snapshot: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(data, indent=2))
+    return 1 if data["invalid"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

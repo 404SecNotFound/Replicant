@@ -90,3 +90,50 @@ describe("CoverageBoard", () => {
     expect(screen.getByText("No techniques match that filter.")).toBeInTheDocument();
   });
 });
+
+const runId = "RUN-20261214T100000Z-abc123";
+function openSnapshot(vendor = "fortigate", stale: string[] = []) {
+  const now = Math.floor(Date.now() / 1000);
+  const data = {
+    schema: "replicant-coverage-1", vendor, max_days: 30, as_of: now,
+    joins: { vpn_to_path: true, path_to_shares: false }, invalid: [],
+    pilot: { parsed: "not_run", alerted: "not_run" },
+    runs: [{ technique: "REP-001", run: runId, tier: "ingest", intensity: "medium",
+      seed: 1337, ended: now, stale, generated: "pass", received: "pass" }],
+  };
+  const file = new File([JSON.stringify(data)], "snapshot.json", { type: "application/json" });
+  fireEvent.change(screen.getByLabelText("Open coverage snapshot"), { target: { files: [file] } });
+}
+
+it("scopes local evidence to one technique and clears it on a profile change", async () => {
+  const props = { techniques: CATALOG, selectedId: "REP-001", onSelect: vi.fn() };
+  const { rerender } = render(<CoverageBoard {...props} vendor="fortigate" />);
+  openSnapshot();
+  expect(await screen.findByText(/Generated · pass .*Received · pass/)).toBeInTheDocument();
+  expect(screen.getByText("Paired lab alerts · Unmeasured")).toBeInTheDocument();
+  expect(screen.getByText(/Path to shares · broken/)).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: /REP-002/ }));
+  expect(screen.getByText("No local runs in this snapshot.")).toBeInTheDocument();
+  expect(screen.queryByText(/Generated · pass/)).toBeNull();
+  rerender(<CoverageBoard {...props} vendor="checkpoint" />);
+  expect(screen.queryByText("Clear snapshot")).toBeNull();
+});
+
+it("keeps stale history without displaying a current pass", async () => {
+  render(<CoverageBoard techniques={CATALOG} selectedId="REP-001" onSelect={vi.fn()} vendor="fortigate" />);
+  openSnapshot("fortigate", ["components"]);
+  expect(await screen.findByText(/Stale · components/)).toBeInTheDocument();
+  expect(screen.queryByText(/Generated · pass/)).toBeNull();
+  expect(screen.getByText(runId + "/REPORT.md")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Clear snapshot" }));
+  expect(screen.queryByText(/Stale · components/)).toBeNull();
+});
+
+it("discards the previous snapshot if its replacement has a different vendor", async () => {
+  render(<CoverageBoard techniques={CATALOG} selectedId="REP-001" onSelect={vi.fn()} vendor="fortigate" />);
+  openSnapshot();
+  await screen.findByText("Clear snapshot");
+  openSnapshot("paloalto");
+  expect(await screen.findByRole("alert")).toHaveTextContent("valid fortigate coverage snapshot");
+  expect(screen.queryByText(/Generated · pass/)).toBeNull();
+});
