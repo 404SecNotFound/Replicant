@@ -1,0 +1,35 @@
+version: 1
+cases:
+  - id: cadence
+    technique: REP-001
+    vendor: fortigate
+    intensity: low
+    seed: 1337
+    tier: ingest
+    expected_events: 98
+    require_checks: ["axis:cadence", "negative-control"]
+    require_fields: [src, dst, dpt, proto, FTNTFGTeventtime, out]
+  - id: pan-session
+    technique: REP-001
+    vendor: paloalto
+    intensity: low
+    seed: 1337
+    tier: ingest
+    expected_events: 98
+    require_fields: [src, dst, dpt, proto, rt, out]
+  - id: cp-session
+    technique: REP-001
+    vendor: checkpoint
+    intensity: low
+    seed: 1337
+    tier: ingest
+    expected_events: 98
+    require_fields: [src, dst, dpt, proto, rt, out]
+  - id: grouped-ports
+    technique: REP-002
+    vendor: fortigate
+    intensity: low
+    seed: 1337
+    tier: plan
+    expected_events: 400
+    require_checks: ["axis:unique_ports", "negative-control"]
