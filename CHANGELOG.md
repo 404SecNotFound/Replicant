@@ -101,6 +101,12 @@ Claims that have not been validated against a live vendor build or a real host a
   rejects duplicate YAML keys and incomplete field baselines. JSON and
   JUnit identify per-field row count changes even if totals stay constant.
 
+### Enforce reviewed expectations in offline CI
+
+- The [quality gate](tools/regression.md#enforce-the-offline-ci-policy)
+  checks all low-preset plans on relevant pull requests, plus smoke suite
+  fields, control status, receipt fingerprints and numeric alert limits.
+
 ### Compare offline suites with reviewed results
 
 - The [regression runner](tools/regression.md#compare-with-a-reviewed-run)
