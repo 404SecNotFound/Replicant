@@ -15,6 +15,13 @@ case needs a unique ID, technique, vendor, intensity, seed and tier. Only
 `plan` and `ingest` are accepted. Each case includes both streams where the
 catalog supports them. There is no destination or live profile option.
 
+Use integer `version: 1`. Each YAML key may occur once in its mapping.
+Repeating `require_fields` can silently drop an expectation in a general
+YAML reader. Put all selectors in one list. The runner reports the two
+line numbers and stops before creating output if keys collide, including
+keys inherited from a YAML merge. Keep shared defaults separate from
+fields a case overrides.
+
 - All cases expect a passing validation. Pin `expected_events` for exact
   counts and `require_checks` for checks that must have run and passed.
   Use the IDs from a previous pack's `result.json`. For example, require
@@ -99,8 +106,18 @@ paths. Retain the original packs separately for inspection and replay.
    changed suite exits 3. Cases may move within the suite. Adding or
    removing a case or changing any resolved case field requires review,
    including the order of required checks or fields.
+   A case with `require_fields` needs a `field_coverage` entry for each
+   selector with positive checked counts and zero missing values. Global
+   keys must cover every row. Keys on the same family must agree on its
+   size. Counts across distinct families cannot exceed the total. For older
+   reports without these measurements, retain the originals and collect
+   a new baseline before comparing field requirements.
 2. For each matching ID, the runner compares the canonical plan hash,
-   event count, catalog rule ID, component hashes and validation dimensions.
+   event count, rows checked per field, catalog rule ID, component hashes
+   and validation dimensions. For example, a VPN check that covers two
+   rows after previously covering three reports
+   `baseline field event:vpn/duser checked 3 -> 2` even if the overall
+   record count holds steady.
    Differences appear in `results.json` and JUnit and return exit 1. Other
    cases still run. The local `verdict` can be `pass` while the case
    `status` is `fail` because the baseline changed.

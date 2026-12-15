@@ -35,6 +35,21 @@ from replicant.validation.sources.file import parse_cef_line
 from replicant.validation.verdict import ValidationResult
 
 
+class _SuiteLoader(yaml.SafeLoader):
+    """Check keys after resolving YAML merges and before constructing a dictionary."""
+
+    def flatten_mapping(self, node: yaml.MappingNode) -> None:
+        super().flatten_mapping(node)
+        lines: dict[str, int] = {}
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode) or key.tag != "tag:yaml.org,2002:str":
+                raise ValueError("suite keys must be strings")
+            line = key.start_mark.line + 1
+            if key.value in lines:
+                raise ValueError(f"duplicate suite key on lines {lines[key.value]} and {line}")
+            lines[key.value] = line
+
+
 class Case(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     id: str = Field(pattern=r"^[a-zA-Z0-9_-]{1,80}$")
@@ -57,7 +72,7 @@ class Case(BaseModel):
 
 class Suite(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    version: Literal[1]
+    version: int = Field(ge=1, le=1)
     cases: list[Case] = Field(min_length=1, max_length=500)
 
     @model_validator(mode="after")
@@ -77,6 +92,12 @@ Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
 Label = Annotated[str, Field(pattern=r"^[a-z_]{1,64}$")]
 
 
+class _PassingField(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    checked: int = Field(gt=0)
+    missing: int = Field(ge=0, le=0)
+
+
 class _BaselineRow(BaseModel):
     """Use only the frozen measurements. Never open paths from a previous report."""
 
@@ -88,6 +109,7 @@ class _BaselineRow(BaseModel):
     verdict: Literal["pass"]
     dimensions: dict[Label, Literal["pass", "not_run"]]
     events: int = Field(gt=0)
+    field_coverage: dict[str, _PassingField] = Field(default_factory=dict)
     plan_sha256: Digest
     component_sha256: dict[Label, Digest]
     rule_id: str = Field(min_length=1)
@@ -118,6 +140,19 @@ class _BaselineRow(BaseModel):
             or (self.case.expected_events is not None and self.events != self.case.expected_events)
         ):
             raise ValueError("inconsistent case evidence")
+        if set(self.case.require_fields) != self.field_coverage.keys():
+            raise ValueError("field measurements differ from requirements")
+        # A row belongs to one logical family. Keys in that family share its row count.
+        families: dict[str, int] = {}
+        for key, counts in self.field_coverage.items():
+            family = key.rpartition("/")[0]
+            if not family:
+                if counts.checked != self.events:
+                    raise ValueError("incomplete global field coverage")
+            elif families.setdefault(family, counts.checked) != counts.checked:
+                raise ValueError("inconsistent family counts")
+        if sum(families.values()) > self.events:
+            raise ValueError("family counts exceed observed events")
         return self
 
 
@@ -172,6 +207,13 @@ def _baseline_differences(old: _BaselineRow, row: dict[str, Any]) -> list[str]:
     for field in ("plan_sha256", "events", "rule_id"):
         if getattr(old, field) != row[field]:
             differences.append(f"baseline {field} changed")
+    for key, counts in old.field_coverage.items():
+        current = row["field_coverage"].get(key)
+        # Truncated or ambiguous inputs already have a local failure and no counts.
+        if current is not None and counts.checked != current["checked"]:
+            differences.append(
+                f"baseline field {key} checked {counts.checked} -> {current['checked']}"
+            )
     for label, before, after in (
         ("component", old.component_sha256, row["component_sha256"]),
         ("dimension", old.dimensions, row["dimensions"]),
@@ -405,7 +447,7 @@ def main() -> int:
         suite = (
             catalog_suite(load_catalog(TECHNIQUE_CATALOG))
             if args.catalog
-            else Suite.model_validate(yaml.safe_load(args.suite.read_bytes()))
+            else Suite.model_validate(yaml.load(args.suite.read_bytes(), Loader=_SuiteLoader))
         )
         return run(suite, args.out, args.baseline)
     except (ValueError, OSError, yaml.YAMLError) as exc:

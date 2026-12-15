@@ -237,3 +237,118 @@ def test_incomplete_or_invalid_baselines_never_run(
     assert code == 3 and not out.exists()
     err = capsys.readouterr().err
     assert "baseline" in err.lower() and "private-invalid-hash" not in err
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "cases: []\n",
+        "version: 2\n",
+        "  require_fields: [missing_key]\n",
+        '  "require_checks": [missing_check]\n',
+        "  expected_events: 99\n",
+        "  seed: 1338\n",
+        "  <<: {vendor: checkpoint}\n",
+        "boolean version",
+    ],
+)
+def test_ambiguous_suite_cannot_drop_expectations(tmp_path, monkeypatch, capsys, change):
+    raw = yaml.safe_dump(
+        dict(version=1, cases=[{**CASE, "require_fields": ["src"], "require_checks": []}]),
+        sort_keys=False,
+    )
+    if change == "boolean version":
+        raw = raw.replace("version: 1", "version: true")
+    elif change.startswith("  "):
+        raw = raw.replace("  technique:", change + "  technique:")
+    else:
+        raw = change + raw
+    path = tmp_path / "cases.yaml"
+    path.write_text(raw)
+    out = tmp_path / "out"
+    monkeypatch.setattr(sys, "argv", ["regression", "--suite", str(path), "--out", str(out)])
+    assert main() == 3
+    assert not out.exists()
+    error = capsys.readouterr().err
+    if change != "boolean version":
+        assert "duplicate" in error and "line" in error
+
+
+@pytest.fixture
+def path_baseline(tmp_path):
+    case = {
+        **CASE,
+        "technique": "REP-018",
+        "expected_events": 10,
+        "require_fields": ["src", "event:vpn/duser", "traffic:forward/dst", "traffic:forward/dpt"],
+    }
+    suite = Suite.model_validate(dict(version=1, cases=[case]))
+    root = tmp_path / "reference"
+    assert run(suite, root) == 0
+    return suite, root / "results.json"
+
+
+@pytest.mark.parametrize(
+    "defect",
+    [
+        "missing_map",
+        "missing_key",
+        "extra",
+        "zero",
+        "boolean",
+        "missing_row",
+        "partial",
+        "different_family_counts",
+        "too_many",
+        "first_missing_line",
+    ],
+)
+def test_baseline_requires_complete_field_measurements(
+    tmp_path, monkeypatch, capsys, path_baseline, defect
+):
+    suite, path = path_baseline
+    data = json.loads(path.read_bytes())
+    row = data["results"][0]
+    fields = row["field_coverage"]
+    vpn = fields["event:vpn/duser"]
+    if defect == "missing_map":
+        del row["field_coverage"]
+    if defect == "missing_key":
+        del fields["event:vpn/duser"]
+    if defect == "extra":
+        fields["other"] = vpn
+    if defect == "zero":
+        vpn["checked"] = 0
+    if defect == "boolean":
+        vpn["checked"] = True
+    if defect == "missing_row":
+        vpn["missing"] = 1
+    if defect == "partial":
+        fields["src"]["checked"] = 9
+    if defect == "different_family_counts":
+        fields["traffic:forward/dpt"]["checked"] -= 1
+    if defect == "too_many":
+        vpn["checked"] = 8
+    if defect == "first_missing_line":
+        vpn["first_missing_line"] = 1
+    path.write_text(json.dumps(data))
+    code, out = rerun(tmp_path, monkeypatch, suite, path)
+    assert code == 3 and not out.exists()
+    assert "baseline" in capsys.readouterr().err
+
+
+def test_report_changed_family_counts_even_when_total_and_hashes_agree(
+    tmp_path, monkeypatch, path_baseline
+):
+    suite, path = path_baseline
+    data = json.loads(path.read_bytes())
+    row = data["results"][0]
+    row["field_coverage"]["event:vpn/duser"]["checked"] = 3
+    path.write_text(json.dumps(data))
+    code, out = rerun(tmp_path, monkeypatch, suite, path)
+    assert code == 1
+    result = json.loads((out / "results.json").read_text())["results"][0]
+    assert result["status"] == "fail" and result["verdict"] == "pass"
+    assert result["events"] == row["events"] and result["plan_sha256"] == row["plan_sha256"]
+    assert result["differences"] == ["baseline field event:vpn/duser checked 3 -> 2"]
+    assert ET.parse(out / "junit.xml").findtext("testcase/failure") == result["differences"][0]
