@@ -1,5 +1,9 @@
 # Roadmap: Replicant as a detection validation platform
 
+> **Historical record.** The status and counts below describe an earlier revision.
+> For current commands and evidence limits, see the
+> [detection engineering workflows](../README.md#workflows-for-detection-engineers).
+
 **Status:** historical execution plan, partially implemented. Authored 2026-08-31
 against `main @ af5a9bd` (v0.8.0), Python suite green at 972 passed / 3 skipped.
 **Analysis this executes:** `docs/detection-validation-platform-review.md`.

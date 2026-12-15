@@ -1,5 +1,9 @@
 # Replicant backlog and recommendations
 
+> **Historical record.** The status and counts below describe an earlier revision.
+> For current commands and evidence limits, see the
+> [detection engineering workflows](../README.md#workflows-for-detection-engineers).
+
 Captured 2026-07-19 from DJR's ideas, with Claude's recommendations. These are post-Phase-4 items.
 Sequencing recommendation: finish Phase 4 (scenario composition) first, then 1, then 3, then 2.
 

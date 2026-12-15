@@ -19,8 +19,9 @@ human-authored reference for the detection its telemetry is shaped to exercise.
   step. A spec that drifts from the catalog is a defect.
 - **Honest about what a green result proves.** Each spec states its
   transferability (does exercising it exercise the *shipped* rule, or only its
-  parser?) and repeats the standing delivery caveat: every timing and delivery
-  claim in this project is loopback-only until the first observed rule fire.
+  parser?). Local receipt and timing checks leave live parsing and rule
+  behavior unconfirmed. The [lab runbook](../../tasks/lab-test-runbook.md)
+  separates raw receipt, field mapping and alert outcomes.
 
 For paired REP-001 evidence, see the [offline pilot review](pilot-review.md).
 

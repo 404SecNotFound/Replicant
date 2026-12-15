@@ -1,5 +1,9 @@
 # Triage of the "10x" feature roadmap
 
+> **Historical record.** The status and counts below describe an earlier revision.
+> For current commands and evidence limits, see the
+> [detection engineering workflows](../README.md#workflows-for-detection-engineers).
+
 An eight-feature roadmap totalling roughly 58 to 62 person-weeks was produced
 externally and reviewed on 2026-08-30 against `v0.7.0`. The source documents are
 **not in this repository by design**: they are working material, and what belongs
