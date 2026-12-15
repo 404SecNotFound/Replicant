@@ -91,11 +91,9 @@ def parse_anchor(value: str) -> int:
 def stale_anchor_warning(anchor_epoch: int, *, sending: bool, now: int | None = None) -> str | None:
     """Warn when a live send would carry event times far from the present.
 
-    The default anchor is deliberately fixed so identical seeds produce
-    byte-identical output. That is right for artifacts written with ``--to-file``
-    and for the golden tests, and wrong the moment events go to a real collector:
-    the syslog header is stamped at send time while the CEF ``eventtime`` stays at
-    the anchor, so the two disagree by however long ago the anchor was.
+    Offline plans use a fixed anchor for reproducible files and golden tests.
+    Live CLI sends default to the current time. An explicit historical anchor
+    can still separate CEF event time from the syslog header's send time.
 
     Whether that matters depends on the receiving SIEM. If it keys on receipt
     time, the run looks normal. If it keys on the parsed event time, the events

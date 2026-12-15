@@ -1,5 +1,9 @@
 # Replicant as a detection validation platform: architecture review and roadmap
 
+> **Historical record.** The status and counts below describe an earlier revision.
+> For current commands and evidence limits, see the
+> [detection engineering workflows](../README.md#workflows-for-detection-engineers).
+
 Reviewed against `main` at `af5a9bd` (v0.8.0) on 2026-08-31. Read for this review: the
 Python package (10,786 lines across 34 modules), the 24-entry technique catalog, the
 3-entry scenario catalog, the FastAPI surface, and the React UI's data layer and

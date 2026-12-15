@@ -1,5 +1,9 @@
 # Replicant roadmap, 2026-09
 
+> **Historical record.** The status and counts below describe an earlier revision.
+> For current commands and evidence limits, see the
+> [detection engineering workflows](../README.md#workflows-for-detection-engineers).
+
 Produced by a five-persona debate on 2026-09-01 (CISO, Detection Engineer, Threat
 Researcher, SOC Operations Leader, and CPO as chair), run as a workflow: each principal
 filed positions grounded in the real code, the four domain experts cross-examined the whole

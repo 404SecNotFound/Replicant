@@ -34,6 +34,7 @@ Replicant fabricates realistic firewall CEF logs for FortiGate, Palo Alto PAN-OS
 - [What the output looks like](#what-the-output-looks-like)
 - [Technique catalog](#technique-catalog)
 - [Offline detection validation](#offline-detection-validation)
+- [Workflows for detection engineers](#workflows-for-detection-engineers)
 - [Three ways to run it](#three-ways-to-run-it)
 - [Safety model](#safety-model)
 - [Optional authoring tools](#optional-authoring-tools)
@@ -56,7 +57,7 @@ Replicant takes a narrower, more useful position. It reproduces a specific firew
 
 - A fabricator of log text. Every output is a synthetic string sent to one operator-configured collector.
 - Vendor-profile driven. FortiGate (FortiOS) was modeled first, field-for-field, against a documented CEF reference; Palo Alto PAN-OS and Check Point followed. Each profile has its own reference doc with golden sample lines used as the correctness oracle.
-- A validation harness whose technique catalog maps one-to-one to detection use cases.
+- A validation harness that links each technique to a detection use case. Several techniques can exercise the same rule.
 - Deterministic and seedable, so a run is reproducible for tests and for the analyst reviewing it.
 - Open-source detection-as-code tooling for detection engineers, CLI-first. The web UI is an optional extra; anything the menu does, `replicant run ...` does headless. Apache-2.0, no vendor affiliation.
 
@@ -177,7 +178,7 @@ For an authorized lab, substitute the collector address and port. Save the desti
 
 ```bash
 replicant connect --host 10.20.0.50 --port 514 --transport udp --save lab-udp --test
-replicant run REP-001 --profile lab-udp --intensity medium --duration 15m --seed 1337 --anchor now --pace plan --controls positive
+replicant run REP-001 --profile lab-udp --vendor fortigate --mark-synthetic --intensity medium --duration 15m --seed 1337 --anchor now --pace plan --controls positive
 ```
 
 `connect --test` sends one benign line and prints what that did and did not establish, the same report the web UI's Collector tab shows from *Send test log*: a verdict, the source -> destination path with its interface and next hop, what the result proves and what it does not. It exits 1 when the collector refused or could not be reached. A UDP verdict is never stronger than `sent_unconfirmed`, because UDP has no acknowledgement; confirm receipt on the collector. Every live run prints the same path line on stderr before it sends, so a mistyped collector octet that routes via a gateway is visible before the first datagram.
@@ -335,10 +336,10 @@ and per-source deny burst axes. REP-011 deliberately does not: a credible VPN
 geovelocity control requires observed GeoIP or ASN enrichment and approved-travel
 context that synthetic address ranges cannot supply.
 
-The current catalog contract, corrected defects, per-technique limitations, and
-remaining negative-control work are recorded in the
-[2026-09-08 catalog review](docs/catalog-review-2026-09-08.md). An objective is a
-test hypothesis, not a claim that a production detection has fired.
+Use `replicant validate show REP-001 --json` with the technique ID you want
+to inspect. It resolves the current contract and lists its limitations. The
+[September review](docs/catalog-review-2026-09-08.md) records earlier findings.
+A catalog objective describes a hypothesis that still needs a rule test.
 
 Each technique produces a statistically shaped stream rather than flat constants. REP-001 holds the source, destination, port, and protocol constant while varying byte sizes and session identifiers on a fixed interval with jitter. REP-003 holds one source and one port while sweeping many unique destination hosts, mostly denied. REP-004 emits high-entropy query names under one synthetic parent domain with query types weighted toward TXT and NULL.
 
@@ -368,6 +369,27 @@ and checks the seven files listed in the recipe separately. CLI packs default to
 See the [offline validation contract and evidence reference](docs/offline-detection-validation.md).
 
 <img src="docs/images/webui-validation.jpg" alt="A technique validation contract with expected event family and fields, Tier 0 and Tier 1 actions, a Tier 0 pass, and delivery and detection dimensions clearly marked NOT RUN" width="900" />
+
+## Workflows for detection engineers
+
+The following helpers run from a source checkout with Replicant installed.
+Use a new output directory for each run. Keep lab data outside the repository.
+
+| Question | Start here | Result |
+|---|---|---|
+| Did a plan, field or local receipt check regress? | [Run a regression suite](tools/regression.md) | Case differences, JSON, JUnit and evidence packs |
+| Does a candidate rule also alert on scheduled services? | [Score the synthetic benchmark](tools/specificity.md) | Missed cases, repeat alerts, false alerts by role and latency |
+| Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, stale runs, field gaps and scenario joins |
+| What does a completed lab test establish? | [Review private REP-001 exports](docs/detection-specs/pilot-review.md) | Receipt, parsing, rule outcome and delay for a specific pair |
+
+For a first comparison, run the small suite with local TCP and generate the
+synthetic benchmark. The reference score demonstrates the scoring method.
+Provide an independent rule export to assess your own rule.
+
+```bash
+python -m tools.regression --suite tools/regression.yaml --out out/smoke
+python -m tools.specificity out/cadence --seed 1337
+```
 
 ## Three ways to run it
 
@@ -635,7 +657,10 @@ The loopback transport test stands up an in-process UDP, TCP, and TLS receiver, 
 
 The next milestone is a paired [REP-001 lab test](tasks/lab-test-runbook.md) against an owner-approved LogRhythm rule. Record the source type, parser and rule revisions, event-time mapping, received counts, positive alert, alert latency and a completed benign observation window. Missing evidence stays inconclusive.
 
-The longer-term goal is repeatable regression testing of owner-supplied detections with versioned evidence. The current CLI exposes plan and loopback ingestion checks only. See the [decision record](docs/roadmap-2026-09.md) and [release history](CHANGELOG.md).
+Use the [current workflows](#workflows-for-detection-engineers) for checkout tools.
+The [September roadmap](docs/roadmap-2026-09.md), [earlier proposal review](docs/10x-roadmap-triage.md)
+and [execution plan](tasks/detection-validation-roadmap.md) preserve historical
+decisions. See the [release history](CHANGELOG.md) for tagged versions.
 
 The Palo Alto and Check Point profiles remain beta. Verification of all three vendors requires real device captures. FortiGate golden lines were constructed from documentation.
 

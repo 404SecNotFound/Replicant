@@ -1,14 +1,14 @@
 # Replicant — User Acceptance Test (UAT) Plan
 
 Owner (QA lead): Claude Code (automated suites) + DJR/RZA (manual suites)
-Status: **Revision 5**. Round 1 automated scope executed and signed **GO**, with
+Status: **Revision 6**. Round 1 automated scope executed and signed **GO**, with
 manual Suites C/D still open; Round 2 (Phase 4
 scenarios + Linux installer) executed to **CONDITIONAL GO**, with manual and
 unprivileged-host cases still open; Round 3 (live SIEM
 ingestion) authored, blocked on a lab; Round 4 (PR #101 validation trust foundations)
 authored and not executed as a UAT round; Round 5 (operations console web UI) authored,
 with its automated case executed and its manual cases open.
-Authored: 2026-07-19 · Revised: 2026-10-20
+Authored: 2026-07-19 · Revised: 2026-12-15
 
 **Revision history**
 - **r1 (2026-07-19)** — Phases 1, 1.5, 2, 3. Suites A–E. Executed; automated verdict GO; Suites C/D still pending DJR.
@@ -29,6 +29,10 @@ Authored: 2026-07-19 · Revised: 2026-10-20
   CORE-13, WEB-03, TUI-01 and the Suite C prompt now say 31 techniques, 31 contracts and
   93 Tier 0 presets, checked against `replicant/data/technique-catalog.yaml` and
   `tests/test_validation_contracts.py`. No executed result changed.
+
+- **r6 (2026-12-15)** aligns the pending lab checks with current live anchors,
+  control selection and timing. Record the exact revision under test with the
+  private results. Prior execution records and manual outcomes are unchanged.
 
 ## 1. Purpose & scope
 
@@ -61,9 +65,9 @@ packaging fix, and the light theme.
 
 **In scope — Round 3 (new)**
 - **Live ingestion into a real LogRhythm deployment.** Every transport test in Rounds 1 and 2 used a loopback receiver, so nothing in this plan has ever proved that a real SIEM identifies the log source, parses the CEF, or fires on it.
-- Event-time correctness on a live send: `--anchor now` versus the default fixed anchor, and the stale-anchor warning.
+- Live event time with the default and `--anchor now`, plus a separate explicitly historical warning case.
 - MPE parsing fidelity against the field-mapping table in `docs/fortigate-cef-reference.md`, which is the oracle for what each field is supposed to become.
-- Resolving the two `[Unverified]` FortiGate signature IDs (`dns:dns-query` 54803, SSL-VPN `tunnel-up` 39947) against a real parser.
+- Checking FortiGate parser behavior for 54803, 39947, 32001 and 44547. Device fidelity needs separate evidence.
 - Whether the detection a technique targets actually fires on the malicious pattern **and stays quiet on the benign baseline**.
 
 **In scope, Round 4 (authored, not executed)**
@@ -85,7 +89,7 @@ packaging fix, and the light theme.
 **Out of scope**
 - **Authoring or tuning the LogRhythm AIE rules themselves.** Replicant exercises a detection; it does not write one. A rule that does not exist in the lab is a gap in the lab, not a defect in Replicant, and is recorded as such.
 - SIEMs other than LogRhythm. The blueprint is explicit that LogRhythm is first; Splunk, Sentinel and Elastic are not covered here.
-- Web UI scenario support. Deferred fast-follow per `docs/phase4-scenario-composition-design.md` §13; the SPA and `web/server.py` carry zero scenario surface today. CHAIN-16 asserts that absence rather than testing function.
+- Launching scenarios from the web UI. CHAIN-16 checks that boundary. The Coverage dossier can display offline SCEN-005 joins.
 - macOS and Windows installer support, container images, systemd units, and system-wide `/opt` deployment. All stated non-goals in `docs/linux-install-script-design.md` §9.
 - Ad-hoc scenario chains from CLI arguments (curated catalog only) and the optional LLM advisor seam. Both deferred, §13.
 
@@ -135,7 +139,7 @@ for Round 4, which targets the open validation branch below.
 
 **Suite H entry criteria (live SIEM — additional)**
 - [ ] A LogRhythm deployment DJR controls and is authorised to send test data into. Suite H writes synthetic events into a real log store; they are indistinguishable from production data to anyone who did not run the test, so the destination must be a lab, not a customer or a shared production estate.
-- [ ] A syslog log source configured for the sending host, and a FortiGate MPE policy available to it. FortiGate first: it is the only vendor whose golden lines are confirmed rather than `[Unverified]`.
+- [ ] A syslog log source configured for the sending host, and a FortiGate MPE policy available to it. The FortiGate golden lines are documentation-based fixtures. They cannot establish appliance fidelity.
 - [ ] Network path from the Replicant host to the collector on the chosen port, and a way to observe arrival independent of the SIEM UI (a packet capture, or the collector's own counters). SIEM-11 needs this to prove the egress claim rather than infer it.
 - [ ] At least one AIE rule or alarm in the lab that corresponds to a technique's `ndr_uc`. Without one, SIEM-08 and SIEM-09 cannot run and Round 3 stops at "parses correctly", which is a weaker claim than the one this suite exists to make.
 - [ ] A marker to bound the test window (a note of the start time, or a dedicated log source), so events from this suite can be separated from whatever else the lab ingests.
@@ -331,7 +335,7 @@ Note the CLI/menu asymmetry recorded as OBS-005: `scenario run` takes `--to-file
 | CHAIN-04 | FR-9 | Unknown id fails cleanly | `replicant scenario show SCEN-999` | `unknown scenario` + hint to run `scenario list`; exit 1; no traceback | |
 | CHAIN-05 | FR-10, SR-5 | Successful run writes a paired manifest + advisory | `replicant scenario run SCEN-001 --seed 1337 --to-file ./out/s1.log --no-send` | `manifests/SCEN-001-seed1337-<timestamp>-<8hex>.json` plus an `.advisory.md` sharing that full stem; 3 summary lines (events/stages, manifest, advisory) | |
 | CHAIN-06 | FR-6, FR-10 | Determinism across identical runs | Run SCEN-002 seed 1337 to file twice; `diff` the CEF; diff the advisories | CEF byte-identical; advisory identical apart from timestamps | |
-| CHAIN-07 | FR-11 | Off-hours alignment surfaces in the kill chain | `replicant scenario show SCEN-001`; read the kill-chain table | Exfil stage annotated `(+Nd aligned)`, from `align: next-off-hours` on the REP-005 stage. This is the one chain carrying it | |
+| CHAIN-07 | FR-11 | Check off-hours alignment | Inspect `replicant scenario show SCEN-001` and `replicant scenario show SCEN-004`. | Both include REP-005. Its activity falls within the UTC+04:00 off-hours window. Check event times before expecting an extra alignment annotation. | |
 | CHAIN-08 | FR-11 | Mixed correlation keys render per stage | `replicant scenario show SCEN-003` | Credential stages (REP-007) correlate on user; C2 stage (REP-001) correlates on host; both shown in the `correlate on` column | |
 | CHAIN-09 | FR-12 | Advisory stays advisory-only | Read any generated `.advisory.md` | Boundary blockquote present verbatim; coverage and correlation prompts only; **no** rule logic, no AIE/Sigma/KQL syntax, no thresholds presented as a rule | |
 | CHAIN-10 | FR-12 | Coverage and gaps both rendered | Same advisory | `## ATT&CK coverage` lists `Covered:` and a `Gaps` block naming techniques the catalog can exercise but this chain does not | |
@@ -340,7 +344,7 @@ Note the CLI/menu asymmetry recorded as OBS-005: `scenario run` takes `--to-file
 | CHAIN-13 | FR-2 | Vendor selection applies to scenarios | `scenario run SCEN-001 --vendor checkpoint --to-file f --no-send` | Every line renders `CEF:0\|Check Point\|…`; repeat for `paloalto` | |
 | CHAIN-14 | SR-4 | eps cap governs the whole chain | `scenario run SCEN-003 --rate 50` to a loopback receiver | Delivered rate ≤ 50/s measured across the full chain, not reset per stage | |
 | CHAIN-15 | SR-2 | Entities synthetic across every stage | Scan a full scenario `--to-file` output | All IPs in RFC1918/documentation ranges; usernames and DNS names synthetic. Multi-stage chains reuse entities across techniques, so this is not covered by CORE-06 | |
-| CHAIN-16 | — | Web UI scenario surface absent, no regression | With the server running, request `/api/scenarios`, `/api/scenarios/SCEN-001`, `/api/scenario/list`, `/api/runs/scenario`, `/ws/scenario`. In the UI, confirm there is no scenario control in the navigation, the Coverage tab, the run form, or the Docs tab | All five routes 404. No scenario control anywhere in the UI. Asserts the documented deferral (OBS-006), not a feature | |
+| CHAIN-16 | — | Scenario launch remains CLI and menu only | Check navigation and run forms, then request `/api/scenarios`, `/api/scenarios/SCEN-001`, `/api/scenario/list`, `/api/runs/scenario` and `/ws/scenario`. | No launch action and all five routes return 404. UI-09a may display SCEN-005 plan joins. | |
 
 ## 10. Suite G — Linux installer (DJR-driven, requires a Linux host)
 
@@ -386,32 +390,26 @@ New in r3. This is the **oldest open item in the project**; it predates v0.1.0 a
 | ID | Req | Objective | Steps | Expected | Result |
 |----|-----|-----------|-------|----------|--------|
 | SIEM-01 | LR-1 | One benign line arrives | `replicant connect --host <collector> --port 514 --transport udp --test` | Exactly **one** message reaches the collector and is searchable in LogRhythm. Record the ingestion lag. One, not zero and not several: the test sends a single benign `traffic:forward accept` line | |
-| SIEM-02 | LR-2 | Log source identified as FortiGate | Inspect the log source LogRhythm assigned to the sending host | Identified as a Fortinet FortiGate syslog source, **not** Unknown and not a generic syslog catch-all. Record the exact log source type and the MPE policy applied. If it lands as Unknown, that is a High defect: it means the syslog framing or header does not look like FortiGate to the platform | |
+| SIEM-02 | LR-2 | Identify the source | Inspect the log source, MPE assignment, framing and header from Phase 1. | The intended Fortinet FortiGate source type and policy apply. Record mismatches before attributing a cause. | |
 | SIEM-03 | LR-2 | MPE parses rather than shelving it | Search for the message and read its classification | Message is parsed and classified, not filed as Unidentified. Record the Common Event assigned. A message that ingests but does not parse is a **fail**: it is invisible to every rule that keys on a field | |
 | SIEM-04 | LR-3 | Field mapping matches the oracle | Run REP-001 low with `--anchor now`. Compare LogRhythm's parsed metadata against the field-mapping table in `docs/fortigate-cef-reference.md` | Source/destination IP, source/destination port, protocol, action, bytes in/out, and device identity all populate the fields the reference says they map to. **Compare field by field against the table, not by eye.** Any mismatch is a defect against the reference doc; record which side is wrong before changing either | |
-| SIEM-05 | LR-4 | **Event time is correct on a live send** | Run once with `--anchor now`, once with the default fixed anchor. Compare the event time LogRhythm records against the receipt time | With `--anchor now`: event time within minutes of receipt. With the default: event time roughly a year in the past. **This case is the reason the suite exists.** That exact condition once made every recent-window rule silent, which is indistinguishable from a detection that does not work. If `--anchor now` does not produce a current event time, everything downstream of it is unreliable | |
-| SIEM-06 | LR-4 | Stale anchor warns before emitting | Start a live send with the default anchor | The CLI prints the stale-anchor warning **before** any event is transmitted (`STALE_ANCHOR_DAYS = 2`, `replicant/config/settings.py`). A warning printed after the fact does not count | |
+| SIEM-05 | LR-4 | Check current live time | Follow runbook 2.1 with the anchor omitted and with `--anchor now`. Compare raw CEF time, parsed time and receipt. | Both runs carry current event times. Correct for clock offset and record ingestion lag separately. | |
+| SIEM-06 | LR-4 | Exercise the stale warning | Run the historical control in runbook 2.2 with `--anchor 1752586800`. | The CLI warns before transmission when the anchor is more than two days from now. Search by marker and historical event time. | |
 | SIEM-07 | LR-1, LR-5, SR-4 | Rate is survivable and capped | `--rate 50`, then step up (200, 500) watching the collector | No drops and no queue growth at each step. Record the lab's ceiling. Note the `eps_cap` default is **2000**, which is likely well above what a lab collector wants; the cap governs sending, so a live send is throttled where a `--no-send` run is not | |
-| SIEM-08 | LR-6 | **A detection actually fires** | Pick a technique whose `ndr_uc` maps to a rule that exists in the lab (`replicant list` prints the mapping). Run it at an intensity the rule should catch | The alarm fires within its evaluation window, and its evidence points at the synthetic entities from the run. Record the technique, the rule, the intensity, and the time to alarm | |
-| SIEM-09 | LR-6 | **The matched control does not fire it** | Same rule. For a technique with `emits_foil`, run `--controls negative`; otherwise use its documented embedded history or a lab-owned benign capture | The rule stays quiet. This distinguishes a detection from an alarm that fires on everything. A rule that fires on both SIEM-08 and SIEM-09 has a false-positive problem the lab should know about. REP-011 has no synthetic GeoIP control and must not be substituted with supplied country strings | |
-| SIEM-10 | LR-3 | Resolve the two `[Unverified]` signature IDs | Run REP-004 (`dns:dns-query`) and REP-007 (`event:vpn`, includes a `tunnel-up` success). Read what the parser makes of signature **54803** and **39947** | Either the parser accepts them, in which case the `[Unverified]` markers in `replicant/profiles/fortigate.py:53,55` come off, or it does not, in which case the correct values are recorded and the code, the reference doc and the CHANGELOG are all corrected together. `dns-response` 54802 and `login-fail` 39426 are already confirmed and serve as the control. *Updated 2026-10-19:* REP-007 emits 39947 only at high, and only once, so use REP-011 for 39947; two more `[Unverified]` IDs exist since 2026-10-07 (32001 and 44547, both emitted by REP-028); the markers are on the `LOGID_*` constants in `replicant/profiles/fortigate.py`, not at lines 53/55. Commands: `tasks/lab-test-runbook.md` Phase 1.3 | |
+| SIEM-08 | LR-6 | Check the positive control | Use the owner-approved REP-001 rule and runbook 4.1. Retain the final manifest and independent export. | After count and parsing checks, match the rule revision, run ID, entity and window. Record delay from callback eight. | |
+| SIEM-09 | LR-6 | Check the matched benign control | Isolate rule state and follow runbook 4.2 with the same revisions. Complete the [paired review](../docs/detection-specs/pilot-review.md). | Zero matching benign alerts after complete receipt, parsing and observation. Any matching benign alert fails. Missing evidence is inconclusive. | |
+| SIEM-10 | LR-3 | Check parser classification | Follow runbook 1.3 for REP-004, REP-011, REP-028 and REP-007. | Record how the parser handles 54803, 39947, 32001 and 44547. Compare 39426. Keep vendor caveats pending independent appliance evidence. | |
 | SIEM-11 | SR-1 | Egress is the collector and nothing else | Packet-capture the sending host for the duration of a live run | Traffic to the configured collector only. No DNS resolution of the synthetic domains, no connection to any documentation-range address, no telemetry anywhere. This is safety rule 1 tested against real infrastructure instead of a loopback socket | |
 | SIEM-12 | SR-2 | What lands in the SIEM is synthetic | Query the ingested events for source and destination addresses and any domains | Addresses confined to RFC1918 and the documentation ranges (192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24). Domain strings stay under IANA documentation domains or `.invalid`. Replicant performs no DNS lookup or connection to those names; note that documentation domains can themselves resolve. An analyst finding these later must be able to tell they were synthetic | |
-| SIEM-13 | LR-1, SR-5 | Manifest reconciles with what arrived | After a completed run, compare `manifests/<run>.json` against the SIEM's event count for the window | The manifest's event count matches the number ingested. A shortfall is loss and needs SIEM-07 revisited; an excess means the window caught something else. The manifest is the reproduction recipe, so attach it to every recorded result | |
+| SIEM-13 | LR-1, SR-5 | Reconcile each stage | Use Phase 3. Compare planned, rendered and socket counts with raw and parsed rows scoped by run ID. | All records match including multiplicity. Equal totals alone cannot rule out loss plus duplicates. Investigate count differences before inferring loss. | |
 | SIEM-14 | LR-3 | Palo Alto and Check Point, if the lab has them | Repeat SIEM-02..04 with `--vendor paloalto` and `--vendor checkpoint` against matching log sources | Optional and **expected to be skipped**. Both profiles' golden lines are `[Unverified]` and have never been checked against a live build (3 PA markers, 4 CP). Any result here is a bonus; a failure is a known-unknown being resolved, not a regression | |
 
 ## 11b. Suite I — Timing fidelity (DJR-driven, requires the LogRhythm lab)
 
-New in r4, covering everything shipped in **v0.4.0** (plan-timed pacing) and **v0.5.0**
-(`--duration` across the catalog and on scenarios). Both releases are published and
-**neither has been confirmed against a real collector.** Every claim below was proved
-against a loopback socket, which validates the scheduler and proves nothing about
-ingestion, parsing, or whether a rule fires.
-
-This suite exists because the two releases changed *when* events arrive and *how much*
-behaviour a run contains. Those are the two properties an interval-keyed detection reads,
-so a green Suite H tells you the events are parsed and still tells you nothing about
-whether a beacon rule can fire on them.
+Suite I measures scheduling, duration and the time basis of a lab-owned rule.
+Local pacing tests cannot establish a collector's behavior. Use the
+[runbook timing cases](lab-test-runbook.md) for exact commands and seed-specific
+expected counts, event spans and gaps. Retain results in a private worksheet.
 
 **Run Suite H first.** Every case here assumes ingestion and parsing already work; if
 SIEM-03 has not passed, a failure here cannot be attributed.
@@ -423,21 +421,21 @@ times, so an unmeasured clock offset will be misattributed to pacing.
 
 | ID | Req | Objective | Steps | Expected | Result |
 |----|-----|-----------|-------|----------|--------|
-| TF-08 | TF-0 | Quantify host clock offset before trusting any timing result | On the Replicant VM and the LogRhythm host, capture `date -u +%s` within the same few seconds. Also compare `chronyc tracking` / `timedatectl` on both | Offset under 2s. Anything larger is recorded as a number and subtracted from every reading below. A ~19 minute offset was seen once and never explained; if it reproduces, stop and fix NTP before continuing | |
-| TF-01 | TF-1 | Burst reproduces the original defect, on the wire | `replicant run REP-001 --intensity low --anchor now --pace burst --host <collector>`. Capture with `tcpdump -tt` | All ~49 datagrams arrive inside ~1s while carrying ~238 minutes of event times. This is the **pre-v0.4.0 behaviour** and is expected to look wrong; it is the control for TF-02 | |
-| TF-02 | TF-1 | Plan pacing delivers a stream, not a snapshot | Same run with `--pace plan`. Capture arrival times | Run takes ~238 minutes. Inter-arrival gaps track the plan's own gaps (242-356s), not a fixed rate. Record the observed spread | |
+| TF-08 | TF-0 | Quantify clock offset | Follow Phase 0.2 on both hosts. | Require an offset under two seconds. Correct larger differences before testing. Record the measured offset. | |
+| TF-01 | TF-1 | Measure burst delivery | Run TF-01 in runbook Phase 6 and capture arrival times. | The positive stream arrives at burst pace subject to the rate cap. Its event timestamps still span the original plan. | |
+| TF-02 | TF-1 | Measure real-time delivery | Run TF-02 in runbook Phase 6 and capture arrival times. | Compare spacing to the seeded plan in the timing table. Record departures and the configured cap. | |
 | TF-03 | TF-2 | Sending to a collector defaults to plan pacing | Same run with **no** `--pace` flag at all | Behaves as TF-02. An operator who has never heard of the flag gets a stream | |
-| TF-04 | TF-3 | Event time equals send time, nothing future-dated | During TF-02/TF-03, compare each event's parsed `eventtime` in LogRhythm against its ingestion timestamp | Difference stays within the TF-08 offset throughout. **No event is ever stamped in the future.** This is the core invariant of v0.4.0 | |
-| TF-05 | TF-3 | Speed compresses event times as well as the schedule | `--pace plan --speed 60`, ~4 minute run | Completes in ~4 min. Parsed event times span ~4 min, **not** 238 min. If the payload still claims 238 minutes the compression is schedule-only and the invariant is broken | |
-| TF-06 | TF-4 | A two hour run is two hours, with real intervals | `replicant run REP-001 --intensity medium --duration 2h --anchor now --pace plan --host <collector>` | ~122 events across ~1h 59m. **Gaps remain ~300s** — the interval must not have been rescaled to fit. Confirm in LogRhythm, not just locally | |
+| TF-04 | TF-3 | Separate event and ingestion times | For TF-02 and TF-03 compare parsed time with the original CEF, actual send time and receipt. | Parsed time matches the source. Account for timestamp precision and clock offset when checking for future dates. Record queue and ingestion delays separately. | |
+| TF-05 | TF-3 | Exercise compression | Run TF-05 in runbook Phase 6. | The event span and schedule both compress by the selected factor within whole-second rounding. Exclude this from pilot evidence. | |
+| TF-06 | TF-4 | Retain the medium interval | Run TF-06 in runbook Phase 6 with the positive stream only. | The nominal interval is 60 seconds. Compare record count, event span and gaps to the timing table. | |
 | TF-07 | TF-4 | Duration works on the four that used to ignore it | Repeat TF-06 for REP-005, REP-014, REP-019, REP-023 | Each spans ≤2h. REP-005 additionally: with `--duration 8h` it caps at the 00:00-06:00 window rather than spilling into the working day | |
 | TF-09 | TF-5 | A scenario honours a requested duration | `replicant scenario run SCEN-003 --duration 2h --anchor now --pace plan --host <collector>` | ~2h wall clock, stage order preserved, every stage still emits. Compare stage boundaries in LogRhythm against the manifest's `stages[]` | |
 | TF-10 | TF-5 | A clock-pinned stage is reported, not hidden | `replicant scenario run SCEN-001 --duration 2h ...` (dry run with `--no-send` is acceptable) | Manifest `warmup_note` names REP-005 and states requested vs composed duration. The run is **longer** than 2h and says so. Silent compliance here would be a High defect | |
-| TF-11 | TF-6 | **The payoff: an interval-keyed rule actually fires** | Author or enable a LogRhythm AIE rule for "N callbacks at a regular interval over M minutes" against UC-001. Run TF-02, then run TF-01 | Rule **fires** on the plan-paced run and **does not** fire on the burst run. This is the single case that justifies both releases; everything above is instrumentation for it | |
+| TF-11 | TF-6 | Compare rule timing semantics | Record the approved rule revision, time basis, lateness policy and expected outcomes before TF-02 and TF-01. Isolate rule state and complete each observation. | Compare against the declared outcomes. A rule using event time may match both. Do not use burst delivery as a benign control. | |
 
-**Exit criteria for Suite I:** TF-08 measured, TF-04 and TF-11 both pass. TF-11 failing
-while TF-02 passes means the events are shaped correctly and the detection logic is
-wrong, which is a finding about the rule, not about Replicant — record it as such.
+**Exit criteria for Suite I.** Record TF-08, pass TF-04 and compare TF-11
+against the documented timing expectation. Missing observations remain
+inconclusive. Investigate the pipeline stage responsible for any mismatch.
 
 ## 12. Pre-execution findings (from recon, before formal run)
 
