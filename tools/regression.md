@@ -41,6 +41,43 @@ retains synthetic reports for seven days. Keep any real lab evidence out of
 the checkout and CI. The catalog rule ID is a reference and the rule revision
 is null. A separate owner-reviewed export is required to claim a detection.
 
+## Compare with a reviewed run
+
+Two runs can pass a count check while generating different events. To
+catch this, keep a trusted passing `results.json` from a reviewed revision.
+On the next revision use the same suite and a new output directory.
+
+```bash
+python -m tools.regression --suite tools/regression.yaml \
+  --baseline out/first/results.json --out out/next
+```
+
+For all low presets, use `--catalog` and the earlier catalog report.
+The comparison reads only the named JSON. It never follows stored evidence
+paths. Retain the original packs separately for inspection and replay.
+
+1. The runner checks the baseline before creating output or running cases.
+   It needs a complete passing report with the suite digest, unique case
+   and run IDs, and plan and component digests. An invalid baseline or
+   changed suite exits 3. Cases may move within the suite. Adding or
+   removing a case or changing any resolved case field requires review,
+   including the order of required checks or fields.
+2. For each matching ID, the runner compares the canonical plan hash,
+   event count, catalog rule ID, component hashes and validation dimensions.
+   Differences appear in `results.json` and JUnit and return exit 1. Other
+   cases still run. The local `verdict` can be `pass` while the case
+   `status` is `fail` because the baseline changed.
+3. Inspect `differences`, `baseline_run_id` and the new `run_id`.
+   `baseline_sha256` identifies the prior report bytes. Even a comment in
+   a fingerprinted source file can change its digest. Review the source
+   and evidence before collecting a replacement baseline with the plain
+   command. Preserve the original report.
+
+This is a strict comparison with a trusted, unsigned local summary. It
+does not authenticate the report or compare raw packets, live parsers
+or deployed rule revisions. Use the [REP-001 comparison](specificity.md)
+to check owner-supplied alert changes separately.
+
 ## Checking roles
 
 For a case that relies on asset context, pin `control-separated` in

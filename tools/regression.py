@@ -20,7 +20,7 @@ import hashlib
 import json
 import sys
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from xml.etree import ElementTree as ET
 
 import yaml
@@ -63,6 +63,118 @@ class Suite(BaseModel):
             }:
                 raise ValueError(f"{case.id} has an unknown technique or vendor")
         return self
+
+
+Digest = Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]
+Label = Annotated[str, Field(pattern=r"^[a-z_]{1,64}$")]
+
+
+class _BaselineRow(BaseModel):
+    """Use only the frozen measurements. Never open paths from a previous report."""
+
+    model_config = ConfigDict(strict=True)
+    case: Case
+    run_id: str = Field(pattern=r"^RUN-\d{8}T\d{6}Z-[a-f0-9]{6}$")
+    status: Literal["pass"]
+    differences: list[str] = Field(max_length=0)
+    verdict: Literal["pass"]
+    dimensions: dict[Label, Literal["pass", "not_run"]]
+    events: int = Field(gt=0)
+    plan_sha256: Digest
+    component_sha256: dict[Label, Digest]
+    rule_id: str = Field(min_length=1)
+    rule_revision: None
+
+    @model_validator(mode="after")
+    def _complete(self) -> _BaselineRow:
+        required = {
+            "technique",
+            "contract",
+            "renderer",
+            "serializer",
+            "parser",
+            "engine",
+            "evaluator",
+            "relationships",
+        }
+        if not required.issubset(self.component_sha256):
+            raise ValueError("missing component digest")
+        delivery = "pass" if self.case.tier == "ingest" else "not_run"
+        if (
+            self.dimensions.get("plan") != "pass"
+            or self.dimensions.get("delivery") != delivery
+            or self.dimensions.get("detection") != "not_run"
+            or not {"control_present", "control_separated", "negative_control"}.issubset(
+                self.dimensions
+            )
+            or (self.case.expected_events is not None and self.events != self.case.expected_events)
+        ):
+            raise ValueError("inconsistent case evidence")
+        return self
+
+
+class _Baseline(BaseModel):
+    model_config = ConfigDict(strict=True)
+    version: int = Field(alias="schema", ge=1, le=1)
+    errors: int = Field(ge=0, le=0)
+    failures: int = Field(ge=0, le=0)
+    suite_sha256: Digest
+    results: list[_BaselineRow] = Field(min_length=1, max_length=500)
+
+
+def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    record = dict(pairs)
+    if len(record) != len(pairs):
+        raise ValueError("duplicate key")
+    return record
+
+
+def _suite_digest(suite: Suite) -> str:
+    return hashlib.sha256(suite.model_dump_json().encode()).hexdigest()
+
+
+def _read_baseline(path: Path, suite: Suite) -> tuple[str, dict[str, _BaselineRow]]:
+    try:
+        raw = path.read_bytes()
+        report = _Baseline.model_validate(json.loads(raw, object_pairs_hook=_unique_keys))
+        original = Suite(version=1, cases=[r.case for r in report.results])
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ValueError("cannot use baseline: supply a complete passing results.json") from exc
+    if report.suite_sha256 != _suite_digest(original):
+        raise ValueError("baseline suite digest does not match its cases")
+    if len({r.run_id for r in report.results}) != len(report.results):
+        raise ValueError("baseline contains a repeated run ID")
+    old = {c.id: c for c in original.cases}
+    new = {c.id: c for c in suite.cases}
+    changes = [f"removed {key}" for key in sorted(old.keys() - new.keys())]
+    changes.extend(f"added {key}" for key in sorted(new.keys() - old.keys()))
+    for key in sorted(old.keys() & new.keys()):
+        fields = [
+            name for name in Case.model_fields if getattr(old[key], name) != getattr(new[key], name)
+        ]
+        if fields:
+            changes.append(f"{key} changed {', '.join(fields)}")
+    if changes:
+        raise ValueError("baseline suite differs: " + "; ".join(changes))
+    return hashlib.sha256(raw).hexdigest(), {r.case.id: r for r in report.results}
+
+
+def _baseline_differences(old: _BaselineRow, row: dict[str, Any]) -> list[str]:
+    differences = []
+    for field in ("plan_sha256", "events", "rule_id"):
+        if getattr(old, field) != row[field]:
+            differences.append(f"baseline {field} changed")
+    for label, before, after in (
+        ("component", old.component_sha256, row["component_sha256"]),
+        ("dimension", old.dimensions, row["dimensions"]),
+    ):
+        for name in sorted(before.keys() | after.keys()):
+            if before.get(name) != after.get(name):
+                detail = f"baseline {label} {name} changed"
+                if label == "dimension":
+                    detail += f" ({before.get(name, 'absent')} -> {after.get(name, 'absent')})"
+                differences.append(detail)
+    return differences
 
 
 def catalog_suite(catalog: Catalog) -> Suite:
@@ -143,7 +255,11 @@ def _case(case: Case, catalog: Catalog, directory: Path) -> dict[str, Any]:
     )
 
 
-def run(suite: Suite, directory: Path) -> int:
+def run(suite: Suite, directory: Path, baseline: Path | None = None) -> int:
+    baseline_hash = None
+    references: dict[str, _BaselineRow] = {}
+    if baseline is not None:
+        baseline_hash, references = _read_baseline(baseline, suite)
     directory.mkdir(parents=True, exist_ok=False)
     catalog = load_catalog(TECHNIQUE_CATALOG)
     results = []
@@ -155,6 +271,12 @@ def run(suite: Suite, directory: Path) -> int:
         )
         try:
             row = _case(case, catalog, directory)
+            if references:
+                original = references[case.id]
+                row["baseline_run_id"] = original.run_id
+                row["differences"].extend(_baseline_differences(original, row))
+                if row["differences"]:
+                    row["status"] = "fail"
         except (OSError, ValueError, RuntimeError, KeyError) as exc:
             row = dict(status="error", differences=[f"{type(exc).__name__}: {exc}"])
             errors += 1
@@ -174,11 +296,13 @@ def run(suite: Suite, directory: Path) -> int:
     report = dict(
         schema=1,
         scope="Local plan or loopback only. Rule execution is unmeasured.",
-        suite_sha256=hashlib.sha256(suite.model_dump_json().encode()).hexdigest(),
+        suite_sha256=_suite_digest(suite),
         errors=errors,
         failures=failures,
         results=results,
     )
+    if baseline_hash:
+        report["baseline_sha256"] = baseline_hash
     (directory / "results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return 1 if failures else 2 if errors else 0
 
@@ -191,6 +315,9 @@ def main() -> int:
         "--catalog", action="store_true", help="low preset on every vendor, plan only"
     )
     parser.add_argument("--out", type=Path, required=True, help="new evidence directory")
+    parser.add_argument(
+        "--baseline", type=Path, help="require a match to a trusted passing results.json"
+    )
     args = parser.parse_args()
     try:
         suite = (
@@ -198,7 +325,7 @@ def main() -> int:
             if args.catalog
             else Suite.model_validate(yaml.safe_load(args.suite.read_bytes()))
         )
-        return run(suite, args.out)
+        return run(suite, args.out, args.baseline)
     except (ValueError, OSError, yaml.YAMLError) as exc:
         print(exc, file=sys.stderr)
         return 3
