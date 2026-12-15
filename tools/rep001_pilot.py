@@ -173,6 +173,8 @@ def _review(
     deadline = max(last, ended) + scope.settle_seconds
     report.update(
         stage="observation",
+        started=_epoch(manifest.started_at),
+        ended=ended,
         deadline=deadline,
         query_start=export.query_start,
         observed_through=export.observed_through,

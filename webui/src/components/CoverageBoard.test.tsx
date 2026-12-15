@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { Technique } from "@/lib/api";
 import { CoverageBoard } from "./CoverageBoard";
@@ -92,15 +92,22 @@ describe("CoverageBoard", () => {
 });
 
 const runId = "RUN-20261214T100000Z-abc123";
-function openSnapshot(vendor = "fortigate", stale: string[] = []) {
+function snapshot(vendor = "fortigate", stale: string[] = []) {
   const now = Math.floor(Date.now() / 1000);
-  const data = {
+  return {
     schema: "replicant-coverage-1", vendor, max_days: 30, as_of: now,
     joins: { vpn_to_path: true, path_to_shares: false }, invalid: [],
     pilot: { parsed: "not_run", alerted: "not_run" },
     runs: [{ technique: "REP-001", run: runId, tier: "ingest", intensity: "medium",
       seed: 1337, ended: now, stale, generated: "pass", received: "pass" }],
   };
+}
+
+function openSnapshot(vendor = "fortigate", stale: string[] = []) {
+  upload(snapshot(vendor, stale));
+}
+
+function upload(data: unknown) {
   const file = new File([JSON.stringify(data)], "snapshot.json", { type: "application/json" });
   fireEvent.change(screen.getByLabelText("Open coverage snapshot"), { target: { files: [file] } });
 }
@@ -135,5 +142,91 @@ it("discards the previous snapshot if its replacement has a different vendor", a
   await screen.findByText("Clear snapshot");
   openSnapshot("paloalto");
   expect(await screen.findByRole("alert")).toHaveTextContent("valid fortigate coverage snapshot");
+  expect(screen.queryByText(/Generated · pass/)).toBeNull();
+});
+
+function paired(ended: number) {
+  return {
+    parsed: "pass", alerted: "pass", ended, observed: ended + 120,
+    owner: "team", parser: "2", rule: "fixture", revision: "3",
+    runs: ["RUN-20261214T100000Z-123456", "RUN-20261214T110000Z-789abc"],
+  };
+}
+
+it("expires the older pilot, run and plan joins independently while the board stays open", async () => {
+  vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+  try {
+    vi.setSystemTime(new Date("2026-12-16T12:00:00Z"));
+    render(<CoverageBoard techniques={CATALOG} selectedId="REP-001" onSelect={vi.fn()} vendor="fortigate" />);
+    const data = snapshot();
+    data.max_days = 1;
+    data.runs[0].ended -= 86400 - 5;
+    upload({ ...data, pilot: paired(data.as_of - 86400 + 2) });
+    await vi.waitFor(() => screen.getByText("Paired lab alerts · pass"));
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByText("Paired lab alerts · pass")).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByText("Independent parse · stale")).toBeInTheDocument();
+    expect(screen.getByText("Paired lab alerts · stale")).toBeInTheDocument();
+    expect(screen.getByText(/Generated · pass/)).toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(3000));
+    expect(screen.getByText(/Stale · age/)).toBeInTheDocument();
+    expect(screen.getByText(/VPN to path · joined/)).toBeInTheDocument();
+    vi.setSystemTime((data.as_of + 86401) * 1000);
+    fireEvent(document, new Event("visibilitychange"));
+    expect(screen.getByText(/Snapshot is stale/)).toBeInTheDocument();
+    expect(screen.getByText(/VPN to path · stale/)).toBeInTheDocument();
+    expect(screen.getByText(/Path to shares · stale/)).toBeInTheDocument();
+    expect(screen.queryByText(/VPN to path · joined/)).toBeNull();
+    fireEvent.click(screen.getByText("Clear snapshot"));
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("retains an older snapshot but cannot certify a pilot with only a query timestamp", async () => {
+  render(<CoverageBoard techniques={CATALOG} selectedId="REP-001" onSelect={vi.fn()} vendor="fortigate" />);
+  const data = snapshot();
+  upload({ ...data, pilot: { ...paired(data.as_of - 600), ended: undefined } });
+  expect(await screen.findByText("Independent parse · stale")).toBeInTheDocument();
+  expect(screen.getByText(/Regenerate.*pilot/)).toBeInTheDocument();
+  expect(screen.getByText(/Generated · pass/)).toBeInTheDocument();
+});
+
+it("shows the reason for a stale baseline without claiming a measurement", async () => {
+  render(<CoverageBoard techniques={CATALOG} selectedId="REP-001" onSelect={vi.fn()} vendor="fortigate" />);
+  upload({ ...snapshot(), pilot: { parsed: "stale", alerted: "stale", reason: "baseline" } });
+  expect(await screen.findByText(/pre-run baseline/)).toBeInTheDocument();
+  expect(screen.getByText("Paired lab alerts · stale")).toBeInTheDocument();
+});
+
+it.each(["duplicate", "excluded", "future", "missing metadata", "inverted", "same pilot ID"])(
+  "discards ambiguous evidence (%s)", async (problem) => {
+    render(<CoverageBoard techniques={CATALOG} selectedId="REP-001" onSelect={vi.fn()} vendor="fortigate" />);
+    const data = snapshot();
+    const pilot = paired(data.as_of - 200);
+    if (problem === "duplicate") data.runs.push({ ...data.runs[0] });
+    if (problem === "future") data.runs[0].ended++;
+    if (problem === "inverted") pilot.ended = pilot.observed + 1;
+    if (problem === "same pilot ID") pilot.runs[1] = pilot.runs[0];
+    upload({
+      ...data,
+      invalid: problem === "excluded" ? [runId] : [],
+      pilot: problem === "missing metadata" ? { parsed: "pass", alerted: "fail" } : pilot,
+    });
+    expect(await screen.findByRole("alert")).toHaveTextContent("valid fortigate coverage snapshot");
+    expect(screen.queryByText(/Generated · pass/)).toBeNull();
+  }
+);
+
+it("keeps failed alerts separate from parsing and leaves a future-dated pack stale", async () => {
+  render(<CoverageBoard techniques={CATALOG} selectedId="REP-001" onSelect={vi.fn()} vendor="fortigate" />);
+  const data = snapshot("fortigate", ["age"]);
+  data.runs[0].ended++;
+  upload({ ...data, pilot: { ...paired(data.as_of - 300), alerted: "fail" } });
+  expect(await screen.findByText("Independent parse · pass")).toBeInTheDocument();
+  expect(screen.getByText("Paired lab alerts · fail")).toBeInTheDocument();
+  expect(screen.getByText(/Stale · age/)).toBeInTheDocument();
   expect(screen.queryByText(/Generated · pass/)).toBeNull();
 });

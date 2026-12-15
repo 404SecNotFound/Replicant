@@ -12,8 +12,11 @@ review procedure. No live rule result is recorded here.
    seed 1337, original plan pacing, speed 1, current anchor and synthetic
    marking. Follow [runbook section 4](../../tasks/lab-test-runbook.md).
    Use a build that records per-control counts. Legacy runs lack that evidence.
-2. Create a private directory outside the checkout. Before the run, record the
-   approved owner, lab, deployed rule ID and revision, parser and revision,
+2. Create a private directory outside the checkout. If using the
+   [Coverage board](../../tools/coverage_snapshot.md#optional-private-pilot),
+   save the FortiGate checkout snapshot as `baseline.json` in that directory
+   before either run. Also record the approved owner, lab, deployed rule
+   ID and revision, parser and revision,
    and observation allowance in `scope.json`. Set the two booleans to true
    only after checking clocks and isolating state. This is an example.
 
@@ -86,7 +89,9 @@ indicates a measured failure at receipt, mapping or rule evaluation.
 Exit 2 means the available evidence is inconclusive. Inspect each side
 separately when one failed. The review checks the start against the anchor
 within five seconds, reconstructs fields from the local generator and
-compares event multiplicity. It reports the first positive alert delay from
+compares event multiplicity. At the observation stage, `started` and `ended`
+record each manifest's run times in Unix seconds. The query can finish later.
+The report includes the first positive alert delay from
 the eighth event, the minimum sample in this spec. Unrelated or out-of-window
 alerts require review. SHA-256 digests identify inputs but cannot authenticate
 them. Keep the report private along with the source files.
