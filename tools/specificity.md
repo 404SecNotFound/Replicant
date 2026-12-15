@@ -80,7 +80,9 @@ comparisons on this same fixture. It cannot estimate a real SOC's alert rate.
    after checking parser coverage and query completeness independently.
 3. Use `--score /private/export.json` with the original directory and seed.
    Input drift, incomplete coverage, unknown entities, duplicate IDs and
-   invalid times yield exit 2. Exit 0 means the score was computed.
+   invalid times yield exit 2. Alerts must follow the first event for
+   their tuple or share its timestamp, even during warm-up. Exit 0 means
+   the score was computed.
    Review missed positives, false alerts by role, repeated alerts on each
    tuple, and the sample size and nearest-rank p50 and p95 delays from the
    eighth callback. A distinct repeat on a benign entity adds to alert load.
@@ -108,14 +110,46 @@ Their order may differ. An older export without rows still works with
 
 | Exit | JSON verdict | Interpretation |
 | --- | --- | --- |
-| 0 | `no_regression` | No previously detected positive was lost and no benign tuple gained alerts. Existing misses and false alerts may remain. |
-| 1 | `regression` | At least one previously detected positive was missed or one benign tuple gained alerts, including repeats. |
+| 0 | `no_regression` | No new miss, extra benign alert or configured limit breach. Existing misses and false alerts may remain. |
+| 1 | `regression` | A previously detected positive was missed, a benign tuple gained alerts or a configured limit was exceeded. |
 | 2 | `inconclusive` | Evidence was missing, inconsistent or incomparable. Resolve the reported reason before judging the rule. |
 
 Inspect `changes` for the tuple, role and alert counts. If one service
 goes quiet while a workstation starts alerting, both changes are visible
-and the regression still counts. The two scores report timing and repeat
-alerts on positives for review. Neither measure gates the verdict.
-The SHA-256 values identify the exact export files. A comparison depends
-on accurate labels and complete exports supplied by the evaluator.
-It does not establish live detection performance.
+and the regression still counts. The SHA-256 values identify the exact
+export files. A comparison depends on accurate labels and complete
+exports supplied by the evaluator. It does not establish live detection
+performance.
+
+### Check first-alert delay and repeat alerts
+
+For each positive tuple detected by both revisions, the tool compares the
+first alert's delay from the eighth callback and the number of additional
+alerts during evaluation. Order in the export does not matter. Changed
+tuples appear in `positive_changes` even when aggregate delays and total
+alert counts stay flat. Positive deltas mean later alerts or more repeats.
+These changes are informational by default.
+
+To enforce limits, pass either or both options with `--compare`. For
+example, this allows up to ten seconds of additional delay and no extra
+repeats per retained positive. Choose limits for your own review.
+
+```bash
+python -m tools.specificity out/cadence --seed 1337 \
+  --compare /private/baseline.json /private/candidate.json \
+  --max-delay-increase 10 --max-extra-repeats 0
+```
+
+- Limits are nonnegative integers. An increase equal to the limit is
+  allowed. A larger increase on any one tuple returns a regression even
+  when another tuple improves. Unset limits stay informational.
+- Read `limits` for the configured values, `compared_positives` for the
+  number of shared detections and each changed tuple's `exceeded` list
+  for the failing checks. An empty `changes` array alone cannot establish
+  a pass. Check the top-level verdict and process exit code.
+- Misses and recoveries stay in `changes`. They lack a pair of first
+  alerts. With limits enabled and no shared positives, the result is
+  inconclusive unless a new miss or increased benign alert count already
+  establishes a regression. Incomplete telemetry always takes precedence.
+- Use comparable event-clock timestamps. These delays describe the
+  supplied synthetic exports. They cannot establish live SIEM latency.

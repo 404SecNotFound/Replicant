@@ -112,7 +112,7 @@ def test_unattributed_and_duplicate_ids_do_not_change_rates(sample):
             score(truth, export.model_copy(update=dict(alerts=alerts)))
 
 
-def _compare(tmp_path, sample, monkeypatch, capsys, *, before=None, after=None):
+def _compare(tmp_path, sample, monkeypatch, capsys, *, before=None, after=None, options=()):
     data, truth, export = sample
     (tmp_path / "telemetry.cef").write_bytes(data)
     (tmp_path / "truth.json").write_text(json.dumps(truth))
@@ -120,7 +120,9 @@ def _compare(tmp_path, sample, monkeypatch, capsys, *, before=None, after=None):
     baseline.write_text(json.dumps({**export.model_dump(), **(before or {})}))
     candidate.write_text(json.dumps({**export.model_dump(), "rule_revision": "2", **(after or {})}))
     monkeypatch.setattr(
-        sys, "argv", ["specificity", str(tmp_path), "--compare", str(baseline), str(candidate)]
+        sys,
+        "argv",
+        ["specificity", str(tmp_path), "--compare", str(baseline), str(candidate), *options],
     )
     code = main()
     output = capsys.readouterr()
@@ -329,3 +331,113 @@ def test_exercise_fails_when_the_comparator_is_wrong(tmp_path, monkeypatch, caps
     code, report = _execute(monkeypatch, capsys, root, "--exercise")
     assert code == 1 and report["status"] == "fail"
     assert any(not row["matched"] for row in report["cases"].values())
+
+
+def _shifted(sample):
+    # Trade delays and repeats between two positives without changing either aggregate.
+    _, truth, export = sample
+    first, second = [case for case in truth["cases"] if case["positive"]][:2]
+
+    def alerts(delay_a, delay_b):
+        rows = [a.model_dump() for a in export.alerts]
+        for case, delay in [(first, delay_a), (second, delay_b)]:
+            alert = next(row for row in rows if row["src"] == case["src"])
+            alert["fired_at"] = case["eligible"] + delay
+            if delay == 14:
+                rows.append(dict(alert, alert_id="repeat", fired_at=END - 1))
+        return rows[::-1]
+
+    return first, second, {"alerts": alerts(4, 14)}, {"alerts": alerts(14, 4)}
+
+
+@pytest.mark.parametrize(
+    ("options", "exceeded"),
+    [
+        ((), []),
+        (("--max-delay-increase", "10", "--max-extra-repeats", "1"), []),
+        (("--max-delay-increase", "9"), ["delay"]),
+        (("--max-extra-repeats", "0"), ["repeats"]),
+        (("--max-extra-repeats", "0", "--max-delay-increase", "0"), ["delay", "repeats"]),
+    ],
+)
+def test_unchanged_aggregates_cannot_hide_positive_alert_changes(
+    tmp_path, sample, monkeypatch, capsys, options, exceeded
+):
+    first, second, before, after = _shifted(sample)
+    code, result = _compare(
+        tmp_path, sample, monkeypatch, capsys, before=before, after=after, options=options
+    )
+    assert code == int(bool(exceeded))
+    assert result["verdict"] == ("regression" if exceeded else "no_regression")
+    assert result["changes"] == []
+    for field in ("repeat_alerts", "seconds_from_eighth_callback"):
+        assert result["candidate"][field] == result["baseline"][field]
+    worse, better = result["positive_changes"]
+    assert [worse["src"], better["src"]] == [first["src"], second["src"]]
+    assert worse["baseline_delay_seconds"] == 4 and worse["candidate_delay_seconds"] == 14
+    assert worse["baseline_repeats"] == 0 and worse["candidate_repeats"] == 1
+    assert worse["delay_delta_seconds"] == 10 and worse["repeat_delta"] == 1
+    assert better["delay_delta_seconds"] == -10 and better["repeat_delta"] == -1
+    assert worse["exceeded"] == exceeded and better["exceeded"] == []
+    if options:
+        assert result["compared_positives"] == 12
+        assert result["limits"] == {
+            flag[2:].replace("-", "_"): int(value)
+            for flag, value in zip(options[::2], options[1::2], strict=True)
+        }
+    else:
+        assert "limits" not in result
+
+
+def test_limits_require_valid_comparable_telemetry(tmp_path, sample, monkeypatch, capsys):
+    limits = ("--max-delay-increase", "0")
+    data = sample[2].model_dump()
+    data["events"][-1] = data["events"][0]
+    code, result = _compare(
+        tmp_path, sample, monkeypatch, capsys, after={"events": data["events"]}, options=limits
+    )
+    assert code == 2 and result["verdict"] == "inconclusive"
+    assert "parsed events" in result["reason"] and "positive_changes" not in result
+
+
+def test_no_shared_positives_leave_limits_unmeasured_without_masking_a_miss(
+    tmp_path, sample, monkeypatch, capsys
+):
+    limits = ("--max-extra-repeats", "0")
+    no_alerts = {"alerts": []}
+    code, result = _compare(
+        tmp_path, sample, monkeypatch, capsys, before=no_alerts, after=no_alerts, options=limits
+    )
+    assert code == 2 and result["verdict"] == "inconclusive"
+    assert result["compared_positives"] == 0 and result["reason"]
+    code, result = _compare(tmp_path, sample, monkeypatch, capsys, after=no_alerts, options=limits)
+    assert code == 1 and result["compared_positives"] == 0
+    assert sum(change["change"] == "missed_positive" for change in result["changes"]) == 12
+
+
+@pytest.mark.parametrize("flag", ["--max-delay-increase", "--max-extra-repeats"])
+def test_invalid_limits_never_create_a_fixture(tmp_path, monkeypatch, capsys, flag):
+    root = tmp_path / "unused"
+    rc, err = _execute(monkeypatch, capsys, root, flag, "0")
+    assert rc == 2 and "--compare" in err
+    rc, report = _execute(monkeypatch, capsys, root, "--compare", "a", "b", flag, "-1")
+    assert rc == 2 and "nonnegative" in report["reason"]
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_single_score_rejects_positive_alert_during_warmup(
+    tmp_path, sample, monkeypatch, capsys, legacy
+):
+    data, truth, export = sample
+    (tmp_path / "telemetry.cef").write_bytes(data)
+    (tmp_path / "truth.json").write_text(json.dumps(truth))
+    contents = export.model_dump()
+    if legacy:
+        del contents["events"]
+    positive = next(c for c in truth["cases"] if c["positive"])
+    next(a for a in contents["alerts"] if a["src"] == positive["src"])["fired_at"] = START - 1
+    path = tmp_path / "early.json"
+    path.write_text(json.dumps(contents))
+    rc, err = _execute(monkeypatch, capsys, tmp_path, "--score", path)
+    assert rc == 2 and "attributed" in err
