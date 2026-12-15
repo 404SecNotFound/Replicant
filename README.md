@@ -205,6 +205,10 @@ replicant run REP-030 --intensity medium --to-file ./out/distributed-spray.log -
 
 Palo Alto renders to PAN-OS CEF ([`docs/paloalto-cef-reference.md`](docs/paloalto-cef-reference.md)) and Check Point to Log Exporter CEF ([`docs/checkpoint-cef-reference.md`](docs/checkpoint-cef-reference.md)). Both reference docs are `[Unverified]` against a live build and each carries eight golden sample lines that reuse the same synthetic entities as the FortiGate oracle for direct comparison.
 
+For session joins, check the [PAN-OS custom slot label](docs/paloalto-cef-reference.md#session-identifiers).
+The same numeric slot can carry a network session ID, a tunnel ID or a
+configuration sequence. Check Point uses it for elapsed time on traffic.
+
 Compose several techniques into one ordered, multi-stage attack chain that shares a synthetic through-line (one victim host, one adversary IP), then preview its coverage or emit the merged CEF timeline:
 
 ```bash

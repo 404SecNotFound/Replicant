@@ -44,6 +44,13 @@ Claims that have not been validated against a live vendor build or a real host a
   case. JSON reports per-field counts and JUnit identifies missing values.
   Matched loopback evidence links now include the logical family.
 
+### Correct session identifier mappings and receipt checks
+
+- PAN-OS now maps logical `externalId` to `cn1` for IPS. VPN tunnel IDs
+  stay separate. [Receipt checks](docs/offline-detection-validation.md#tier-1-ingestion)
+  also verify the planned session value and custom slot label. Refresh
+  affected evidence after reviewing the component changes.
+
 ### Reject ambiguous local observations
 
 - [Local validation](docs/offline-detection-validation.md#tier-1-ingestion)

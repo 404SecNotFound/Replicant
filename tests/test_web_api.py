@@ -160,6 +160,12 @@ def test_catalog_detection_metadata_honors_selected_vendor(client: TestClient) -
     assert "dst" in family_fields["event:vpn"]["unavailable"]["varied"]
     assert "dst" in family_fields["traffic:forward"]["varied"]
 
+    rep043 = next(t for t in body["techniques"] if t["id"] == "REP-043")
+    for family in ("utm:ips", "traffic:forward"):
+        fields = rep043["native_cef_fields_by_logical_family"][family]
+        assert "cn1" in fields["varied"]
+        assert "externalId" not in fields["unavailable"]["varied"]
+
 
 def test_catalog_names_checkpoint_field_gaps_instead_of_showing_fortigate_keys(
     client: TestClient,

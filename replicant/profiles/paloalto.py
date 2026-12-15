@@ -51,7 +51,7 @@ _LEVEL_TO_SEVERITY: dict[str, int] = {
 
 _PROTO: dict[int, str] = {6: "tcp", 17: "udp", 1: "icmp"}
 
-# Exhaustive mapping for the catalog's current 21-field signal vocabulary.
+# Exhaustive mapping for the catalog's signal vocabulary.
 # ``None`` records a real loss in the PAN-OS templates; absence from this dict is
 # a schema error, not permission to advertise the source field unchanged.
 _DETECTION_FIELDS: dict[str, str | None] = {
@@ -133,11 +133,13 @@ _DETECTION_FIELDS_BY_FAMILY: dict[tuple[str, str], frozenset[str]] = {
             "cnt",
             "dpt",
             "dst",
+            "externalId",
             "proto",
             "rt",
             "src",
         }
     ),
+    # cn1 on a successful VPN login is TunnelID, never SessionID.
     ("event", "vpn"): frozenset(
         {
             "FTNTFGTreason",
@@ -145,7 +147,6 @@ _DETECTION_FIELDS_BY_FAMILY: dict[tuple[str, str], frozenset[str]] = {
             "FTNTFGTtunnelip",
             "act",
             "duser",
-            "externalId",
             "rt",
             "src",
         }
