@@ -21,6 +21,12 @@ Claims that have not been validated against a live vendor build or a real host a
   and persistent faults by source line and field. A passing candidate
   must match the entire plan.
 
+### Compare rule field requirements across profiles
+
+- [Field review](tools/field_review.md) checks required and optional logical
+  fields on one shared plan across all profiles. It distinguishes unmapped
+  keys from missing values and reports affected actions by family.
+
 ### Check native CEF fields by record family
 
 - The [regression suite](tools/regression.md#check-fields-on-a-mixed-stream)
