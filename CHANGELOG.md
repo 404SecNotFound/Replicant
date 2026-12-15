@@ -171,6 +171,12 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
   flags stale history and lists field gaps and the two SCEN-005 plan joins.
   The checkout helper and format are documented in `tools/coverage_snapshot.md`.
 
+### Check SCEN-005 parser output offline
+
+- [Scenario checks](tools/scenario_check.md) locate missing, repeated or
+  changed records across VPN assignments, login hops and file-share flows.
+  The fixture includes benign events and supports all three renderers.
+
 ### Added (scenarios, 2026-11-10): SCEN-005, unfamiliar VPN source to lateral movement to SMB write fan-out
 
 - **SCEN-005.** REP-046 (unfamiliar VPN source), then REP-018 (login chain), then REP-052

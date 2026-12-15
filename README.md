@@ -232,6 +232,10 @@ the cross-stage correlation key, and flags uncovered tactics. An emission error
 retains its finalized error manifest without an advisory. The advisory is context
 only; you author the detection design.
 
+From a checkout, [check SCEN-005 after parsing](tools/scenario_check.md)
+to locate field loss across the VPN assignment, login path and file-share
+flows. The offline fixture mixes both streams and leaves alerts unmeasured.
+
 A scenario run is the attack chain alone by default, which is what every scenario
 run emitted before 2026-10-07. `--controls both` composes the benign foil of each
 foil-emitting stage onto the same timeline, so a correlation rule is scored against

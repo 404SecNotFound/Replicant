@@ -16,8 +16,11 @@ name: Offline regression
 on:
   pull_request:
     paths:
+      - "tools/scenario_check.py"
+      - "tests/test_scenario_check.py"
       - "replicant/**"
       - "tools/regression*"
+      - "tools/evidence_json.py"
       - "tools/specificity.py"
       - "tests/test_specificity.py"
       - "tests/test_regression*.py"
@@ -42,6 +45,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e .
+      - name: Check mixed SCEN-005 parser output and address joins
+        run: |
+          mkdir -p out/scenario
+          for vendor in fortigate paloalto checkpoint; do
+            python -m tools.scenario_check --vendor "$vendor" --seed 1337 \
+              --prepare "out/scenario/$vendor" > "out/scenario/$vendor.json"
+          done
       - name: Paired checks and TCP loopback
         run: python -m tools.regression --suite tools/regression.yaml --out out/smoke
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes
