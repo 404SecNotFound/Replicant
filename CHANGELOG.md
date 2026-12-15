@@ -64,6 +64,13 @@ Claims that have not been validated against a live vendor build or a real host a
   list can no longer conceal a benign alert. [Review guidance](docs/detection-specs/pilot-review.md#check-the-json-inputs)
   explains how to preserve the original evidence.
 
+### Plan a targeted evidence refresh
+
+- [Refresh planning](tools/coverage_snapshot.md#plan-a-targeted-refresh)
+  groups stale evidence by validation request and transport. It suggests
+  local validation commands, separates failures from expired results and
+  keeps ambiguous requests for manual review.
+
 ### Track the code behind loopback receipt
 
 - [Replay](docs/offline-detection-validation.md#deterministic-replay)

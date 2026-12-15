@@ -81,6 +81,12 @@ def _pilot_key(orch: Orchestrator) -> str:
     return digest.hexdigest()
 
 
+def _local_target(manifest: RunManifest) -> bool:
+    return manifest.transport in ("udp", "tcp") and bool(
+        re.fullmatch(r"127\.0\.0\.1:[0-9]+/" + manifest.transport, manifest.target)
+    )
+
+
 def _check_result(manifest: RunManifest, result: ValidationResult) -> None:
     """Check current pack claims against the run and its individual measurements."""
     checks = {check.id: check.status for check in result.checks}
@@ -118,8 +124,7 @@ def _check_result(manifest: RunManifest, result: ValidationResult) -> None:
     else:
         if (
             manifest.send_stats is None
-            or manifest.transport not in ("tcp", "udp")
-            or not re.fullmatch(r"127\.0\.0\.1:[0-9]+/" + manifest.transport, manifest.target)
+            or not _local_target(manifest)
             or receipt.keys() != {"ingest-count", "ingest-payloads", "ingest-fields"}
             or "not_run" in receipt.values()
             or (receipt["ingest-count"] == "pass") != counts_match
@@ -137,7 +142,9 @@ def _check_result(manifest: RunManifest, result: ValidationResult) -> None:
         raise ValueError("verdict disagrees with checks")
 
 
-def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict[str, Any] | None:
+def _run(
+    pack: Path, catalog: Catalog, vendor: str, now: int, days: int, *, details: bool = False
+) -> dict[str, Any] | None:
     if pack.is_symlink() or any(p.is_symlink() for p in pack.iterdir()):
         raise ValueError("linked evidence")
     result = ValidationResult.model_validate(load_evidence((pack / "result.json").read_bytes()))
@@ -164,6 +171,8 @@ def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict
     if ended <= 0:
         raise ValueError("invalid completion time")
     reasons: list[str] = []
+    artifacts: list[str] = []
+    components: list[str] = []
     if ended > now or now - ended > days * 86400:
         reasons.append("age")
     if recipe.schema_version != "1.1":
@@ -176,15 +185,17 @@ def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict
             reasons.append("plan")
         if replay.get("artifacts_match") is not True:
             reasons.append("artifacts")
+            artifacts = replay["changed_artifacts"]
         if replay.get("changed_components") != []:
             reasons.append("components")
+            components = replay["changed_components"] or []
         # Old evaluators may use different checks. Retain their stale history.
         if not reasons:
             started = datetime.fromisoformat(manifest.started_at)
             if started.utcoffset() is None or started > date:
                 raise ValueError("invalid run interval")
             _check_result(manifest, result)
-    return dict(
+    row: dict[str, Any] = dict(
         technique=manifest.technique_id,
         run=pack.name,
         ended=ended,
@@ -197,6 +208,45 @@ def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict
             result.dimensions.get("delivery", "not_run") if result.tier == "ingest" else "not_run"
         ),
     )
+
+    if details:
+        # Only standard validation requests can be repeated by the installed CLI.
+        reason = None
+        settings = Settings(vendor=vendor)
+        if ended > now:
+            reason = "check completion clock"
+        elif recipe.schema_version != "1.1" or {"manifest.json", "result.json"}.intersection(
+            artifacts
+        ):
+            reason = "cannot verify request identity"
+        elif (
+            recipe.controls != "both"
+            or recipe.duration is not None
+            or recipe.param_overrides
+            or recipe.anchor_epoch != settings.anchor_epoch
+            or (
+                result.tier == "plan"
+                and (
+                    manifest.transport != "none"
+                    or manifest.target != "dry-run"
+                    or not manifest.marker_attestation.startswith("not applied")
+                )
+            )
+            or (
+                result.tier == "ingest"
+                and (
+                    not _local_target(manifest)
+                    or manifest.syslog_format != settings.syslog_format
+                    or manifest.syslog_timezone != settings.syslog_timezone
+                    or not manifest.marker_attestation.startswith("applied:")
+                )
+            )
+        ):
+            reason = "nonstandard validation settings"
+        row.update(
+            transport=manifest.transport, artifacts=artifacts, components=components, reason=reason
+        )
+    return row
 
 
 def pilot_status(
@@ -245,6 +295,28 @@ def pilot_status(
     )
 
 
+def inventory(
+    root: Path, catalog: Catalog, vendor: str, now: int, days: int, *, details: bool = False
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Read the same local packs for Coverage and offline refresh planning."""
+    if vendor not in VENDORS:
+        raise ValueError("unknown vendor")
+    if days < 1 or not root.is_dir():
+        raise ValueError("provide a directory of unpacked evidence and a positive maximum age")
+    records: list[dict[str, Any]] = []
+    invalid = []
+    for pack in sorted(root.iterdir()):
+        if not RUN.fullmatch(pack.name):
+            continue
+        try:
+            row = _run(pack, catalog, vendor, now, days, details=details)
+            if row:
+                records.append(row)
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            invalid.append(pack.name)
+    return records, invalid
+
+
 def snapshot(
     root: Path,
     vendor: str,
@@ -253,11 +325,8 @@ def snapshot(
     pilot: Path | None = None,
     current_scope: Path | None = None,
 ) -> dict[str, Any]:
-    if vendor not in VENDORS:
-        raise ValueError("unknown vendor")
-    if days < 1 or not root.is_dir():
-        raise ValueError("provide a directory of unpacked evidence and a positive maximum age")
     catalog = load_catalog(TECHNIQUE_CATALOG)
+    records, invalid = inventory(root, catalog, vendor, now, days)
     orch = Orchestrator(catalog, Settings(vendor=vendor))
     scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id("SCEN-005")
     plan = compose(
@@ -270,17 +339,6 @@ def snapshot(
         controls="positive",
     )
     key = _pilot_key(orch)
-    records: list[dict[str, Any]] = []
-    invalid = []
-    for pack in sorted(root.iterdir()):
-        if not RUN.fullmatch(pack.name):
-            continue
-        try:
-            row = _run(pack, catalog, vendor, now, days)
-            if row:
-                records.append(row)
-        except (OSError, ValueError, TypeError, KeyError, OverflowError):
-            invalid.append(pack.name)
     lab: dict[str, Any] = {"parsed": "not_run", "alerted": "not_run"}
     if pilot or current_scope:
         if not (pilot and current_scope and vendor == "fortigate"):
