@@ -13,12 +13,14 @@
 # limitations under the License.
 """Exercise synthetic false-positive scoring without a SIEM or a network."""
 
+import json
+import sys
 from collections import Counter
 
 import pytest
 
 from replicant.validation.sources.file import parse_cef_line
-from tools.specificity import END, START, Alert, dataset, reference, score
+from tools.specificity import END, START, Alert, dataset, main, reference, score
 
 
 @pytest.fixture(scope="module")
@@ -108,3 +110,141 @@ def test_unattributed_and_duplicate_ids_do_not_change_rates(sample):
     ):
         with pytest.raises(ValueError):
             score(truth, export.model_copy(update=dict(alerts=alerts)))
+
+
+def _compare(tmp_path, sample, monkeypatch, capsys, *, before=None, after=None):
+    data, truth, export = sample
+    (tmp_path / "telemetry.cef").write_bytes(data)
+    (tmp_path / "truth.json").write_text(json.dumps(truth))
+    baseline, candidate = tmp_path / "before.json", tmp_path / "after.json"
+    baseline.write_text(json.dumps({**export.model_dump(), **(before or {})}))
+    candidate.write_text(json.dumps({**export.model_dump(), "rule_revision": "2", **(after or {})}))
+    monkeypatch.setattr(
+        sys, "argv", ["specificity", str(tmp_path), "--compare", str(baseline), str(candidate)]
+    )
+    code = main()
+    output = capsys.readouterr()
+    assert not output.err
+    return code, json.loads(output.out)
+
+
+def test_compare_keeps_existing_noise_visible(tmp_path, sample, monkeypatch, capsys):
+    code, result = _compare(tmp_path, sample, monkeypatch, capsys)
+    assert code == 0 and result["verdict"] == "no_regression"
+    assert result["changes"] == []
+    assert result["candidate"]["false_alerts"] == result["baseline"]["false_alerts"] == 6
+    assert result["candidate"]["rule_revision"] == "2"
+    assert len(set(result["export_sha256"].values())) == 2
+
+
+def test_same_totals_can_hide_a_regression(tmp_path, sample, monkeypatch, capsys):
+    _, truth, export = sample
+    first, second = [c for c in truth["cases"] if c["positive"]][:2]
+
+    def without(case):
+        return [a.model_dump() for a in export.alerts if a.src != case["src"]]
+
+    code, result = _compare(
+        tmp_path,
+        sample,
+        monkeypatch,
+        capsys,
+        before={"alerts": without(first)},
+        after={"alerts": without(second)},
+    )
+    assert code == 1 and result["verdict"] == "regression"
+    assert [c["change"] for c in result["changes"]] == ["recovered_positive", "missed_positive"]
+    assert result["changes"][1]["src"] == second["src"]
+    assert result["changes"][1]["role"] == "minimum"
+
+
+def test_noise_cannot_be_offset_by_quieting_other_entities(tmp_path, sample, monkeypatch, capsys):
+    _, truth, export = sample
+    alerts = [a.model_dump() for a in export.alerts]
+    service = next(c for c in truth["cases"] if c["role"] == "scheduled_service")
+    workstation = next(c for c in truth["cases"] if c["role"] == "workstation")
+    benign = next(a for a in alerts if a["src"] == service["src"])
+    new = {**benign, **{k: workstation[k] for k in ("src", "dst", "dpt")}}
+    alerts.remove(benign)
+    alerts.append(new)
+    code, result = _compare(tmp_path, sample, monkeypatch, capsys, after={"alerts": alerts})
+    assert code == 1
+    assert result["baseline"]["false_alerts"] == result["candidate"]["false_alerts"]
+    assert {c["change"] for c in result["changes"]} == {"more_false_alerts", "fewer_false_alerts"}
+
+
+def test_extra_benign_repeats_and_improvements(tmp_path, sample, monkeypatch, capsys):
+    _, truth, export = sample
+    services = {c["src"] for c in truth["cases"] if not c["positive"]}
+    alerts = [a.model_dump() for a in export.alerts]
+    repeat = next(a for a in alerts if a["src"] in services)
+    alerts.append(dict(repeat, alert_id="extra"))
+    code, result = _compare(tmp_path, sample, monkeypatch, capsys, after={"alerts": alerts})
+    assert code == 1
+    assert result["changes"][0]["candidate_alerts"] == 2
+    code, result = _compare(tmp_path, sample, monkeypatch, capsys, before={"alerts": alerts})
+    assert code == 0
+    assert result["changes"][0]["change"] == "fewer_false_alerts"
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        {"complete": False},
+        {"parsed_events": 0},
+        {"rule_revision": "1"},
+        {"rule": "other"},
+        {"parser_revision": "new"},
+        {"observed_through": END},
+        {"telemetry_sha256": "wrong"},
+        {"events": None},
+        {"alerts": ["private-data"]},
+    ],
+)
+def test_comparison_requires_shared_complete_evidence(tmp_path, sample, monkeypatch, capsys, after):
+    code, result = _compare(tmp_path, sample, monkeypatch, capsys, after=after)
+    assert code == 2 and result["verdict"] == "inconclusive"
+    assert "changes" not in result and result["reason"]
+    assert "private-data" not in str(result)
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_compare_detects_drop_plus_duplicate(tmp_path, sample, monkeypatch, capsys, side):
+    events = sample[2].model_dump()["events"]
+    events[0] = events[1]
+    code, result = _compare(tmp_path, sample, monkeypatch, capsys, **{side: {"events": events}})
+    assert code == 2 and result["verdict"] == "inconclusive"
+    assert "events" in result["reason"]
+
+
+def test_reordered_rows_are_comparable(tmp_path, sample, monkeypatch, capsys):
+    rows = sample[2].model_dump()
+    code, result = _compare(
+        tmp_path,
+        sample,
+        monkeypatch,
+        capsys,
+        after={"events": rows["events"][::-1], "alerts": rows["alerts"][::-1]},
+    )
+    assert code == 0 and result["changes"] == []
+
+
+def test_compare_rejects_alert_before_entity_exists(tmp_path, sample, monkeypatch, capsys):
+    _, truth, export = sample
+    positive = next(c for c in truth["cases"] if c["positive"])
+    alerts = [a.model_dump() for a in export.alerts]
+    early = next(a for a in alerts if a["src"] == positive["src"])
+    early["fired_at"] = START - 1
+    code, result = _compare(tmp_path, sample, monkeypatch, capsys, after={"alerts": alerts})
+    assert code == 2 and result["verdict"] == "inconclusive"
+
+
+def test_legacy_single_score_still_works(tmp_path, sample, monkeypatch, capsys):
+    data, truth, export = sample
+    (tmp_path / "telemetry.cef").write_bytes(data)
+    (tmp_path / "truth.json").write_text(json.dumps(truth))
+    path = tmp_path / "legacy.json"
+    path.write_text(export.model_dump_json(exclude={"events"}))
+    monkeypatch.setattr(sys, "argv", ["specificity", str(tmp_path), "--score", str(path)])
+    assert main() == 0
+    assert json.loads(capsys.readouterr().out)["false_alerts"] == 6

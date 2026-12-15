@@ -26,7 +26,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from replicant.core.models import EventRecord, RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
@@ -56,6 +56,17 @@ class Alert(Record):
         return self.src, self.dst, self.dpt
 
 
+class Event(Record, frozen=True):
+    """Fields available to the numeric rule. Never derive exported rows from truth."""
+
+    src: Name
+    dst: Name
+    dpt: int
+    proto: int
+    eventtime: int
+    out_bytes: int
+
+
 class Export(Record):
     telemetry_sha256: Name
     parsed_events: int = Field(ge=0)
@@ -66,9 +77,15 @@ class Export(Record):
     observed_through: int
     complete: bool
     alerts: list[Alert]
+    events: list[Event] | None = None  # Legacy exports can still be scored individually.
 
 
 def dataset(seed: int) -> tuple[bytes, dict[str, Any]]:
+    telemetry, truth, _ = _fixture(seed)
+    return telemetry, truth
+
+
+def _fixture(seed: int) -> tuple[bytes, dict[str, Any], list[Event]]:
     """Assign synthetic entities without revealing the answer in a CEF custom field."""
     if not 0 <= seed <= 2**32 - 1:
         raise ValueError("seed must be an unsigned 32-bit integer")
@@ -117,7 +134,7 @@ def dataset(seed: int) -> tuple[bytes, dict[str, Any]]:
         orch.render_line(e.model_copy(update={"session_id": i})) for i, e in enumerate(events, 1)
     ]
     telemetry = ("\n".join(lines) + "\n").encode()
-    return telemetry, dict(
+    truth = dict(
         seed=seed,
         telemetry_sha256=hashlib.sha256(telemetry).hexdigest(),
         events=len(events),
@@ -126,16 +143,27 @@ def dataset(seed: int) -> tuple[bytes, dict[str, Any]]:
         evaluation_end_exclusive=END,
         cases=cases,
     )
+    expected = [Event.model_validate(e, from_attributes=True) for e in events]
+    return telemetry, truth, expected
 
 
 def reference(telemetry: bytes) -> Export:
     """Numeric spec fixture using only rendered CEF in the evaluation interval."""
     groups: dict[Key, list[tuple[int, int]]] = defaultdict(list)
+    events: list[Event] = []
     for line in telemetry.decode().splitlines():
         row = parse_cef_line(line)
-        t = int(row["FTNTFGTeventtime"])
-        if START <= t < END and row["proto"] in ("6", "17"):
-            groups[row["src"], row["dst"], int(row["dpt"])].append((t, int(row["out"])))
+        event = Event(
+            src=row["src"],
+            dst=row["dst"],
+            dpt=int(row["dpt"]),
+            proto=int(row["proto"]),
+            eventtime=int(row["FTNTFGTeventtime"]),
+            out_bytes=int(row["out"]),
+        )
+        events.append(event)
+        if START <= event.eventtime < END and event.proto in (6, 17):
+            groups[event.src, event.dst, event.dpt].append((event.eventtime, event.out_bytes))
 
     def cv(values: list[int]) -> float:
         mean = statistics.fmean(values)
@@ -153,7 +181,8 @@ def reference(telemetry: bytes) -> Export:
             )
     return Export(
         telemetry_sha256=hashlib.sha256(telemetry).hexdigest(),
-        parsed_events=len(telemetry.splitlines()),
+        parsed_events=len(events),
+        events=events,
         rule="numeric fixture",
         rule_revision="1",
         parser_revision="replicant local CEF",
@@ -164,7 +193,7 @@ def reference(telemetry: bytes) -> Export:
     )
 
 
-def score(truth: dict[str, Any], export: Export) -> dict[str, Any]:
+def _measure(truth: dict[str, Any], export: Export) -> tuple[dict[str, Any], Counter[Key]]:
     """Score only a complete evaluation with a known denominator."""
     if not (
         export.complete
@@ -199,7 +228,7 @@ def score(truth: dict[str, Any], export: Export) -> dict[str, Any]:
     def percentile(p: float) -> int | None:
         return latency[math.ceil(len(latency) * p) - 1] if latency else None
 
-    return dict(
+    metrics = dict(
         scope="Synthetic REP-001 fixture only",
         seed=truth["seed"],
         telemetry_sha256=export.telemetry_sha256,
@@ -223,23 +252,119 @@ def score(truth: dict[str, Any], export: Export) -> dict[str, Any]:
             n=len(latency), p50=percentile(0.5), p95=percentile(0.95)
         ),
     )
+    return metrics, Counter({k: len(ts) for k, ts in matches.items()})
+
+
+def score(truth: dict[str, Any], export: Export) -> dict[str, Any]:
+    return _measure(truth, export)[0]
+
+
+def compare(
+    truth: dict[str, Any], expected: list[Event], baseline: Export, candidate: Export
+) -> dict[str, Any]:
+    """Measure regressions per entity so a gain cannot cancel another case's loss."""
+    if baseline.rule != candidate.rule or baseline.rule_revision == candidate.rule_revision:
+        raise ValueError("expected two distinct revisions of the same rule")
+    if baseline.parser_revision != candidate.parser_revision:
+        raise ValueError("parser revision changed")
+    if (baseline.observed_from, baseline.observed_through) != (
+        candidate.observed_from,
+        candidate.observed_through,
+    ):
+        raise ValueError("query windows differ")
+
+    rows = Counter(expected)
+    first_event: dict[Key, int] = {}
+    for event in rows:
+        key = (event.src, event.dst, event.dpt)
+        first_event[key] = min(first_event.get(key, END), event.eventtime)
+
+    def measure(side: str, export: Export) -> tuple[dict[str, Any], Counter[Key]]:
+        if export.events is None or Counter(export.events) != rows:
+            raise ValueError(f"{side} parsed events missing or mismatched")
+        if any(a.fired_at < first_event.get(a.key, END) for a in export.alerts):
+            raise ValueError(f"{side} alert cannot be attributed to an observed entity")
+        try:
+            return _measure(truth, export)
+        except ValueError as exc:
+            raise ValueError(f"{side} {exc}") from exc
+
+    old, before = measure("baseline", baseline)
+    new, after = measure("candidate", candidate)
+    changes = []
+    for c in truth["cases"]:
+        key = c["src"], c["dst"], c["dpt"]
+        a, b = before[key], after[key]
+        if c["positive"]:
+            if bool(a) == bool(b):
+                continue
+            change = "missed_positive" if a else "recovered_positive"
+        else:
+            if a == b:
+                continue
+            change = "more_false_alerts" if b > a else "fewer_false_alerts"
+        changes.append(
+            dict(
+                src=key[0],
+                dst=key[1],
+                dpt=key[2],
+                role=c["role"],
+                change=change,
+                baseline_alerts=a,
+                candidate_alerts=b,
+            )
+        )
+    worse = any(c["change"] in ("missed_positive", "more_false_alerts") for c in changes)
+    return dict(
+        verdict="regression" if worse else "no_regression",
+        observed_from=baseline.observed_from,
+        observed_through=baseline.observed_through,
+        baseline=old,
+        candidate=new,
+        changes=changes,
+    )
+
+
+def _read_export(path: Path, side: str) -> tuple[Export, str]:
+    data = path.read_bytes()
+    try:
+        return Export.model_validate_json(data), hashlib.sha256(data).hexdigest()
+    except ValidationError as exc:
+        raise ValueError(f"invalid {side} export") from exc
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seed", type=int, default=1337)
-    parser.add_argument("--score", type=Path, help="score an existing export instead of building")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument(
+        "--compare",
+        type=Path,
+        nargs=2,
+        metavar=("BASELINE", "CANDIDATE"),
+        help="compare two rule revisions on the same parsed fixture",
+    )
+    action.add_argument("--score", type=Path, help="score an existing export instead of building")
     args = parser.parse_args()
     root = args.directory
     try:
-        data, truth = dataset(args.seed)
-        if args.score:
+        data, truth, expected = _fixture(args.seed)
+        if args.score or args.compare:
             if (root / "telemetry.cef").read_bytes() != data or json.loads(
                 (root / "truth.json").read_bytes()
             ) != truth:
                 raise ValueError("benchmark input changed, check generator revision and seed")
-            export = Export.model_validate_json(args.score.read_bytes())
+            if args.compare:
+                baseline, first = _read_export(args.compare[0], "baseline")
+                candidate, second = _read_export(args.compare[1], "candidate")
+                result = compare(truth, expected, baseline, candidate)
+                result["export_sha256"] = dict(baseline=first, candidate=second)
+                print(json.dumps(result, indent=2))
+                return int(result["verdict"] == "regression")
+            export, _ = _read_export(args.score, "score")
+            if export.events is not None and Counter(export.events) != Counter(expected):
+                raise ValueError("parsed events differ from the fixture")
         else:
             root.mkdir(parents=True, exist_ok=False)
             (root / "telemetry.cef").write_bytes(data)
@@ -251,7 +376,11 @@ def main() -> int:
         print(json.dumps(score(truth, export), indent=2))
         return 0
     except (OSError, ValueError) as exc:
-        print(f"inconclusive: {exc}", file=sys.stderr)
+        if args.compare:
+            reason = "cannot read evidence" if isinstance(exc, OSError) else str(exc)
+            print(json.dumps(dict(verdict="inconclusive", reason=reason)))
+        else:
+            print(f"inconclusive: {exc}", file=sys.stderr)
         return 2
 
 
