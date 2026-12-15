@@ -44,6 +44,9 @@ python -m tools.specificity out/exercise --seed 1337 \
   --compare out/exercise/reference.json out/exercise/missed.json
 ```
 
+Use the [offline release review](release_readiness.md) to check these
+rule outcomes alongside plan freshness and parser exports.
+
 ## What the fixture measures
 
 Six seeded groups each contain five distinct source, destination and port
