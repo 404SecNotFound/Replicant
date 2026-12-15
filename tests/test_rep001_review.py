@@ -246,3 +246,23 @@ def test_reusing_an_alert_under_another_revision_is_not_evidence(packet):
     )
     edit(packet / "b/negative.json", alerts=[alert])
     assert run(packet, "assisted")["verdict"] == "inconclusive"
+
+
+@pytest.mark.parametrize(
+    ("file", "key"),
+    [
+        ("design", "weakened_revision"),
+        ("gap", "complete"),
+        ("normal", "decision"),
+        ("assisted", "gap"),
+    ],
+)
+def test_duplicate_worksheet_keys_cannot_set_decision_or_credit(packet, file, key):
+    fill(packet)
+    path = packet / f"{file}.json"
+    token = f'"{key}":'
+    path.write_text(path.read_text().replace(token, f'{token}"private-value", {token}', 1))
+    report = run(packet, "normal") if file in ("gap", "design") else run(packet)
+    assert report.get("verdict") == "inconclusive"
+    assert "private-value" not in json.dumps(report)
+    assert "normal_minus_assisted_seconds" not in report

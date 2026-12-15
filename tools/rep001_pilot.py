@@ -30,6 +30,7 @@ from replicant.config.settings import Settings
 from replicant.core.models import RunManifest, RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
+from tools.evidence_json import load_evidence
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Control = Literal["positive", "negative"]
@@ -267,22 +268,22 @@ def review(directory: Path, now: int) -> dict[str, Any]:
 
     reading: str | None = None
 
-    def read(name: str) -> bytes:
+    def read(name: str) -> dict[str, Any]:
         nonlocal reading
         reading = name
         data = (directory / name).read_bytes()
         result["input_sha256"][name] = hashlib.sha256(data).hexdigest()
-        return data
+        return load_evidence(data)
 
     try:
-        scope = Scope.model_validate_json(read("scope.json"))
+        scope = Scope.model_validate(read("scope.json"))
         result.update(revision=scope.revision.model_dump(), owner=scope.owner)
         if not scope.clocks_checked or not scope.state_isolated:
             return dict(result, stage="preconditions")
-        positive = Manifest.model_validate_json(read("positive.manifest.json"), strict=True)
-        negative = Manifest.model_validate_json(read("negative.manifest.json"), strict=True)
-        first = Export.model_validate_json(read("positive.json"))
-        second = Export.model_validate_json(read("negative.json"))
+        positive = Manifest.model_validate(read("positive.manifest.json"), strict=True)
+        negative = Manifest.model_validate(read("negative.manifest.json"), strict=True)
+        first = Export.model_validate(read("positive.json"))
+        second = Export.model_validate(read("negative.json"))
         reading = None
         if (
             positive.run_id == negative.run_id

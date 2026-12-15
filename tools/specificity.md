@@ -80,7 +80,9 @@ comparisons on this same fixture. It cannot estimate a real SOC's alert rate.
    after checking parser coverage and query completeness independently.
 3. Use `--score /private/export.json` with the original directory and seed.
    Input drift, incomplete coverage, unknown entities, duplicate IDs and
-   invalid times yield exit 2. Alerts must follow the first event for
+   invalid times yield exit 2. Repeated JSON keys in the answer key or
+   either export also give an inconclusive result. Preserve repeated rows
+   as separate array elements. Alerts must follow the first event for
    their tuple or share its timestamp, even during warm-up. Exit 0 means
    the score was computed.
    Review missed positives, false alerts by role, repeated alerts on each

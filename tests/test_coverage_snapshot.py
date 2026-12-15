@@ -169,3 +169,34 @@ def test_invalid_scope_does_not_dump_private_values(tmp_path, monkeypatch, capsy
     assert not output.out
     assert "Cannot build coverage snapshot" in output.err
     assert "private-owner-example" not in output.err
+
+
+@pytest.mark.parametrize("name", ["baseline", "scope", "current"])
+def test_ambiguous_pilot_inputs_cannot_certify_coverage(tmp_path, name, monkeypatch, capsys):
+    pilot = make_pair(tmp_path)
+    root = tmp_path / "empty"
+    root.mkdir()
+    baseline = snapshot(root, "fortigate", NOW - 4001, 30)
+    (pilot / "baseline.json").write_text(json.dumps(baseline))
+    scope = pilot / "current.json"
+    scope.write_bytes((pilot / "scope.json").read_bytes())
+    path = pilot / f"{name}.json"
+    field = "pilot_key" if name == "baseline" else "owner"
+    path.write_text('{"' + field + '":"private-value",' + path.read_text()[1:])
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["coverage_snapshot", str(root), "--pilot", str(pilot), "--current-scope", str(scope)],
+    )
+    assert main() == 2
+    output = capsys.readouterr()
+    assert not output.out and "private-value" not in output.err
+
+
+@pytest.mark.parametrize(("file", "key"), [("manifest", "status"), ("result", "verdict")])
+def test_exclude_conflicting_local_verdicts(pack, file, key):
+    path = pack / f"{file}.json"
+    token = f'"{key}":'
+    path.write_text(path.read_text().replace(token, f'{token}"fail_no_events", {token}', 1))
+    data = snapshot(pack.parent, "fortigate", int(time.time()), 30)
+    assert data["invalid"] == [pack.name] and not data["runs"]

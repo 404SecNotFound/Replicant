@@ -444,3 +444,30 @@ def test_single_score_rejects_positive_alert_during_warmup(
     path.write_text(json.dumps(contents))
     rc, err = _execute(monkeypatch, capsys, tmp_path, "--score", path)
     assert rc == 2 and "attributed" in err
+
+
+@pytest.mark.parametrize("name", ["truth", "before", "after", "score"])
+def test_duplicate_keys_never_count_as_complete_evidence(
+    name, tmp_path, sample, monkeypatch, capsys
+):
+    data, truth, export = sample
+    (tmp_path / "telemetry.cef").write_bytes(data)
+    for key, obj in {
+        "truth": truth,
+        "before": export.model_dump(),
+        "score": export.model_dump(),
+        "after": {**export.model_dump(), "rule_revision": "2"},
+    }.items():
+        raw = json.dumps(obj)
+        if key == name:
+            field = "seed" if key == "truth" else "alerts"
+            raw = '{"' + field + '":"private-value",' + raw[1:]
+        (tmp_path / f"{key}.json").write_text(raw)
+    options = (
+        ("--score", tmp_path / "score.json")
+        if name == "score"
+        else ("--compare", tmp_path / "before.json", tmp_path / "after.json")
+    )
+    code, output = _execute(monkeypatch, capsys, tmp_path, *options)
+    assert code == 2
+    assert "inconclusive" in str(output) and "private-value" not in str(output)

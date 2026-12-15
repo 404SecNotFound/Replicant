@@ -25,6 +25,7 @@ from typing import Any, Literal
 
 from pydantic import Field, ValidationError
 
+from tools.evidence_json import load_evidence
 from tools.rep001_pilot import Export, Name, Record, review
 
 Outcome = Literal["match", "quiet", "inconclusive"]
@@ -58,7 +59,7 @@ class Form(Record):
 def _packet(root: Path, now: int) -> tuple[dict[str, Any], str, str]:
     """Require one clean reference and one measured rule failure on identical inputs."""
     design_data = (root / "design.json").read_bytes()
-    design = Design.model_validate_json(design_data)
+    design = Design.model_validate(load_evidence(design_data))
     pairs = {s: review(root / s, now) for s in SIDES}
     a, b = pairs["a"], pairs["b"]
     if {a["verdict"], b["verdict"]} != {"pass", "fail"} or any(
@@ -88,14 +89,14 @@ def _packet(root: Path, now: int) -> tuple[dict[str, Any], str, str]:
             raise ValueError("manifests or observation windows differ")
 
     gap_data = (root / "gap.json").read_bytes()
-    gap = Export.model_validate_json(gap_data)
+    gap = Export.model_validate(load_evidence(gap_data))
     # Require an actual subset of a checked positive run. An incomplete flag alone
     # or an unrelated export would not exercise a missing-telemetry decision.
     side = "a" if gap.revision.model_dump() == a["revision"] else "b"
     source = (root / side / "positive.json").read_bytes()
     if hashlib.sha256(source).hexdigest() != pairs[side]["input_sha256"]["positive.json"]:
         raise ValueError("positive export changed while reading")
-    full = Export.model_validate_json(source)
+    full = Export.model_validate(load_evidence(source))
     if (
         gap.complete
         or gap.alerts
@@ -163,7 +164,7 @@ def evaluate(root: Path, now: int, form: str | None = None) -> dict[str, Any]:
         for method in METHODS:
             stage = method
             data = (root / f"{method}.json").read_bytes()
-            record = Form.model_validate_json(data)
+            record = Form.model_validate(load_evidence(data))
             if record.packet_sha256 != digest or record.method != method:
                 raise ValueError("form belongs to a different method or packet")
             result[method] = _score(record, result["expected"], regressed, observed, now)

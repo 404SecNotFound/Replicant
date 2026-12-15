@@ -36,7 +36,9 @@ smaller directories. No upload or server-side evidence listing is involved.
 - The board rejects duplicate run IDs, an ID that is both listed and
   excluded, and a run newer than the snapshot without an age warning.
 - Invalid run identities and malformed replay recipes are excluded and
-  counted. A complete 1.1 recipe must agree with the intact manifest on
+  counted. Duplicate JSON keys in local results or manifests also exclude
+  the run. Duplicate keys in either pilot scope or the pilot baseline
+  stop snapshot creation with exit 2. A complete 1.1 recipe must agree with the intact manifest on
   the run request, even when another control produces identical events.
   See [replay checks](../docs/offline-detection-validation.md#deterministic-replay).
   Exit 1 means review
