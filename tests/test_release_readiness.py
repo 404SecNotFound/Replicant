@@ -1,0 +1,263 @@
+# Copyright 2026 Imran Hafeez (RZA)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Verify the offline release review with independent, deliberately faulty observations."""
+
+import json
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from replicant.config.settings import Settings
+from replicant.core.models import RunRequest, load_catalog
+from replicant.core.orchestrator import Orchestrator
+from replicant.evidence.pack import file_digest
+from replicant.resources import TECHNIQUE_CATALOG
+from replicant.validation.sources.file import parse_cef_line
+from tools import specificity
+
+
+@pytest.fixture(scope="module")
+def benchmark(tmp_path_factory):
+    root = tmp_path_factory.mktemp("rules")
+    data, truth, expected = specificity._fixture(1337)
+    (root / "reference.json").write_text(specificity.reference(data).model_dump_json())
+    specificity._exercise(root, data, truth, expected)
+    return root
+
+
+@pytest.fixture
+def packet(tmp_path, benchmark):
+    orch = Orchestrator(load_catalog(TECHNIQUE_CATALOG), Settings(manifest_dir=str(tmp_path)))
+    result = orch.validate(
+        RunRequest(technique_id="REP-001", intensity="medium", seed=1337, no_send=True)
+    )
+    pack = Path(result.evidence_path)
+    source = pack / "telemetry.cef"
+    events = []
+    for i, line in enumerate(source.read_text().splitlines(), 1):
+        r = parse_cef_line(line)
+        fields = dict(
+            src=r["src"],
+            dst=r["dst"],
+            dpt=int(r["dpt"]),
+            proto=int(r["proto"]),
+            out_bytes=int(r["out"]),
+            eventtime=int(r["FTNTFGTeventtime"]),
+        )
+        events.append(dict(line=i, fields=fields))
+    assert len(events) == 486
+    for name, revision in (("before", "v1"), ("after", "replicant local CEF")):
+        (tmp_path / name).write_text(
+            json.dumps(
+                dict(
+                    parser="example",
+                    parser_revision=revision,
+                    telemetry_sha256=file_digest(source),
+                    complete=True,
+                    events=events,
+                )
+            )
+        )
+    return pack, benchmark
+
+
+def run(packet, monkeypatch, capsys, *, rule="unchanged", age=0, parser=True, limit=6, extra=()):
+    from tools import release_readiness
+
+    pack, bench = packet
+    now = int(time.time())
+    args = ["release_readiness", str(pack)]
+    if parser:
+        args.extend(
+            ["--parser", str(pack.parent.parent / "before"), str(pack.parent.parent / "after")]
+        )
+    if rule:
+        args.extend(["--rules", str(bench / "reference.json"), str(bench / (rule + ".json"))])
+    if age is not None:
+        args.extend(["--observed-at", str(now - age)])
+    if limit is not None:
+        args.extend(["--max-false-alerts", str(limit)])
+    monkeypatch.setattr(time, "time", lambda: now)
+    monkeypatch.setattr(sys, "argv", [*args, *extra])
+    capsys.readouterr()
+    code = release_readiness.main()
+    output = capsys.readouterr()
+    assert not output.err
+    assert not any(s in output.out for s in ("10.20.", "private-value", "203.0.113.", str(pack)))
+    report = json.loads(output.out)
+    assert report["detection"] == report["delivery"] == "not_run"
+    return code, report
+
+
+def test_full_review_is_bounded_to_the_two_synthetic_inputs(packet, monkeypatch, capsys):
+    code, report = run(packet, monkeypatch, capsys, age=30 * 86400)
+    assert code == 0 and report["verdict"] == "offline_pass"
+    assert not report["failed"] and not report["untested"]
+    assert report["plan"]["run"] == packet[0].name
+    assert report["parser"]["matched"] == 486
+    assert report["parser"]["regression"] is False
+    assert report["parser"]["telemetry_sha256"] != report["rules"]["telemetry_sha256"]
+    assert report["rules"]["positive_cases"] == 12 and report["rules"]["missed_positives"] == 0
+    assert report["rules"]["false_alerts"] == 6
+    assert report["rules"]["false_alerts_by_role"]["scheduled_service"] == 6
+    assert report["rules"]["baseline_revision"] != report["rules"]["candidate_revision"]
+
+
+@pytest.mark.parametrize(
+    ("rule", "missed", "noise"), [("missed", 6, 6), ("noisy", 0, 12), ("unchanged", 0, 6)]
+)
+def test_absolute_and_relative_failures(packet, monkeypatch, capsys, rule, missed, noise):
+    code, report = run(packet, monkeypatch, capsys, rule=rule, limit=None)
+    assert code == 1 and report["verdict"] == "blocked"
+    assert report["rules"]["missed_positives"] == missed
+    assert report["rules"]["false_alerts"] == noise
+    assert "false_alerts" in report["failed"]
+    assert ("missed_positives" in report["failed"]) == bool(missed)
+    assert ("rule_regression" in report["failed"]) == (rule != "unchanged")
+    if rule != "unchanged":
+        code, report = run(
+            packet, monkeypatch, capsys, rule=rule, limit=12, extra=("--max-missed-positives", "12")
+        )
+        assert code == 1 and report["failed"] == ["rule_regression"]
+
+
+def edit(path, update):
+    data = json.loads(path.read_bytes())
+    update(data)
+    path.write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize("fault", ["missing", "duplicate", "changed", "both", "recovered"])
+def test_parser_faults_do_not_cancel_out(packet, tmp_path, monkeypatch, capsys, fault):
+    def damage(data):
+        rows = data["events"]
+        if fault == "missing":
+            rows.pop()
+        elif fault == "duplicate":
+            rows.append(rows[-1])
+        else:
+            rows[-1]["fields"]["src"] = "private-value"
+
+    if fault in ("both", "recovered"):
+        edit(tmp_path / "before", damage)
+    if fault != "recovered":
+        edit(tmp_path / "after", damage)
+    code, report = run(packet, monkeypatch, capsys)
+    if fault == "recovered":
+        assert code == 0 and report["parser"]["regression"] is False
+    else:
+        assert code == 1 and "parser" in report["failed"]
+        assert report["parser"]["regression"] is (None if fault == "both" else True)
+        assert report["parser"]["matched"] == 485
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "same_revision",
+        "digest",
+        "parser_scope",
+        "partial",
+        "ambiguous",
+        "rules",
+        "omitted",
+        "unmeasured",
+        "seed",
+        "age",
+        "future",
+        "undated",
+        "pack",
+        "components",
+    ],
+)
+def test_gaps_never_pass(packet, tmp_path, monkeypatch, capsys, fault):
+    pack, _ = packet
+    opts = {}
+    if fault in ("same_revision", "digest", "parser_scope", "partial"):
+        update = {
+            "same_revision": dict(parser_revision="v1"),
+            "digest": dict(telemetry_sha256="0" * 64),
+            "parser_scope": dict(parser_revision="v3"),
+            "partial": dict(complete=False),
+        }[fault]
+        edit(tmp_path / "after", lambda data: data.update(update))
+    elif fault == "ambiguous":
+        path = tmp_path / "before"
+        path.write_text('{"events":"private-value",' + path.read_text()[1:])
+    elif fault == "rules":
+        opts["rule"] = "incomplete"
+    elif fault == "omitted":
+        opts.update(parser=False, rule=None)
+    elif fault == "unmeasured":
+        opts["extra"] = ("--require-check", "never-measured")
+    elif fault == "seed":
+        opts["extra"] = ("--seed", "7")
+    elif fault in ("age", "future", "undated"):
+        opts["age"] = {"age": 30 * 86400 + 1, "future": -1, "undated": None}[fault]
+    elif fault == "pack":
+        (pack / "REPORT.md").write_text("private-value")
+    else:
+        edit(pack / "replay.json", lambda d: d["component_sha256"].update(renderer="0" * 64))
+    code, report = run(packet, monkeypatch, capsys, **opts)
+    assert code == 2 and report["verdict"] == "inconclusive" and report["untested"]
+    if fault in ("components", "pack"):
+        assert report["plan"]["stale"] and "parser" in report["untested"]
+        assert report["rules"]["positive_cases"] == 12
+
+
+def test_known_failures_remain_visible_with_missing_checks(packet, monkeypatch, capsys):
+    code, report = run(packet, monkeypatch, capsys, parser=False, rule="missed")
+    assert code == 1 and "missed_positives" in report["failed"]
+    assert "parser" in report["untested"]
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--max-days", "0"),
+        ("--max-missed-positives", "-1"),
+        ("--max-false-alerts", "-1"),
+        ("--seed", "4294967296"),
+    ],
+)
+def test_invalid_policy_is_not_a_pass(packet, monkeypatch, capsys, args):
+    code, report = run(packet, monkeypatch, capsys, extra=args)
+    assert code == 2 and "policy" in report["untested"]
+
+
+def test_removed_control_measurement_stays_untested_after_rehash(packet, monkeypatch, capsys):
+    pack, _ = packet
+    path = pack / "result.json"
+
+    def omit(data):
+        data["checks"] = [c for c in data["checks"] if c["id"] != "control-separated"]
+
+    edit(path, omit)
+    edit(
+        pack / "replay.json",
+        lambda d: d["artifact_sha256"].update({"result.json": file_digest(path)}),
+    )
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 2 and report["plan"]["checks"]["control-separated"] == "not_run"
+    assert "check:control-separated" in report["untested"]
+
+
+def test_new_export_cannot_renew_an_expired_pack(packet, monkeypatch, capsys):
+    now = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: now + 31 * 86400)
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 2 and report["plan"]["stale"] == ["age"]
+    assert "parser" in report["untested"] and report["rules"]["positive_cases"] == 12

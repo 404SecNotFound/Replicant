@@ -31,6 +31,13 @@ Claims that have not been validated against a live vendor build or a real host a
   timestamps. A second marker can no longer hide an invalid receiver row.
   Review the parser digest change before refreshing earlier baselines.
 
+### Review offline REP-001 release readiness
+
+- [Release readiness](tools/release_readiness.md) rechecks the plan and
+  both pairs of exports. It reports parser faults, synthetic rule
+  regressions, misses, benign alerts, stale evidence and untested
+  requirements together. Live delivery and detection stay unmeasured.
+
 ### Exercise the REP-001 comparison without lab exports
 
 - Run `python -m tools.specificity out/exercise --exercise` to check unchanged

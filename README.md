@@ -387,6 +387,10 @@ Use a new output directory for each run. Keep lab data outside the repository.
 | Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, stale runs, field gaps and scenario joins |
 | What does a completed lab test establish? | [Review private REP-001 exports](docs/detection-specs/pilot-review.md) | Receipt, parsing, rule outcome and delay for a specific pair |
 
+For an [offline REP-001 release review](tools/release_readiness.md), combine
+the plan, parser revisions and synthetic rule exports. The report lists
+failures and untested requirements separately. Live detection stays unmeasured.
+
 For a first comparison without lab exports, run the synthetic exercise.
 Open `out/cadence/EXERCISE.md` to see which positives were missed, where
 benign alerts increased and why a missing row is inconclusive. The second

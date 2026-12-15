@@ -1,0 +1,112 @@
+# Review a REP-001 candidate offline
+
+Use `python -m tools.release_readiness` from a source checkout to bring
+plan freshness, parser changes and rule outcomes into a single JSON
+report. It rechecks the original files locally. Keep them private and
+use non-sensitive revision labels because the report repeats those labels.
+It does not print raw events, tuples, alert IDs or file paths.
+
+## Run a review
+
+Use a trusted FortiGate REP-001 plan pack with both controls, a full preset
+and no parameter overrides. Keep the original `RUN-*` directory name.
+Use the same seed for the plan and the benchmark. They have distinct inputs.
+
+1. Give two revisions of one parser the pack's `telemetry.cef`. Preserve
+   source line numbers in the [two normalized exports](parser_check.md#check-a-parser-revision).
+2. Give two revisions of one rule the separate [synthetic REP-001 benchmark](specificity.md#compare-rule-revisions).
+   Both must use the candidate parser revision. Supply the complete parsed
+   rows and the same query bounds for each rule. The checker rebuilds the
+   expected fixture from the seed and checks the exported digest and rows.
+3. Set `OLDEST` to the earliest actual observation time across all four
+   exports in Unix seconds. This is an operator attestation. File modification
+   times and synthetic event timestamps cannot establish freshness.
+4. Set the review limits before evaluating a candidate. Both maxima default
+   to zero and are inclusive. The following example allows six benign alerts
+   to illustrate the noise in the numeric fixture.
+
+```sh
+python -m tools.release_readiness "$pack" --seed 1337 \
+  --parser "$parser_before" "$parser_after" \
+  --rules "$rule_before" "$rule_after" \
+  --observed-at "$OLDEST" --max-days 30 \
+  --max-missed-positives 0 --max-false-alerts 6
+```
+
+## Read the report
+
+| Exit | Verdict | Decision |
+|---|---|---|
+| 0 | `offline_pass` | The supplied candidate meets the selected offline requirements. |
+| 1 | `blocked` | Investigate every entry in `failed`. Check `untested` too. |
+| 2 | `inconclusive` | Resolve the gaps under `untested` before sign-off. |
+
+- The plan must pass Coverage replay and consistency checks. The plan end
+  and oldest export observation must each be within `--max-days` (default
+  30), including the final second. Future times do not count. Rebuilding
+  the report cannot refresh evidence.
+- The report requires the negative control, observation window, cadence
+  and control separation checks in addition to the core plan checks.
+  Repeat `--require-check ID` to require more plan checks. A missing or
+  unmeasured requirement prevents a pass.
+- A clean parser baseline followed by a failing candidate is a regression.
+  A corrected candidate can pass. If both revisions have faults, the
+  candidate still blocks sign-off. The summary leaves `regression` null
+  because totals alone cannot identify which individual fields broke.
+  Inspect both exports with the [parser checker](parser_check.md).
+- A new missed positive or an increase in benign alerts for **any one
+  entity** blocks the candidate even within the absolute limits. Read
+  `new_misses`, `noisier_entities`, the totals and `false_alerts_by_role`.
+  Use the [rule comparison](specificity.md) for delay and repeat analysis.
+- Missing exports leave their stage untested. Independent measurements
+  remain visible. The two rule exports must identify the same parser
+  revision as the candidate parser export. The owner must confirm that
+  revision labels refer to the same implementation and the observations
+  are complete. Neither labels nor digests authenticate the files.
+
+`delivery` and `detection` remain `not_run` for every verdict. The
+[paired lab review](../docs/detection-specs/pilot-review.md) is separate.
+
+## Rehearse with synthetic fixtures
+
+This creates a new temporary directory. It uses the same local parser
+twice with different example labels to exercise the unchanged case.
+Use independent exports for a real comparison.
+
+```sh
+dir=$(mktemp -d)
+oldest=$(date +%s)
+replicant validate REP-001 --tier plan --intensity medium --vendor fortigate \
+  --seed 1337 --evidence-dir "$dir" --json > "$dir/plan.json"
+python -m tools.specificity "$dir/rules" --seed 1337 --exercise
+python - "$dir" <<'PY'
+import hashlib
+import json
+import sys
+from pathlib import Path
+from replicant.validation.sources.file import parse_cef_line
+
+root = Path(sys.argv[1])
+raw = next(root.glob("RUN-*/telemetry.cef")).read_bytes()
+rows = []
+for line, text in enumerate(raw.decode().splitlines(), 1):
+    record = parse_cef_line(text)
+    fields = dict(src=record["src"], dst=record["dst"], dpt=int(record["dpt"]),
+                  proto=int(record["proto"]), eventtime=int(record["FTNTFGTeventtime"]),
+                  out_bytes=int(record["out"]))
+    rows.append(dict(line=line, fields=fields))
+for name, revision in (("before", "fixture-1"), ("after", "replicant local CEF")):
+    export = dict(parser="example", parser_revision=revision, complete=True,
+                  telemetry_sha256=hashlib.sha256(raw).hexdigest(), events=rows)
+    (root / (name + ".json")).write_text(json.dumps(export))
+PY
+python -m tools.release_readiness "$dir"/RUN-*/ --observed-at "$oldest" \
+  --parser "$dir/before.json" "$dir/after.json" \
+  --rules "$dir/rules/reference.json" "$dir/rules/unchanged.json" \
+  --max-false-alerts 6
+```
+
+Expect 486 matched plan rows, 12 positives, zero misses and six false
+alerts on scheduled services. Reduce the maximum to five to see a blocked
+review. Substitute `missed.json` for `unchanged.json` to see six missed
+positives, or `incomplete.json` for an inconclusive observation.
