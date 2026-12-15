@@ -38,6 +38,10 @@ normalize values. Check a known event before applying either conversion.
 These encodings are tested on synthetic records. Live appliance output and
 the lab parser need independent checks.
 
+[Check normalized fields](../../tools/parser_check.md) against the original
+plan for REP-001, REP-011, REP-016 or REP-020. Start with the local parser
+or compare an offline export from a specific parser revision.
+
 ## Logical families and vendor-native fields
 
 Detection specs name the vendor-neutral logical event families the engine emits.

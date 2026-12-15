@@ -22,6 +22,8 @@ on:
       - "tools/specificity.py"
       - "tests/test_specificity.py"
       - "tests/test_regression*.py"
+      - "tools/parser_check.py"
+      - "tests/test_parser_check.py"
       - "pyproject.toml"
       - ".github/workflows/offline-regression.yml"
   schedule:
@@ -47,6 +49,17 @@ jobs:
         run: python -m tools.regression --suite tools/regression.yaml --out out/smoke
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes
         run: python -m tools.specificity out/cadence --seed 1337 --exercise
+      - name: Check normalized fields for the four reference specs
+        run: |
+          for vendor in fortigate paloalto checkpoint; do
+            for technique in REP-001 REP-011 REP-016 REP-020; do
+              dir="out/parser/$vendor/$technique"
+              mkdir -p "$dir"
+              python -m replicant.cli.app validate "$technique" --tier plan --vendor "$vendor" \
+                --intensity low --seed 1337 --evidence-dir "$dir" --json > "$dir/plan.json"
+              python -m tools.parser_check "$dir"/RUN-*/ --local > "$dir/fields.json"
+            done
+          done
       - name: All low presets across profiles
         if: github.event_name != 'pull_request'
         run: python -m tools.regression --catalog --out out/catalog

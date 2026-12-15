@@ -1,0 +1,268 @@
+# Copyright 2026 Imran Hafeez (RZA)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Check normalized CEF values against a complete offline plan. No collector or rule."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from collections import defaultdict
+from pathlib import Path
+from typing import Annotated, Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from replicant.config.settings import Settings
+from replicant.core.models import EventRecord, RunManifest, load_catalog
+from replicant.core.orchestrator import Orchestrator
+from replicant.evidence.pack import MAX_EVIDENCE_EVENTS, plan_digest
+from replicant.evidence.replay import read_recipe, replay_evidence
+from replicant.profiles.base import VendorProfile
+from replicant.resources import TECHNIQUE_CATALOG
+from replicant.validation.sources.file import parse_cef_line
+from replicant.validation.verdict import ValidationResult, Verdict
+from tools.evidence_json import load_evidence
+
+# Each reference currently covers one logical family. Compare only its documented pivots.
+_NETWORK = ("src", "dst", "dpt", "proto", "eventtime")
+FIELDS = {
+    "REP-001": (*_NETWORK, "out_bytes"),
+    "REP-011": ("src", "eventtime", "duser", "reason", "tunnelip", "srccountry"),
+    "REP-016": (*_NETWORK, "qname", "rcode"),
+    "REP-020": (*_NETWORK, "qname"),
+}
+_LOGICAL = {
+    "eventtime": "rt",
+    "out_bytes": "out",
+    **{k: f"FTNTFGT{k}" for k in ("reason", "tunnelip", "srccountry", "qname", "rcode")},
+}
+Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+
+
+class PlanSample(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    source: Literal["plan"]
+    original_count: int
+    sample_count: int
+    sample_strategy: Literal["all"]
+    truncated: bool
+    links: None
+    events: list[EventRecord]
+
+
+class Row(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    line: int = Field(gt=0)
+    fields: dict[str, int | str | None]
+
+
+class Export(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    parser: Name
+    parser_revision: Name
+    telemetry_sha256: str
+    complete: bool
+    events: list[Row]
+
+
+class Inconclusive(ValueError):
+    """Only fixed messages from this class may be displayed on input errors."""
+
+
+def _normalize(name: str, value: str | None, vendor: str) -> int | str | None:
+    if value is None or not value.strip():
+        return None
+    if name == "proto" and vendor == "paloalto":
+        return {"tcp": 6, "udp": 17}.get(value, value)
+    if name in {"eventtime", "dpt", "out_bytes", "proto"} and value.isascii() and value.isdigit():
+        number = int(value)
+        if name == "eventtime" and vendor == "checkpoint":
+            # Synthetic plans have whole seconds. Never round away unexpected milliseconds.
+            return number // 1000 if number % 1000 == 0 else value
+        return number
+    return value
+
+
+def _local(
+    lines: list[str],
+    profile: VendorProfile,
+    vendor: str,
+    sample: EventRecord,
+    keys: tuple[str, ...],
+) -> list[Row]:
+    native = {
+        field: profile.detection_field_name(
+            _LOGICAL.get(field, field), log_type=sample.log_type, subtype=sample.subtype
+        )
+        for field in keys
+    }
+    rows = []
+    for number, line in enumerate(lines, 1):
+        record = parse_cef_line(line)
+        fields = {}
+        for field, key in native.items():
+            value = record.get(key) if key else None
+            if key == "cs4" and record.get("cs4Label") != "Source Region":
+                value = None
+            fields[field] = _normalize(field, value, vendor)
+        rows.append(Row(line=number, fields=fields))
+    return rows
+
+
+def _compare(events: list[EventRecord], rows: list[Row], keys: tuple[str, ...]) -> dict[str, Any]:
+    by_line: dict[int, list[Row]] = defaultdict(list)
+    known = set(keys)
+    for row in rows:
+        if row.line > len(events) or row.fields.keys() - known:
+            raise Inconclusive("unknown source line or field in parser export")
+        by_line[row.line].append(row)
+    missing: list[int] = []
+    duplicates: list[int] = []
+    fields = {key: {"missing": 0, "changed": 0} for key in keys}
+    matched = 0
+    for line, event in enumerate(events, 1):
+        group = by_line[line]
+        if len(group) != 1:
+            (duplicates if group else missing).append(line)
+            continue
+        clean = True
+        for key in keys:
+            expected = getattr(event, key, event.extra.get(key))
+            if expected is None:
+                raise Inconclusive("incomplete expected fields in plan")
+            actual = group[0].fields.get(key)
+            if actual == expected:
+                continue
+            clean = False
+            absent = actual is None or (isinstance(actual, str) and not actual.strip())
+            fields[key]["missing" if absent else "changed"] += 1
+            fields[key].setdefault("first_line", line)
+        matched += int(clean)
+    return dict(
+        verdict="pass" if matched == len(events) else "fail",
+        expected=len(events),
+        observed=len(rows),
+        matched=matched,
+        missing_lines=missing,
+        duplicate_lines=duplicates,
+        fields=fields,
+    )
+
+
+def check(pack: Path, export: Path | None) -> dict[str, Any]:
+    """Use the original typed plan as the oracle and hash the exact parser input."""
+    recipe = read_recipe(pack / "replay.json")
+    keys = FIELDS.get(recipe.technique_id)
+    if keys is None:
+        raise Inconclusive("unsupported technique")
+    if recipe.schema_version != "1.1" or not 0 < recipe.event_count <= MAX_EVIDENCE_EVENTS:
+        raise Inconclusive("requires complete unsampled 1.1 plan evidence")
+    catalog = load_catalog(TECHNIQUE_CATALOG)
+    settings = Settings(vendor=recipe.vendor)
+    replay = replay_evidence(pack, catalog, settings)
+    if (
+        replay.warning
+        or not replay.matches
+        or not replay.artifacts_match
+        or replay.changed_components != []
+    ):
+        raise Inconclusive("plan, artifact or validation component drift")
+    raw_result = (pack / "result.json").read_bytes()
+    load_evidence(raw_result)  # Reject duplicate keys before strict JSON enum validation.
+    result = ValidationResult.model_validate_json(raw_result, strict=True)
+    manifest = RunManifest.model_validate(
+        load_evidence((pack / "manifest.json").read_bytes()), strict=True
+    )
+    sample = PlanSample.model_validate(load_evidence((pack / "telemetry.json").read_bytes()))
+    raw = (pack / "telemetry.cef").read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    lines = raw.decode("utf-8").splitlines()
+    if not (
+        result.tier == "plan"
+        and result.verdict == Verdict.PASS
+        and result.dimensions.get("plan") == "pass"
+        and result.dimensions.get("delivery") == result.dimensions.get("detection") == "not_run"
+        and result.checks
+        and all(item.status != "fail" for item in result.checks)
+        and result.seed == recipe.seed
+        and result.intensity == recipe.intensity
+        and result.run_id
+        and result.run_id == manifest.run_id
+        and result.technique_id == recipe.technique_id
+        and manifest.status == "done"
+        and manifest.ended_at
+        and manifest.error is None
+        and not manifest.partial
+        and not sample.truncated
+        and recipe.artifact_sha256
+        and recipe.artifact_sha256["telemetry.cef"] == digest
+        and len(lines)
+        == sample.sample_count
+        == sample.original_count
+        == manifest.planned_event_count
+        == result.expected_events
+        == result.observed_events
+        == recipe.event_count
+    ):
+        raise Inconclusive("requires a complete passing plan pack")
+    events = sample.events
+    if len(events) != len(lines) or plan_digest(events) != replay.observed_sha256:
+        raise Inconclusive("plan sample disagrees with replay")
+
+    report: dict[str, Any] = dict(
+        source="local" if export is None else "export",
+        detection="not_run",
+        run_id=result.run_id,
+        technique=recipe.technique_id,
+        vendor=recipe.vendor,
+        telemetry_sha256=digest,
+        plan_sha256=replay.observed_sha256,
+    )
+    if export is None:
+        rows = _local(
+            lines, Orchestrator(catalog, settings).profile, recipe.vendor, events[0], keys
+        )
+    else:
+        data = export.read_bytes()
+        parsed = Export.model_validate(load_evidence(data))
+        if not parsed.complete or parsed.telemetry_sha256 != digest:
+            raise Inconclusive("incomplete export or different CEF input")
+        report.update(
+            parser=parsed.parser,
+            parser_revision=parsed.parser_revision,
+            export_sha256=hashlib.sha256(data).hexdigest(),
+        )
+        rows = parsed.events
+    return {**report, **_compare(events, rows, keys)}
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("pack", type=Path, help="trusted unpacked plan evidence directory")
+    source = cli.add_mutually_exclusive_group(required=True)
+    source.add_argument("--local", action="store_true", help="parse locally rendered synthetic CEF")
+    source.add_argument("--export", type=Path, help="complete normalized parser export JSON")
+    args = cli.parse_args()
+    try:
+        report = check(args.pack, args.export)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+        reason = str(exc) if isinstance(exc, Inconclusive) else "invalid or unreadable evidence"
+        report = dict(verdict="inconclusive", reason=reason, detection="not_run")
+    print(json.dumps(report, indent=2))
+    return {"pass": 0, "fail": 1, "inconclusive": 2}[report["verdict"]]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

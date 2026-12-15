@@ -6,6 +6,13 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Check parsed values against the plan
+
+- [Parser checks](tools/parser_check.md) compare normalized fields by source
+  line for four detection references across all three renderers. Use the local
+  parser or a complete offline export. Reports identify missing, duplicated
+  and changed records without including raw field values.
+
 ### Check native CEF fields by record family
 
 - The [regression suite](tools/regression.md#check-fields-on-a-mixed-stream)
