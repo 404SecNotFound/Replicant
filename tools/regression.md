@@ -127,6 +127,10 @@ paths. Retain the original packs separately for inspection and replay.
    and evidence before collecting a replacement baseline with the plain
    command. Preserve the original report.
 
+For `ingest` cases, a baseline from before loopback fingerprinting reports
+changes in `syslog`, `receiver` and `receipt`. Review them before refreshing
+the baseline. The corresponding plan-only cases do not use these components.
+
 This is a strict comparison with a trusted, unsigned local summary. It
 does not authenticate the report or compare raw packets, live parsers
 or deployed rule revisions. Use the [REP-001 comparison](specificity.md)

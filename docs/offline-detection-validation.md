@@ -207,9 +207,17 @@ JSON types. A mismatch fails the plan check with exit 1.
 
 The recipe also fingerprints the resolved technique, contract and available
 engine, renderer, serializer, parser and evaluator source files, including the
-relationship checks. A changed
-component or a changed or missing artifact returns exit code 1 even if plan
-reproduction passes. A source change can be cosmetic, so review the diff. Older recipes report artifact integrity as unknown. These hashes detect
+relationship checks. Loopback packs also fingerprint the syslog emitter
+(`syslog`), local listener (`receiver`) and payload matching code (`receipt`).
+Replay checks the tier against the manifest's send statistics when both files
+are intact. Duplicate keys in either file or contradictory tiers return exit 3.
+
+A changed component or a changed or missing artifact returns exit code 1
+even if plan reproduction passes. This includes older 1.1 loopback packs
+without the three fingerprints. Keep the originals and repeat ingestion
+to establish current receipt. Plan-only packs do not depend on those files.
+A source change can be cosmetic, so review the diff. Recipe 1.0 reports
+artifact integrity as unknown. These hashes detect
 changes relative to the stored recipe. The recipe is unsigned, so retain a trusted
 copy separately. Replay makes no fresh delivery or detection claim.
 
