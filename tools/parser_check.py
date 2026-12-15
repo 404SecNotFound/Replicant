@@ -167,7 +167,15 @@ def _full_input(
     return full.hexdigest(), rows
 
 
-def _compare(events: list[EventRecord], rows: list[Row], keys: tuple[str, ...]) -> dict[str, Any]:
+Faults = dict[tuple[int, str], str]
+
+
+def _compare(
+    events: list[EventRecord],
+    rows: list[Row],
+    keys: tuple[str, ...],
+    faults: Faults | None = None,
+) -> dict[str, Any]:
     by_line: dict[int, list[Row]] = defaultdict(list)
     known = set(keys)
     for row in rows:
@@ -182,6 +190,8 @@ def _compare(events: list[EventRecord], rows: list[Row], keys: tuple[str, ...]) 
         group = by_line[line]
         if len(group) != 1:
             (duplicates if group else missing).append(line)
+            if faults is not None:
+                faults[line, "row"] = "duplicate" if group else "missing"
             continue
         clean = True
         for key in keys:
@@ -193,7 +203,10 @@ def _compare(events: list[EventRecord], rows: list[Row], keys: tuple[str, ...]) 
                 continue
             clean = False
             absent = actual is None or (isinstance(actual, str) and not actual.strip())
-            fields[key]["missing" if absent else "changed"] += 1
+            status = "missing" if absent else "changed"
+            fields[key][status] += 1
+            if faults is not None:
+                faults[line, key] = status
             fields[key].setdefault("first_line", line)
         matched += int(clean)
     return dict(
@@ -207,7 +220,45 @@ def _compare(events: list[EventRecord], rows: list[Row], keys: tuple[str, ...]) 
     )
 
 
-def check(pack: Path, export: Path | None, full_cef: Path | None = None) -> dict[str, Any]:
+def _changes(before: Faults, after: Faults) -> dict[str, list[dict[str, Any]]]:
+    """Compare the same pivot at the same source line, never aggregate counts."""
+    changes: dict[str, list[dict[str, Any]]] = {
+        "newly_broken": [],
+        "recovered": [],
+        "persistent": [],
+        "unassessed": [],
+    }
+
+    def state(faults: Faults, line: int, field: str) -> str:
+        if field != "row" and (line, "row") in faults:
+            return "unassessed"
+        return faults.get((line, field), "pass")
+
+    for line, field in sorted(before.keys() | after.keys()):
+        old, new = state(before, line, field), state(after, line, field)
+        if "unassessed" in (old, new):
+            group = "unassessed"
+        elif old == "pass":
+            group = "newly_broken"
+        elif new == "pass":
+            group = "recovered"
+        else:
+            group = "persistent"
+        changes[group].append(dict(line=line, field=field, before=old, after=new))
+    return changes
+
+
+def _read_export(path: Path, digest: str) -> tuple[Export, str]:
+    data = path.read_bytes()
+    parsed = Export.model_validate(load_evidence(data))
+    if not parsed.complete or parsed.telemetry_sha256 != digest:
+        raise Inconclusive("incomplete export or different CEF input")
+    return parsed, hashlib.sha256(data).hexdigest()
+
+
+def check(
+    pack: Path, export: Path | None, full_cef: Path | None = None, *, baseline: Path | None = None
+) -> dict[str, Any]:
     """Use the original typed plan as the oracle and hash the exact parser input."""
     recipe = read_recipe(pack / "replay.json")
     keys = FIELDS.get(recipe.technique_id)
@@ -299,18 +350,34 @@ def check(pack: Path, export: Path | None, full_cef: Path | None = None) -> dict
         telemetry_sha256=digest,
         plan_sha256=replay.observed_sha256,
     )
-    if export is not None:
-        data = export.read_bytes()
-        parsed = Export.model_validate(load_evidence(data))
-        if not parsed.complete or parsed.telemetry_sha256 != digest:
-            raise Inconclusive("incomplete export or different CEF input")
-        report.update(
-            parser=parsed.parser,
-            parser_revision=parsed.parser_revision,
-            export_sha256=hashlib.sha256(data).hexdigest(),
-        )
-        rows = parsed.events
-    return {**report, **_compare(events, rows, keys)}
+    if export is None:
+        if baseline is not None:
+            raise Inconclusive("comparison requires a candidate export")
+        return {**report, **_compare(events, rows, keys)}
+
+    candidate, digest_after = _read_export(export, digest)
+    report["parser"] = candidate.parser
+    if baseline is None:
+        report.update(parser_revision=candidate.parser_revision, export_sha256=digest_after)
+        return {**report, **_compare(events, candidate.events, keys)}
+
+    original, digest_before = _read_export(baseline, digest)
+    if original.parser != candidate.parser or original.parser_revision == candidate.parser_revision:
+        raise Inconclusive("expected two distinct revisions of the same parser")
+    before: Faults = {}
+    after: Faults = {}
+    old = _compare(events, original.events, keys, before)
+    new = _compare(events, candidate.events, keys, after)
+    changes = _changes(before, after)
+    report.update(
+        source="comparison",
+        baseline=dict(old, parser_revision=original.parser_revision, export_sha256=digest_before),
+        candidate=dict(new, parser_revision=candidate.parser_revision, export_sha256=digest_after),
+        changes=changes,
+        regression=bool(changes["newly_broken"]),
+        verdict=new["verdict"],
+    )
+    return report
 
 
 def main() -> int:
@@ -319,12 +386,20 @@ def main() -> int:
     source = cli.add_mutually_exclusive_group(required=True)
     source.add_argument("--local", action="store_true", help="parse locally rendered synthetic CEF")
     source.add_argument("--export", type=Path, help="complete normalized parser export JSON")
+    source.add_argument(
+        "--compare",
+        type=Path,
+        nargs=2,
+        metavar=("BASELINE", "CANDIDATE"),
+        help="compare two revisions of one parser on the same complete CEF input",
+    )
     cli.add_argument(
         "--full-cef", type=Path, help="complete file-only render, required for a sampled plan"
     )
     args = cli.parse_args()
     try:
-        report = check(args.pack, args.export, args.full_cef)
+        baseline, export = args.compare or (None, args.export)
+        report = check(args.pack, export, args.full_cef, baseline=baseline)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid or unreadable evidence"
         report = dict(verdict="inconclusive", reason=reason, detection="not_run")

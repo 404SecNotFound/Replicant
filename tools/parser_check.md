@@ -133,3 +133,58 @@ file drift. They do not authenticate the pack or the export. A local pass
 checks Replicant's synthetic rendering and parsing together. A supplied
 export measures only the reported fields for that input. Neither mode
 establishes live collector receipt or rule behavior.
+
+## Compare parser revisions
+
+Give two revisions of the same offline parser identical CEF bytes. Keep
+the original source line numbers in each [export](#check-a-parser-revision).
+The tool checks both against one replayed plan.
+
+```sh
+python -m tools.parser_check "$pack" --compare baseline.json candidate.json
+```
+
+Use `--full-cef` for sampled plans just as for a single export. The two
+complete exports must identify the same parser, distinct revisions and
+the same verified input digest. Incompatible or incomplete evidence
+returns 2 without a comparison.
+
+Read `baseline` and `candidate` for their individual scores and export
+hashes. Each entry under `changes` gives a source line, a field and the
+two statuses. The special field `row` measures whether that source line
+produced exactly one record.
+
+| Group | Meaning |
+|---|---|
+| `newly_broken` | Previously correct, now missing, duplicated or changed |
+| `recovered` | Previously incorrect, now correct |
+| `persistent` | Incorrect in both revisions, even if the failure changed |
+| `unassessed` | One side has a field fault and the other has no unique row to check |
+
+If line 1 regains its source address while line 2 loses it, the report
+shows both changes even when the total stays flat. `regression` is true
+when any check is newly broken. A missing row cannot earn a field recovery.
+The exit code follows the **candidate**. A persistent fault still exits 1
+even with `regression: false`. A fully corrected candidate exits 0.
+
+To try a recovery with the two-line example above, copy `dropped.json` to
+`restored.json`, set `parser_revision` to `v2` and append this synthetic
+row to `events` in that copy.
+
+```json
+{
+  "line": 2,
+  "fields": {
+    "eventtime": 1752588600,
+    "src": "203.0.113.73",
+    "duser": "adoe",
+    "reason": "login-success",
+    "tunnelip": "10.20.30.223",
+    "srccountry": "Wadiya"
+  }
+}
+```
+
+Run `--compare dropped.json restored.json` to see one recovered row.
+Reverse the files to see one newly broken row and exit 1. Use actual
+observations for a parser review. The example only exercises the checker.

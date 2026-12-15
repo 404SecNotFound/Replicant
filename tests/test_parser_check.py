@@ -337,3 +337,110 @@ def test_checkpoint_rejects_fractional_seconds_and_wrong_region_label(
         assert report["fields"]["eventtime"]["changed"] == 2
     else:
         assert report["fields"]["srccountry"]["missing"] == 2
+
+
+def compare_pair(pack, before, after, monkeypatch, capsys):
+    from tools.parser_check import main
+
+    args = ["parser_check", str(pack), "--compare"]
+    for index, data in enumerate((before, after)):
+        path = pack.parent / f"v{index}.json"
+        path.write_text(data if isinstance(data, str) else json.dumps(data))
+        args.append(str(path))
+    monkeypatch.setattr(sys, "argv", args)
+    capsys.readouterr()
+    code = main()
+    output = capsys.readouterr()
+    assert not output.err
+    assert not any(s in output.out for s in ("private-value", "adoe", "198.51.100."))
+    report = json.loads(output.out)
+    assert report["detection"] == "not_run"
+    return code, report
+
+
+def test_equal_totals_can_mask_new_faults_on_the_same_field(fixture, monkeypatch, capsys):
+    pack, old = fixture
+    new = json.loads(json.dumps(old))
+    new["parser_revision"] = "v2"
+    new["events"].reverse()
+    old["events"][1]["fields"]["src"] = "private-value"
+    new["events"][1]["fields"]["src"] = " "
+    old["events"][0]["fields"]["eventtime"] = None
+    new["events"][1]["fields"]["eventtime"] = "1752588600"
+    code, report = compare_pair(pack, old, new, monkeypatch, capsys)
+    assert code == 1 and report["verdict"] == "fail" and report["regression"]
+    assert report["baseline"]["fields"]["src"]["changed"] == 1
+    assert report["candidate"]["fields"]["src"]["missing"] == 1
+    assert report["baseline"]["parser_revision"] == "v1"
+    assert report["candidate"]["parser_revision"] == "v2"
+    assert report["baseline"]["export_sha256"] != report["candidate"]["export_sha256"]
+    assert report["changes"] == {
+        "newly_broken": [dict(line=2, field="src", before="pass", after="missing")],
+        "recovered": [dict(line=1, field="src", before="changed", after="pass")],
+        "persistent": [dict(line=2, field="eventtime", before="missing", after="changed")],
+        "unassessed": [],
+    }
+
+
+@pytest.mark.parametrize("fault", ["missing", "duplicate"])
+def test_lost_rows_never_imply_a_field_recovered(fixture, monkeypatch, capsys, fault):
+    pack, old = fixture
+    new = json.loads(json.dumps(old))
+    new["parser_revision"] = "v2"
+    del old["events"][0]["fields"]["reason"]
+    if fault == "missing":
+        new["events"].pop(0)
+    else:
+        new["events"].append(new["events"][0])
+    code, report = compare_pair(pack, old, new, monkeypatch, capsys)
+    changes = report["changes"]
+    assert code == 1 and changes["recovered"] == []
+    assert changes["newly_broken"] == [dict(line=2, field="row", before="pass", after=fault)]
+    assert changes["unassessed"] == [
+        dict(line=2, field="reason", before="missing", after="unassessed")
+    ]
+    code, reverse = compare_pair(pack, new, old, monkeypatch, capsys)
+    assert code == 1 and not reverse["regression"]
+    assert reverse["changes"]["recovered"][0]["field"] == "row"
+    assert reverse["changes"]["unassessed"][0]["before"] == "unassessed"
+
+
+@pytest.mark.parametrize("case", ["unchanged", "fixed", "persistent"])
+def test_only_a_clean_candidate_passes(fixture, monkeypatch, capsys, case):
+    pack, old = fixture
+    new = json.loads(json.dumps(old))
+    new["parser_revision"] = "v2"
+    if case != "unchanged":
+        old["events"].pop()
+    if case == "persistent":
+        new["events"].pop()
+    code, report = compare_pair(pack, old, new, monkeypatch, capsys)
+    assert not report["regression"]
+    assert code == int(case == "persistent")
+    assert len(report["changes"]["persistent"]) == int(case == "persistent")
+    assert len(report["changes"]["recovered"]) == int(case == "fixed")
+    assert report["verdict"] == report["candidate"]["verdict"]
+
+
+@pytest.mark.parametrize("side", [0, 1])
+@pytest.mark.parametrize("defect", ["parser", "revision", "digest", "line", "duplicate", "partial"])
+def test_incompatible_parser_revisions_have_no_delta(fixture, monkeypatch, capsys, side, defect):
+    pack, old = fixture
+    pair = [old, json.loads(json.dumps(old))]
+    pair[1]["parser_revision"] = "v2"
+    bad = pair[side]
+    if defect == "parser":
+        bad["parser"] = "private-value"
+    elif defect == "revision":
+        bad["parser_revision"] = " " + pair[1 - side]["parser_revision"]
+    elif defect == "digest":
+        bad["telemetry_sha256"] = "0" * 64
+    elif defect == "line":
+        bad["events"][0]["line"] = 3
+    elif defect == "duplicate":
+        pair[side] = '{"complete": false,' + json.dumps(bad)[1:]
+    else:
+        bad["complete"] = False
+    code, report = compare_pair(pack, *pair, monkeypatch, capsys)
+    assert code == 2 and report["verdict"] == "inconclusive"
+    assert "changes" not in report and "candidate" not in report
