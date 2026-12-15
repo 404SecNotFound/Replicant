@@ -26,13 +26,14 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 from replicant.core.models import EventRecord, RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.scenario.engine import DEFAULT_ANCHOR_EPOCH
 from replicant.validation.sources.file import parse_cef_line
+from tools.evidence_json import load_evidence
 
 START = DEFAULT_ANCHOR_EPOCH + 900
 END = START + 1800
@@ -413,8 +414,8 @@ def _limits(max_delay_increase: int | None, max_extra_repeats: int | None) -> di
 def _read_export(path: Path, side: str) -> tuple[Export, str]:
     data = path.read_bytes()
     try:
-        return Export.model_validate_json(data), hashlib.sha256(data).hexdigest()
-    except ValidationError as exc:
+        return Export.model_validate(load_evidence(data)), hashlib.sha256(data).hexdigest()
+    except ValueError as exc:
         raise ValueError(f"invalid {side} export") from exc
 
 
@@ -552,7 +553,7 @@ def main() -> int:
             raise ValueError("alert limits require --compare")
         data, truth, expected = _fixture(args.seed)
         if args.score or args.compare:
-            if (root / "telemetry.cef").read_bytes() != data or json.loads(
+            if (root / "telemetry.cef").read_bytes() != data or load_evidence(
                 (root / "truth.json").read_bytes()
             ) != truth:
                 raise ValueError("benchmark input changed, check generator revision and seed")

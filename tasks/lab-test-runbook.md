@@ -260,6 +260,8 @@ string.
 The lab owner enables the [REP-001 rule](../docs/detection-specs/REP-001.md).
 Use the [pilot review procedure](../docs/detection-specs/pilot-review.md) for
 the private scope file, manifests, exported rows and observation deadlines.
+Keep each JSON key unique. If the review reports `DuplicateKey`, retain
+the original file and repeat the export before drawing a conclusion.
 Confirm the marker survives parsing before starting. Check the manifest's
 `marker_attestation` on each run. A standing `no_marker` override takes precedence
 over `--mark-synthetic`. Exclude any unmarked run from this review.

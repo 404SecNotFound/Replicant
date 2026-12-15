@@ -18,6 +18,7 @@ on:
     paths:
       - "replicant/**"
       - "tools/regression*"
+      - "tools/evidence_json.py"
       - "tools/specificity.py"
       - "tests/test_specificity.py"
       - "tests/test_regression*.py"

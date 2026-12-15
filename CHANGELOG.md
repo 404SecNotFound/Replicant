@@ -33,6 +33,13 @@ Claims that have not been validated against a live vendor build or a real host a
   regression even when totals stay flat. Missing or inconsistent parsed
   rows leave the comparison inconclusive.
 
+### Reject conflicting evidence in offline reviews
+
+- Private REP-001 reviews, worksheets, Coverage and specificity checks
+  reject repeated JSON keys, including nested fields. A later empty alert
+  list can no longer conceal a benign alert. [Review guidance](docs/detection-specs/pilot-review.md#check-the-json-inputs)
+  explains how to preserve the original evidence.
+
 ### Reject inconsistent replay recipes
 
 - [Replay](docs/offline-detection-validation.md#deterministic-replay) checks

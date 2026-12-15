@@ -42,6 +42,15 @@ review procedure. No live rule result is recorded here.
    receipts separately. Copy the final manifests to `positive.manifest.json`
    and `negative.manifest.json` in this directory.
 
+## Check the JSON inputs
+
+Use one value per key in every JSON object, including nested events, alerts,
+revisions, manifests, worksheet designs and decisions. A second `alerts`
+key could hide a benign alert. Keep all alerts in one array. Preserve the
+originals and repeat the export if fields conflict. A pilot review with
+duplicate keys reports `DuplicateKey`, the file name and an inconclusive
+verdict. The worksheet also stops without scoring ambiguous inputs.
+
 ## Normalize the independent exports
 
 Create `positive.json` and `negative.json` from the SIEM. Times are integer

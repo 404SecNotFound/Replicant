@@ -38,6 +38,7 @@ from replicant.scenario import engine
 from replicant.scenario.composer import ComposedPlan, compose
 from replicant.validation.sources import file as parser
 from replicant.validation.verdict import ValidationResult
+from tools.evidence_json import load_evidence
 
 RUN = re.compile(r"RUN-\d{8}T\d{6}Z-[a-f0-9]{6}")
 
@@ -82,8 +83,8 @@ def _pilot_key(orch: Orchestrator) -> str:
 def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict[str, Any] | None:
     if pack.is_symlink() or any(p.is_symlink() for p in pack.iterdir()):
         raise ValueError("linked evidence")
-    result = ValidationResult.model_validate_json((pack / "result.json").read_bytes())
-    manifest = RunManifest.model_validate_json((pack / "manifest.json").read_bytes())
+    result = ValidationResult.model_validate(load_evidence((pack / "result.json").read_bytes()))
+    manifest = RunManifest.model_validate(load_evidence((pack / "manifest.json").read_bytes()))
     recipe = read_recipe(pack / "replay.json")
     if not (
         manifest.run_id == result.run_id == pack.name
@@ -220,13 +221,11 @@ def snapshot(
         if not (pilot and current_scope and vendor == "fortigate"):
             raise ValueError("pilot requires FortiGate, --pilot and --current-scope together")
         checker = import_module("tools.rep001_pilot")
-        scope = checker.Scope.model_validate_json(current_scope.read_bytes()).model_dump()
-        recorded = checker.Scope.model_validate_json(
-            (pilot / "scope.json").read_bytes()
+        scope = checker.Scope.model_validate(load_evidence(current_scope.read_bytes())).model_dump()
+        recorded = checker.Scope.model_validate(
+            load_evidence((pilot / "scope.json").read_bytes())
         ).model_dump()
-        baseline = json.loads((pilot / "baseline.json").read_bytes())
-        if not isinstance(baseline, dict):
-            raise ValueError("invalid pilot baseline")
+        baseline = load_evidence((pilot / "baseline.json").read_bytes())
         lab = pilot_status(checker.review(pilot, now), scope, key, baseline, now, days)
         if scope != recorded:
             lab = {"parsed": "stale", "alerted": "stale", "reason": "scope"}

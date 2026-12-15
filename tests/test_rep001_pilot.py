@@ -299,3 +299,50 @@ def test_validation_diagnostics_identify_file_without_private_keys(pair):
     assert "private-input" not in json.dumps(report)
     assert report["file"] == "positive.json"
     assert report["field"][:2] == ["events", 0]
+
+
+@pytest.mark.parametrize(
+    ("file", "key"),
+    [
+        ("scope", "parser_revision"),
+        ("positive.manifest", "sends"),
+        ("negative.manifest", "controls"),
+        ("positive", "rule_revision"),
+        ("negative", "complete"),
+        ("negative", "out_bytes"),
+    ],
+)
+def test_duplicate_input_key_is_inconclusive_and_private(pair, file, key):
+    path = pair / f"{file}.json"
+    token = f'"{key}":'
+    earlier = "0" if key == "sends" else '"private-value"'
+    path.write_text(path.read_text().replace(token, f"{token}{earlier}, {token}", 1))
+    result = review(pair, NOW)
+    assert result["verdict"] == "inconclusive"
+    assert result["stage"] == "inputs" and result["file"] == path.name
+    assert "private-value" not in json.dumps(result)
+
+
+def test_later_empty_array_cannot_hide_a_benign_alert(pair):
+    path = pair / "negative.json"
+    original = path.read_text()
+    data = json.loads(original)
+    alert = json.loads((pair / "positive.json").read_text())["alerts"][0]
+    row = data["events"][0]
+    alert.update(
+        run_id=data["run_id"],
+        src=row["src"],
+        dst=row["dst"],
+        dpt=row["dpt"],
+        alert_id="private-benign",
+        fired_at=row["eventtime"] + 1,
+    )
+    data["alerts"] = [alert]
+    path.write_text(json.dumps(data))
+    assert review(pair, NOW)["verdict"] == "fail"
+    raw = json.dumps(data)[:-1] + r', "al\u0065rts": []}'
+    path.write_text(raw)
+    report = review(pair, NOW)
+    assert report["verdict"] == "inconclusive"
+    assert report["file"] == "negative.json" and "private-benign" not in json.dumps(report)
+    assert path.read_text() == raw
