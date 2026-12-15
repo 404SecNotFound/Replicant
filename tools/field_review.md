@@ -43,15 +43,38 @@ path on 12 of 14 records. The two login records lack that field. Inspect
 `missing_by_action` before making the path mandatory for an entire family.
 This breakdown uses logical actions from the synthetic plan.
 
+## Require fields for specific actions
+
+```bash
+python -m tools.field_review REP-028 --intensity low --seed 1337 \
+  --require event:system@Edit/FTNTFGTcfgpath \
+  --require event:system@Add/FTNTFGTcfgpath \
+  --require event:system@Delete/FTNTFGTcfgpath \
+  --require event:system@login/duser --optional event:system/FTNTFGTcfgpath
+```
+
+This passes on all three profiles. Each action has its own denominator
+(8 edits, 3 additions, 1 deletion and 2 logins). The optional family
+check still reports both missing paths. Read `actions_by_family` for the
+actions present in the full plan, including controls and unselected families.
+
+Use one exact, case-sensitive logical action after `@` for either flag.
+The filter uses the plan before vendor translation of the action. Omit
+`@ACTION` for all actions in that family. Counts can change with the seed
+and preset. A required action with zero rows makes the review inconclusive,
+even if other actions passed. No wildcards or comma lists are supported.
+
+## Read the results
+
 - `complete` means every matching row had a nonblank parsed value.
   `missing` means at least one did not. Check `present`, `rows` and the
   one-based `first_missing_line` in the full plan, including other families.
 - `unmapped` means the profile has no declared native key for that family.
   No value check was possible. `no_rows` means the preset did not exercise
-  the family. Optional gaps remain visible without blocking the review.
+  the selected family or action. Optional gaps remain visible without blocking the review.
 - Exit 0 requires every required field to be complete on all profiles.
   Exit 1 means a required field was missing or unmapped. Exit 2 indicates
-  an inconclusive review, including an absent required family, a truncated
+  an inconclusive review, including an absent required family or action, a truncated
   plan, malformed CEF or invalid selectors. Inconclusive takes precedence.
   Inspect the per-profile results when available.
 

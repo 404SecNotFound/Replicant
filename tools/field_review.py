@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field
 from typing import Any
@@ -59,22 +60,24 @@ class Measurement:
 
 
 def _measure(orch: Orchestrator, plan: ScenarioPlan, selectors: dict[str, bool]) -> dict[str, Any]:
-    by_family: dict[str, list[Measurement]] = defaultdict(list)
+    by_family: dict[str, list[tuple[str, Measurement]]] = defaultdict(list)
     metrics = {}
     for selector, required in selectors.items():
-        family, logical = selector.split("/")
+        scope, logical = selector.split("/")
+        family, _, action = scope.partition("@")
         log_type, subtype = family.split(":")
         native = orch.profile.detection_field_name(logical, log_type=log_type, subtype=subtype)
         measurement = Measurement(required, native)
         metrics[selector] = measurement
-        by_family[family].append(measurement)
+        by_family[family].append((action, measurement))
 
     for line, event in enumerate(plan.events, 1):
         selected = by_family.get(f"{event.log_type}:{event.subtype}")
         if selected:
             fields = parse_cef_line(orch.render_line(event))
-            for measurement in selected:
-                measurement.observe(fields, line, event.action)
+            for action, measurement in selected:
+                if not action or event.action == action:
+                    measurement.observe(fields, line, event.action)
 
     required_states = {m.status() for m in metrics.values() if m.required}
     verdict = "pass"
@@ -94,7 +97,10 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     families = {f"{kind}:{subtype}" for kind, subtype in technique.logical_families()}
     selectors = {}
     for key in args.require + args.optional:
-        family, _, logical = key.partition("/")
+        scope, _, logical = key.partition("/")
+        family, sep, action = scope.partition("@")
+        if sep and not re.fullmatch(r"[A-Za-z0-9_-]+", action):
+            raise ValueError("invalid action")
         if family not in families or not logical or "/" in logical or key in selectors:
             raise ValueError("invalid or repeated family/field")
         selectors[key] = key in args.require
@@ -108,6 +114,10 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     plan = Orchestrator(catalog, Settings()).build_plan(request)
     if plan.truncated or not plan.events:
         raise ValueError("incomplete preset")
+    actions: dict[str, dict[str, int]] = {}
+    for event in plan.events:
+        counts = actions.setdefault(f"{event.log_type}:{event.subtype}", {})
+        counts[event.action] = counts.get(event.action, 0) + 1
     profiles = {
         vendor: _measure(Orchestrator(catalog, Settings(vendor=vendor)), plan, selectors)
         for vendor in VENDORS
@@ -123,18 +133,22 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         transferability=technique.transferability,
         limitation=technique.transferability_note,
         plan_sha256=plan_digest(plan.events),
+        actions_by_family=actions,
         profiles=profiles,
         verdict=next(v for v in ("inconclusive", "blocked", "pass") if v in states),
     )
 
 
 def main() -> int:
-    cli = argparse.ArgumentParser(description=__doc__)
+    cli = argparse.ArgumentParser(
+        description=__doc__,
+        epilog="Exact logical action example (case-sensitive) event:system@Edit/FTNTFGTcfgpath.",
+    )
     cli.add_argument("technique")
     cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
     cli.add_argument("--seed", type=int, default=1337)
-    cli.add_argument("--require", action="append", required=True, metavar="FAMILY/FIELD")
-    cli.add_argument("--optional", action="append", default=[], metavar="FAMILY/FIELD")
+    cli.add_argument("--require", action="append", required=True, metavar="FAMILY[@ACTION]/FIELD")
+    cli.add_argument("--optional", action="append", default=[], metavar="FAMILY[@ACTION]/FIELD")
     args = cli.parse_args()
     try:
         data = review(args)
