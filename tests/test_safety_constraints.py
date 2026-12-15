@@ -156,8 +156,10 @@ def test_non_sending_run_does_not_price_or_record_an_unenforced_rate(
     assert result.manifest.rate is None
 
 
+@pytest.mark.parametrize("pace", ["burst", "plan"])
 def test_non_sending_scenario_does_not_price_or_record_an_unenforced_rate(
     tmp_path: Path,
+    pace: str,
 ) -> None:
     orchestrator = Orchestrator(
         CATALOG,
@@ -167,7 +169,7 @@ def test_non_sending_scenario_does_not_price_or_record_an_unenforced_rate(
         scenario_id="SCEN-003",
         duration="1m",
         no_send=True,
-        pace="burst",
+        pace=pace,
         rate_override=1,
     )
 
@@ -175,7 +177,8 @@ def test_non_sending_scenario_does_not_price_or_record_an_unenforced_rate(
     result = orchestrator.run_scenario(request, SCENARIOS)
 
     assert preview.projected_s == 0.0
-    assert preview.projected_by_pace["burst"] == 0.0
+    assert preview.projected_by_pace == {"plan": 0, "burst": 0}
+    assert "no collector wait" in preview.describe()
     assert result.manifest.rate is None
 
 

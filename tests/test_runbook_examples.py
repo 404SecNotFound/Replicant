@@ -137,3 +137,48 @@ def test_workflow_index_links_to_checkout_helpers():
     }
     for guide in guides:
         assert (ROOT / guide).is_file()
+
+
+def test_readme_timing_examples_match_rendered_timestamps(tmp_path, monkeypatch, capsys):
+    from replicant.validation.sources.file import parse_cef_line
+
+    monkeypatch.chdir(tmp_path)
+    section = (ROOT / "README.md").read_text().split("### Duration", 1)[1].split("## Roadmap")[0]
+    examples = list(commands(section))
+    assert len(examples) == 4
+    for args, opts in examples:
+        assert opts.no_send and not opts.host and not opts.profile
+        assert opts.controls == "positive" and opts.intensity == "medium" and opts.seed == 1337
+        assert opts.vendor == "fortigate" and opts.pace == "plan"
+        assert re.fullmatch(r"\./[a-z0-9-]+\.log", opts.to_file)
+        assert main(args) == 0
+        message = " ".join(capsys.readouterr().out.split())
+        assert "no collector wait" in message and "will take" not in message
+        output = Path(opts.to_file)
+        times = [
+            int(parse_cef_line(line)["FTNTFGTeventtime"])
+            for line in output.read_text().splitlines()
+        ]
+        gaps = [b - a for a, b in pairwise(times)]
+        assert (
+            f"| `{output.name}` | {len(times)} | {times[-1]-times[0]} | "
+            f"{min(gaps)} to {max(gaps)} |"
+        ) in section
+    assert {(o.duration, o.speed) for _, o in examples} == {
+        (None, 1),
+        ("2h", 1),
+        (None, 6),
+        (None, 60),
+    }
+
+
+def test_readme_uses_current_test_commands_without_frozen_totals():
+    section = (
+        (ROOT / "README.md")
+        .read_text()
+        .split("## Determinism and testing")[1]
+        .split("## Roadmap")[0]
+    )
+    assert not re.search(r"[\d,]+ (?:frontend )?tests\b", section)
+    assert "pytest" in section and "npm test" in section
+    assert "mypy replicant tools experiments/typesafe/run.py" in section

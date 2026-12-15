@@ -46,7 +46,12 @@ def client(tmp_path: Path) -> TestClient:
 
 
 def _plan(client: TestClient, **body: object) -> dict:
-    payload = {"technique_id": "REP-001", "intensity": "low", **body}
+    payload = {
+        "technique_id": "REP-001",
+        "intensity": "low",
+        "collector": {"host": "127.0.0.1"},
+        **body,
+    }
     resp = client.post("/api/plan", json=payload, headers=HEADERS)
     assert resp.status_code == 200, resp.text
     return resp.json()
@@ -97,18 +102,18 @@ def test_the_preview_prices_burst_and_plan_differently(client: TestClient) -> No
 
     assert burst["projected_s"] < 1.0
     assert plan["projected_s"] > 14_000
-    # Burst does not change what the timestamps claim, only when they arrive. That
-    # is exactly why a burst run cannot satisfy an interval-keyed rule.
+    # Burst does not change what the timestamps claim, only when they arrive. An
+    # event-time rule and an arrival-time rule may see different intervals.
     assert burst["plan_span_s"] == plan["plan_span_s"]
 
 
 def test_the_preview_follows_speed(client: TestClient) -> None:
     body = _plan(client, pace="plan", speed=60)
 
-    assert body["projected_s"] == pytest.approx(238, abs=2)
+    assert body["projected_s"] == pytest.approx(240, abs=1)
     # The event times compress with the schedule, so the span the timestamps claim
     # moves too. Reported separately so the form can say both.
-    assert body["compressed_span_s"] == pytest.approx(238, abs=2)
+    assert body["compressed_span_s"] == pytest.approx(240, abs=1)
 
 
 def test_the_preview_rejects_a_speed_that_could_do_nothing(client: TestClient) -> None:
@@ -186,3 +191,19 @@ def test_a_run_that_asks_for_an_impossible_combination_is_refused(
     # speed silently. Refused rather than ignored.
     assert resp.status_code == 400
     assert "plan pacing only" in resp.json()["detail"].lower()
+
+
+@pytest.mark.parametrize(
+    "destination",
+    [
+        {"collector": None},
+        {"to_file": "rep001.log", "collector": None},
+        {"no_send": True},
+    ],
+)
+def test_no_collector_wait_with_plan_speed(client, destination):
+    body = _plan(client, pace="plan", speed=60, **destination)
+    assert body["plan_span_s"] == 14_400
+    assert body["compressed_span_s"] == 240
+    assert body["projected_s"] == 0
+    assert body["projected_by_pace"] == {"plan": 0, "burst": 0}

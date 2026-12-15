@@ -20,9 +20,9 @@ import { vendorShortLabel, type Technique } from "@/lib/api";
 import { fmtSpan, type PlanPreview } from "@/lib/pacing";
 import { cn } from "@/lib/utils";
 
-interface Props { technique: Technique; vendor: string; preview: PlanPreview | null; pending?: boolean }
+interface Props { sending: boolean; technique: Technique; vendor: string; preview: PlanPreview | null; pending?: boolean }
 
-export function TechniquePreview({ technique, vendor, preview, pending = false }: Props) {
+export function TechniquePreview({ sending, technique, vendor, preview, pending = false }: Props) {
   const [view, setView] = useState("signal");
   const missing = pending ? "Calculating…" : "Unavailable";
   return (
@@ -50,7 +50,9 @@ export function TechniquePreview({ technique, vendor, preview, pending = false }
         </>}
         <dl className="mt-4 grid grid-cols-2 gap-4 border-t pt-4">
           {[["Planned events", preview?.event_count.toLocaleString() ?? missing],
-            ["Estimated run time", preview ? fmtSpan(preview.projected_s) : missing],
+            sending
+              ? ["Estimated send time", preview ? fmtSpan(preview.projected_s) : missing]
+              : ["Delivery", "Unpaced render"],
             ["Event-time span", preview ? fmtSpan(preview.compressed_span_s) : missing],
             ["Detection rule", technique.ndr_rule]].map(([label, value]) => <div key={label} className="min-w-0">
               <dt className="u-label">{label}</dt><dd className="mt-1 wrap-break-word font-mono text-data">{value}</dd>
