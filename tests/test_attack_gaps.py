@@ -136,10 +136,12 @@ def test_custom_requests_and_different_profiles_do_not_cover_a_preset(
 def test_age_recovery_and_invalid_pack(tmp_path, monkeypatch, capsys):
     old = generate(tmp_path)
     now = int(time.time())
-    monkeypatch.setattr(time, "time", lambda: now + 31 * 86400)
-    _, expired = run(tmp_path, monkeypatch, capsys)
+    # Manifest completion uses the real UTC clock. Keep the simulated date
+    # confined to expiry so later packs cannot appear to be from the future.
+    with monkeypatch.context() as clock:
+        clock.setattr(time, "time", lambda: now + 31 * 86400)
+        _, expired = run(tmp_path, clock, capsys)
     assert expired["entries"][0]["plan"]["reasons"] == ["age"]
-    monkeypatch.setattr(time, "time", lambda: now)
     (old / "REPORT.md").write_text("stale")
     current = generate(tmp_path)
     invalid = generate(tmp_path)
