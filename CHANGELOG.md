@@ -6,6 +6,13 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Verify rendered signal values across profiles
+
+- [Value review](tools/value_review.md) compares each planned catalog
+  signal to the locally parsed value across all three profiles. It
+  checks units, data types and labels. `--require-all` also blocks on
+  planned signals without a native mapping.
+
 ### Check parsed values against the plan
 
 - [Parser checks](tools/parser_check.md) compare normalized fields by source

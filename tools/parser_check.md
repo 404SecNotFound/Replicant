@@ -5,6 +5,10 @@ incorrect values before testing a rule. It reads files locally. Each
 comparison uses the typed events in a replayed plan as the expected values.
 All reports carry `detection: not_run`.
 
+To check every catalog entry's held and varied fields on a freshly
+generated plan, use [cross-profile value review](value_review.md).
+It requires no evidence pack or independent parser export.
+
 ## Try it without a lab
 
 From a checkout with Replicant installed, generate two synthetic VPN events
