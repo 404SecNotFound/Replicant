@@ -30,6 +30,13 @@ Claims that have not been validated against a live vendor build or a real host a
 - The web installer checks the locked Node engine range. The sample cache evicts
   one least recently used entry at capacity.
 
+### Update acceptance checks for the current checkout
+
+- [UAT revision 7](tasks/uat-plan.md) uses the current test results and
+  installer matrix. Automated checks compare the plan with CI and exercise
+  installer failures in isolated shells. The recorded container results
+  and live lab requirements remain separate.
+
 ### Correct timing previews for offline renders
 
 - File-only and dry runs now show the rendered event-time span without a
