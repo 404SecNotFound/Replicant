@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any, Literal
@@ -45,6 +46,13 @@ class Case(BaseModel):
     expected_events: int | None = Field(default=None, gt=0)
     require_checks: list[str] = Field(default_factory=list)
     require_fields: list[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _selectors(self) -> Case:
+        for selector in self.require_fields:
+            if not re.fullmatch(r"(?:[a-z0-9_-]+:[a-z0-9_-]+/)?[A-Za-z0-9_]+", selector):
+                raise ValueError("require_fields expects a CEF key or log_type:subtype/key")
+        return self
 
 
 class Suite(BaseModel):
@@ -83,7 +91,90 @@ def catalog_suite(catalog: Catalog) -> Suite:
     )
 
 
-def _diff(case: Case, result: ValidationResult, evidence: Path) -> list[str]:
+def _families(path: Path, result: ValidationResult) -> list[str]:
+    """Return logical families in CEF file order. Never pair by sender order on receipt."""
+    data = json.loads(path.read_bytes())
+    count = result.observed_events
+    if (
+        data["truncated"] is not False
+        or data["original_count"] != count
+        or data["sample_count"] != count
+        or len(data["events"]) != count
+    ):
+        return []
+    if result.tier == "plan":
+        if data["source"] != "plan":
+            return []
+        return [f"{event['log_type']}:{event['subtype']}" for event in data["events"]]
+    links = data.get("links")
+    if data["source"] != "received_cef" or not isinstance(links, list) or len(links) != count:
+        return []
+    families = []
+    seen: set[int] = set()
+    for position, link in enumerate(links):
+        if not isinstance(link, dict):
+            return []
+        index = link.get("plan_index")
+        family = link.get("family")
+        if (
+            link.get("match") != "matched"
+            or type(link.get("observed_index")) is not int
+            or link["observed_index"] != position
+            or type(index) is not int
+            or not 0 <= index < result.expected_events
+            or index in seen
+            or not isinstance(family, str)
+            or not family
+        ):
+            return []
+        seen.add(index)
+        families.append(family)
+    return families
+
+
+def _field_checks(
+    case: Case, result: ValidationResult, evidence: Path
+) -> tuple[list[str], dict[str, dict[str, int]]]:
+    if not case.require_fields:
+        return [], {}
+    selectors = {key: key.rpartition("/") for key in case.require_fields}
+    families = []
+    if any(separator for _, separator, _ in selectors.values()):
+        families = _families(evidence / "telemetry.json", result)
+        if not families:
+            return ["family coverage requires unsampled telemetry and unique row links"], {}
+
+    coverage = {key: {"checked": 0, "missing": 0} for key in selectors}
+    rows = 0
+    with (evidence / "telemetry.cef").open(encoding="utf-8") as stream:
+        for rows, line in enumerate(stream, 1):
+            if rows > result.observed_events:
+                break
+            fields = parse_cef_line(line)
+            for key, (family, _, name) in selectors.items():
+                if family and family != families[rows - 1]:
+                    continue
+                counts = coverage[key]
+                counts["checked"] += 1
+                if not fields.get(name, "").strip():
+                    counts["missing"] += 1
+                    counts.setdefault("first_missing_line", rows)
+    if not rows or rows != result.observed_events:
+        return ["full field coverage requires unsampled telemetry"], {}
+
+    changes = []
+    for key, counts in coverage.items():
+        if not counts["checked"]:
+            changes.append(f"{key} required but no rows in this family")
+        elif counts["missing"]:
+            changes.append(
+                f"telemetry.cef line {counts['first_missing_line']} missing {key} "
+                f"({counts['missing']}/{counts['checked']} rows missing)"
+            )
+    return changes, coverage
+
+
+def _diff(case: Case, result: ValidationResult) -> list[str]:
     changes = []
     if result.verdict.value != "pass":
         changes.append(f"verdict expected pass, observed {result.verdict.value}")
@@ -96,18 +187,6 @@ def _diff(case: Case, result: ValidationResult, evidence: Path) -> list[str]:
     for key in case.require_checks:
         if key not in checks or checks[key].status == "not_run":
             changes.append(f"{key} was required but unmeasured")
-    if case.require_fields:
-        rows = 0
-        with (evidence / "telemetry.cef").open(encoding="utf-8") as stream:
-            for rows, line in enumerate(stream, 1):
-                fields = parse_cef_line(line)
-                missing = [k for k in case.require_fields if not fields.get(k, "").strip()]
-                if missing:
-                    changes.append(f"telemetry.cef line {rows} missing {', '.join(missing)}")
-                    break
-            else:
-                if not rows or rows != result.observed_events:
-                    changes.append("full field coverage requires unsampled telemetry")
     return changes
 
 
@@ -127,10 +206,13 @@ def _case(case: Case, catalog: Catalog, directory: Path) -> dict[str, Any]:
         raise ValueError("no evidence path")
     evidence = Path(result.evidence_path)
     replay = json.loads((evidence / "replay.json").read_bytes())
-    changes = _diff(case, result, evidence)
+    changes = _diff(case, result)
+    field_changes, coverage = _field_checks(case, result, evidence)
+    changes.extend(field_changes)
     return dict(
         status="fail" if changes else "pass",
         differences=changes,
+        field_coverage=coverage,
         run_id=result.run_id,
         verdict=result.verdict.value,
         dimensions=result.dimensions,

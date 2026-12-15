@@ -6,6 +6,13 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Check native CEF fields by record family
+
+- The [regression suite](tools/regression.md#check-fields-on-a-mixed-stream)
+  can require different fields for VPN, system and traffic records in one
+  case. JSON reports per-field counts and JUnit identifies missing values.
+  Matched loopback evidence links now include the logical family.
+
 ### Exercise the REP-001 comparison without lab exports
 
 - Run `python -m tools.specificity out/exercise --exercise` to check unchanged

@@ -151,8 +151,12 @@ All received records are checked. The archive retains up to 10,000 rows using a
 first, middle and last sample. In `telemetry.json`, `source=plan` contains logical
 events. For `source=received_cef`, each event is parsed directly from its matching
 line of `telemetry.cef`. The separate `links` array records zero-based observation
-and plan indices and the expected control. Unmatched or ambiguous payloads
-receive no plan index or control. Ground truth stays out of the transmitted CEF.
+and plan indices, the expected control and the logical `family` of the
+matched plan event, such as `event:vpn`. Older links lack the family key.
+Unmatched or ambiguous payloads receive no plan index, family or control.
+Ground truth stays out of the transmitted CEF. The family identifies the
+generator's intended record type. Independent parser classification remains
+unmeasured.
 
 Web downloads and retention use the dedicated web directory only. The ZIP is
 published last. Cleanup retains the newest completed web packs

@@ -20,7 +20,7 @@ on:
       - "tools/regression*"
       - "tools/specificity.py"
       - "tests/test_specificity.py"
-      - "tests/test_regression.py"
+      - "tests/test_regression*.py"
       - "pyproject.toml"
       - ".github/workflows/offline-regression.yml"
   schedule:

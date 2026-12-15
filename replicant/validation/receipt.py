@@ -55,12 +55,14 @@ class Receipt:
                 stream.seek(offset)
                 line = stream.readline().decode("utf-8", errors="replace").rstrip("\r\n")
                 lines.append(line[line.index("CEF:") :])
+                event = events[expected] if expected is not None else None
                 links.append(
                     {
                         "observed_index": index,
                         "match": state,
                         "plan_index": expected,
-                        "control": events[expected].control if expected is not None else None,
+                        "control": event.control if event else None,
+                        "family": f"{event.log_type}:{event.subtype}" if event else None,
                     }
                 )
         return lines, links
