@@ -1,0 +1,266 @@
+# Copyright 2026 Imran Hafeez (RZA)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Write two standalone HTML views of a freshly reviewed local evidence inventory."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+import time
+from datetime import UTC, datetime
+from html import escape
+from pathlib import Path
+from typing import Any
+
+from replicant.config.settings import VENDORS
+from replicant.core.models import load_catalog
+from replicant.resources import TECHNIQUE_CATALOG
+from tools import specificity
+from tools.coverage_snapshot import snapshot
+
+LABELS = {
+    "pass": "Passed",
+    "fail": "Failed",
+    "not_run": "Not measured",
+    "stale": "Stale",
+    "inconclusive": "Inconclusive",
+}
+
+
+def _utc(epoch: int) -> str:
+    return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+def _table(headers: list[str], records: list[list[str]]) -> str:
+    head = "".join(f'<th scope="col">{escape(h)}</th>' for h in headers)
+    body = "".join(
+        "<tr>" + "".join(f"<td>{escape(v)}</td>" for v in row) + "</tr>" for row in records
+    )
+    return (
+        f'<div class="scroll"><table><thead><tr>{head}</tr></thead>'
+        f"<tbody>{body}</tbody></table></div>"
+    )
+
+
+def _benchmark(args: argparse.Namespace, now: int) -> dict[str, Any]:
+    if not args.rules:
+        return dict(status="not_run")
+    observed = args.observed_at
+    if not observed or not 0 < observed <= now:
+        return dict(status="inconclusive")
+    if now - observed > args.max_days * 86400:
+        return dict(status="stale")
+    try:
+        _, truth, expected = specificity._fixture(args.seed)
+        result = specificity._comparison(truth, expected, *args.rules)
+    except (ValueError, OSError, OverflowError, RecursionError):
+        return dict(status="inconclusive")
+    if result["verdict"] == "inconclusive":
+        return dict(status="inconclusive")
+    return dict(
+        status=result["verdict"],
+        seed=args.seed,
+        observed=observed,
+        metrics=result["candidate"],
+        new_misses=sum(c["change"] == "missed_positive" for c in result["changes"]),
+        noisier=sum(c["change"] == "more_false_alerts" for c in result["changes"]),
+        digests=result["export_sha256"],
+    )
+
+
+def _numeric_section(data: dict[str, Any], analyst: bool) -> str:
+    label = data["status"]
+    if label in LABELS:
+        return f"<p>{LABELS[label]}. A comparison needs two complete, dated exports.</p>"
+    row = data["metrics"]
+    misses = len(row["missed_positive_cases"])
+    count = row["positive_cases"]
+    alerts = row["false_alerts"]
+    heading = "Regression" if label == "regression" else "No relative regression"
+    body = (
+        f"<h3>{heading}</h3><p>{misses} of {count} positive cases missed. "
+        f'{alerts} false alerts across {row["benign_entities"]} benign entities. '
+        f'Compared with baseline, {data["new_misses"]} newly missed cases and '
+        f'{data["noisier"]} benign entities with increased alerts. '
+        "Existing false alerts can remain.</p>"
+        f'<p>Oldest observation {_utc(data["observed"])}</p>'
+    )
+    if analyst:
+        roles = [[k, str(v)] for k, v in sorted(row["false_alerts_by_role"].items())]
+        body += _table(["Benign role", "Candidate alerts"], roles)
+        body += f'<p>Seed {data["seed"]}</p>'
+        body += _table(["Export", "SHA-256"], [[k, v] for k, v in data["digests"].items()])
+    return body
+
+
+def _passed(row: dict[str, Any]) -> bool:
+    return bool(row["generated"] == "pass" and (row["tier"] == "plan" or row["received"] == "pass"))
+
+
+def _inventory(data: dict[str, Any]) -> str:
+    catalog = load_catalog(TECHNIQUE_CATALOG)
+    limits = {t.id: t.transferability for t in catalog.techniques}
+    rows = []
+    for item in data["runs"]:
+        stale = item["stale"]
+        technique = item["technique"]
+        if stale:
+            action = "Repeat after review · " + ", ".join(stale)
+        elif not _passed(item):
+            action = "Investigate the failed checks"
+        elif item["tier"] == "plan":
+            action = "Check separate receipt evidence"
+        else:
+            action = "Review the rule independently"
+        rows.append(
+            [
+                technique + " · " + limits.get(technique, "unknown"),
+                f'{item["run"]} · {_utc(item["ended"])}',
+                f'{item["intensity"]} · {item["seed"]} · {item["tier"]}',
+                "Stale" if stale else item["generated"],
+                (
+                    "Not measured"
+                    if item["tier"] == "plan"
+                    else ("Stale" if stale else item["received"])
+                ),
+                action,
+            ]
+        )
+    html = "<section><h2>Local evidence by run</h2>"
+    if rows:
+        html += _table(
+            [
+                "Entry · scope",
+                "Run · completion",
+                "Preset · seed · tier",
+                "Plan",
+                "Receipt",
+                "Next step",
+            ],
+            rows,
+        )
+        html += "<p>Inspect failed runs in the corresponding REPORT.md and result.json. "
+        html += "Review parser-only entries against their enrichment limits.</p>"
+    else:
+        html += "<p>No matching local runs were available.</p>"
+    if data["invalid"]:
+        html += "<h3>Excluded packs</h3><p>Review the originals before assigning a vendor.</p>"
+        html += _table(["Run ID"], [[run] for run in data["invalid"]])
+    return html + "</section>"
+
+
+def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool) -> str:
+    rows = data["runs"]
+    current = [row for row in rows if not row["stale"]]
+    stale = len(rows) - len(current)
+    excluded = len(data["invalid"])
+    passed = sum(_passed(row) for row in current)
+    failed = len(current) - passed
+    receipt = [r for r in current if r["tier"] == "ingest"]
+    received = sum(r["received"] == "pass" for r in receipt)
+    lab = data["pilot"]
+    status = LABELS[lab["alerted"]]
+    title = "Analyst evidence review" if analyst else "Executive validation brief"
+    local = f"{passed} passed · {failed} failed" if current else "No current local runs"
+    loopback = (
+        f"{received} passed · {len(receipt)-received} failed"
+        if receipt
+        else "No current loopback measurements"
+    )
+    advice = []
+    if lab["alerted"] == "fail":
+        advice.append("Investigate the failed paired rule outcome with the lab owner.")
+    if failed:
+        advice.append("Investigate the current local failures before relying on these checks.")
+    if stale or excluded:
+        advice.append("Review expired, changed or excluded packs before reusing evidence.")
+    if not current:
+        advice.append("Collect a current plan and check its local receipt.")
+    if benchmark["status"] == "regression":
+        advice.append("Review the synthetic regression against the baseline export.")
+    if lab["alerted"] != "pass":
+        advice.append("A successful paired lab observation remains unconfirmed.")
+    else:
+        advice.append("Restrict the paired outcome to the supplied scope and observation window.")
+    findings = "".join(f"<li>{item}</li>" for item in advice)
+    reason = escape(lab.get("reason", ""))
+    note = f"<p>Review the pilot evidence ({reason}).</p>" if reason else ""
+    unit = "day" if data["max_days"] == 1 else "days"
+    detail = _inventory(data) if analyst else ""
+    style = Path(__file__).with_suffix(".css").read_text(encoding="utf-8")
+    return f"""<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Replicant · {title}</title><style>{style}</style></head><body><main>
+<header><small>REPLICANT &nbsp; / &nbsp; {escape(data["vendor"])}</small>
+<h1>{title}</h1><p>{_utc(data["as_of"])} · Maximum evidence age {data["max_days"]} {unit}</p>
+</header>
+<section><h2>Review priorities</h2><ul>{findings}</ul></section>
+<section><h2>Local validation</h2>
+<dl><div><dt>Current runs</dt><dd>{local}</dd></div>
+<div><dt>Loopback receipt</dt><dd>{loopback}</dd></div>
+<div><dt>Outside current results</dt><dd>{stale} stale · {excluded} excluded</dd></div></dl>
+<p>Counts represent runs. A repeated check counts again. Receipt is a subset of current
+runs. Excluded packs may have an unknown vendor.</p></section>
+<section><h2>REP-001 synthetic benchmark</h2>{_numeric_section(benchmark,analyst)}</section>
+<section><h2>REP-001 paired lab evidence</h2>
+<dl><div><dt>Field mapping</dt><dd>{LABELS[lab["parsed"]]}</dd></div>
+<div><dt>Lab rule outcome</dt><dd>{status}</dd></div></dl>{note}
+<p>Only a separately supplied pair can establish a scoped lab result.
+The owner must confirm provenance and query completeness.</p></section>
+{detail}<footer>Point-in-time review · Regenerate after evidence or checkout changes.
+No live systems were contacted to create this report.</footer></main></body></html>
+"""
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("directory", type=Path)
+    cli.add_argument("--out", type=Path, required=True, help="new private report directory")
+    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
+    cli.add_argument("--max-days", type=int, default=30)
+    cli.add_argument("--pilot", type=Path)
+    cli.add_argument("--current-scope", type=Path)
+    cli.add_argument("--rules", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
+    cli.add_argument("--seed", type=int, default=1337, help="synthetic benchmark seed")
+    cli.add_argument("--observed-at", type=int, help="oldest rule observation, Unix seconds")
+    args = cli.parse_args()
+    now = int(time.time())
+    try:
+        if (args.rules and args.vendor != "fortigate") or (
+            args.observed_at is not None and not args.rules
+        ):
+            raise ValueError("invalid benchmark scope")
+        data = snapshot(
+            args.directory, args.vendor, now, args.max_days, args.pilot, args.current_scope
+        )
+        benchmark = _benchmark(args, now)
+        brief = _page(data, benchmark, analyst=False)
+        detail = _page(data, benchmark, analyst=True)
+        args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
+        for filename, page in (("executive.html", brief), ("analyst.html", detail)):
+            with (args.out / filename).open("x", encoding="utf-8") as stream:
+                stream.write(page)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, ImportError, RecursionError):
+        print(
+            "Cannot write reports. Check evidence, scope and a new output directory.",
+            file=sys.stderr,
+        )
+        return 2
+    return 1 if data["invalid"] else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

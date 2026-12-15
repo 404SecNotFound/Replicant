@@ -1,0 +1,56 @@
+/*
+ * Copyright 2026 Imran Hafeez (RZA)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+* {box-sizing: border-box}
+body {margin: 0; background: #f0f4f4; color: #12333c; font: 16px/1.5 system-ui, sans-serif}
+main {max-width: 1150px; margin: auto; padding: 30px}
+header, section {border-radius: 12px; margin-bottom: 16px; padding: 22px 26px}
+header {color: white; background: #133841; border-left: 6px solid #34baa6}
+small {color: #abebdc; font-weight: bold; letter-spacing: .12em; text-transform: uppercase}
+h1, h2, h3, p, dl, dd {margin: 0}
+h1 {font-size: clamp(27px, 4vw, 40px); letter-spacing: -.035em}
+h2 {font-size: 21px; margin-bottom: 12px}
+h3 {font-size: 17px; margin-top: 14px}
+section {background: white; border: 1px solid #d1dfe0}
+section p, footer {margin-top: 10px; color: #47626b; font-size: 14px}
+ul {margin: 0; padding-left: 24px}
+li + li {margin-top: 6px}
+li::marker {color: #0a7169}
+dl {display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr))}
+dl div {background: #eff6f4; padding: 13px; border-radius: 7px}
+dt, th {color: #2f5e60; font-weight: 600; font-size: 13px}
+dd {font-size: 19px; font-weight: 650; margin-top: 4px}
+.scroll {overflow-x: auto}
+table {width: 100%; border-collapse: collapse; text-align: left; margin: 8px 0; font-size: 14px}
+td, th {padding: 10px; border-bottom: 1px solid #d7e4e4; vertical-align: top}
+/* Hashes and long run IDs may wrap. Keep short labels and verdicts intact. */
+td:nth-child(2) {overflow-wrap: anywhere}
+th {background: #eff6f4}
+td:first-child {font-weight: 600}
+@media screen and (max-width: 650px) {
+  main, section, header {padding: 14px}
+  table:has(th:nth-child(6)) {min-width: 720px}
+}
+@media print {
+  body, header, section, small {background: white; color: black}
+  main {padding: 0}
+  section, header {padding: 10px; margin-bottom: 10px}
+  td, th, p {font-size: 10pt}
+  td, th {padding: 7px 5px}
+  h1, h2, h3 {break-after: avoid}
+  tr, dl, li {break-inside: avoid}
+  .scroll {overflow: visible}
+  table {min-width: 0}
+}

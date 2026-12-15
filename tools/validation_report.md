@@ -1,0 +1,72 @@
+# Create a validation brief and an analyst report
+
+Run from a trusted source checkout with Replicant installed. Point the
+helper at a private directory of unpacked evidence packs. It reviews the
+originals again using the [snapshot checks](coverage_snapshot.md). Replay
+may take several minutes for a full catalog. It needs no SIEM connection.
+
+## Try a local example
+
+This example combines a REP-011 plan with a separate synthetic REP-001
+rule comparison that deliberately loses six positive cases.
+
+```bash
+dir=$(mktemp -d)
+replicant validate REP-011 --tier plan --vendor fortigate --intensity low \
+  --seed 1337 --evidence-dir "$dir/packs"
+oldest=$(date +%s)
+python -m tools.specificity "$dir/rules" --seed 1337 --exercise
+python -m tools.validation_report "$dir/packs" --out "$dir/brief" \
+  --rules "$dir/rules/reference.json" "$dir/rules/missed.json" \
+  --observed-at "$oldest" --seed 1337
+echo "$dir/brief"
+```
+
+Open the two HTML files locally or print from your browser. The executive
+brief should show one current plan, no loopback measurement, six of twelve
+synthetic cases missed and no measured lab outcome.
+
+- **executive.html** summarizes priorities, local results, the optional
+  benchmark and any separately reviewed lab outcome. It omits run IDs.
+- **analyst.html** adds local run IDs, UTC completion times, preset, seed,
+  transferability, plan and receipt results and follow-up actions. A
+  complete comparison includes false alerts by role and both export hashes.
+
+## Interpret a review
+
+Supply `--vendor` to change the default FortiGate profile. The helper scans
+immediate children named like Replicant runs. Each matching run counts
+once, including repeats. A later pass cannot hide an earlier current
+failure. Loopback counts cover the ingest subset. A plan alone establishes
+no receipt. Stale history and invalid packs earn no current credit.
+Invalid packs can be from any vendor because their identity may be
+unverifiable. The default age limit is 30 days. Set `--max-days` to a
+positive integer to change it. The pages are static. Regenerate them
+after changes to inputs, checkout or time window.
+
+Both options below are independent and specific to FortiGate. Omit both
+for a local inventory only.
+
+- With `--rules BASELINE CANDIDATE`, use complete [synthetic exports](specificity.md)
+  for the same fixture. Set `--seed` to the benchmark seed (default 1337)
+  and `--observed-at` to the oldest actual observation in Unix seconds.
+  Re-exporting old results does not refresh them. The operator must verify
+  the date. Missing or future dates and incomplete comparisons are
+  inconclusive. Expired comparisons stay stale. Both withhold scores.
+  A relative regression means a new miss or increased false alerts on
+  any benign entity. An unchanged result can still include false alerts.
+- With `--pilot PRIVATE_DIRECTORY --current-scope PRIVATE_FILE`, follow
+  the [paired pilot review](../docs/detection-specs/pilot-review.md).
+  Provide the pre-run baseline and a separately verified current scope.
+  Only that pair can support a lab result for the specific observation
+  window. Neither plan replay nor the synthetic benchmark establishes one.
+
+Use a new private output directory outside the checkout. Keep both pages
+private and review before sharing. Neither embeds original events, owner,
+rule labels or source paths. The analyst view contains local identifiers
+and can reveal operational details. Both pages work offline without scripts.
+
+Exit 0 means both files were written, even when checks failed. Exit 1
+means reports were written with invalid packs excluded. Exit 2 means
+the inputs, configuration or output prevented generation. Discard any
+partial files after a write error. Existing directories are never reused.

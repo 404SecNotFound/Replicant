@@ -380,6 +380,9 @@ See the [offline validation contract and evidence reference](docs/offline-detect
 
 ## Workflows for detection engineers
 
+For a review meeting, [create a printable validation brief and analyst report](tools/validation_report.md).
+The reports separate current runs, stale evidence, synthetic rule results and paired lab observations.
+
 The following helpers run from a source checkout with Replicant installed.
 Use a new output directory for each run. Keep lab data outside the repository.
 
