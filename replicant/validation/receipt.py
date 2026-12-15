@@ -143,7 +143,14 @@ def reconcile(
             # A configuration path belongs to a change, never to the preceding login.
             if logical == "FTNTFGTcfgpath" and event.action == "login":
                 continue
-            if not _valid(logical, record.get(name, "")):
+            value = record.get(name, "")
+            # Fingerprints establish byte equality. A sender can still emit the
+            # wrong identifier or reuse a custom numeric slot for another role.
+            wrong_session = logical == "externalId" and (
+                value != str(event.session_id)
+                or (name == "cn1" and record.get("cn1Label") != "SessionID")
+            )
+            if wrong_session or not _valid(logical, value):
                 receipt.errors[f"{event.log_type}:{event.subtype}/{name}"] += 1
                 failed = True
         if failed:

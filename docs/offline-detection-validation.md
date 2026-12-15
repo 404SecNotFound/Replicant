@@ -104,6 +104,15 @@ excess duplicate or invalid records fail delivery. A successful comparison also
 requires the mapped fields for each matched event family. Unsupported mappings
 remain profile limitations.
 
+When a contract requires a mapped `externalId`, the parsed value must
+equal the planned session ID. PAN-OS uses `cn1` with `cn1Label=SessionID`
+on traffic, DNS and IPS. A tunnel ID or configuration sequence in that
+slot cannot satisfy a session requirement. Check Point's traffic `cn1`
+measures elapsed time and remains unavailable for session joins.
+The [session identifier reference](paloalto-cef-reference.md#session-identifiers)
+lists the family boundaries. Review component drift and repeat earlier
+PAN-OS validations and local receipt checks after this update.
+
 File and fixture filters use inclusive event-time windows. FortiGate supplies
 `FTNTFGTeventtime` in seconds, PAN-OS supplies `rt` in seconds and Check Point
 supplies `rt` in milliseconds. Replicant generates whole seconds. The filters

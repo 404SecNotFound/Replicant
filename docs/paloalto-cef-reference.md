@@ -57,6 +57,20 @@ epoch. Bytes: `in` = bytes received, `out` = bytes sent.
 | `event:system` | SYSTEM | `general` | `login` (`PanOSEventID=auth-fail`) |
 | `event:system` (configuration change, REP-028) | CONFIG | `config` | `edit`, `add`, `delete` (`PanOSCommand`, `cs2Label=Path cs2=<path>`, `PanOSResult=Succeeded`, `cn1Label=Sequence`) `[Unverified]` against a live PAN-OS CEF export (2026-10-07) |
 
+#### Session identifiers
+
+Implementation note, 2026-12-15. The local renderer uses `cn1` with
+`cn1Label=SessionID` for traffic, IPS and both DNS templates. The catalog
+API and evidence mapping now expose logical `externalId` for IPS too.
+A VPN success uses `TunnelID` and a configuration change uses `Sequence`.
+Neither identifies the planned network session. Keep the family and label
+with custom numeric keys when reviewing a join.
+
+The traffic template has no elapsed duration. The DNS templates have
+no transaction ID. The session ID cannot substitute for either field.
+These observations apply to the constructed lines in this checkout.
+Live PAN-OS mappings remain `[Unverified]`.
+
 ### 2.3 Severity mapping (PAN-OS log level -> CEF severity, not reversed)
 
 | Level | CEF severity |
