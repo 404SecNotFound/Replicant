@@ -26,6 +26,7 @@ from replicant.core.models import EventRecord
 from replicant.scenario.engine import ScenarioPlan
 from replicant.validation.contract import MeasurementAxis, ValidationContract
 from replicant.validation.receipt import Receipt
+from replicant.validation.relationships import COMPARISONS
 from replicant.validation.sources.base import Alert, DetectionScope
 from replicant.validation.verdict import (
     DimensionStatus,
@@ -287,7 +288,7 @@ def _separation(
     contract: ValidationContract,
     positive: list[EventRecord],
     negative: list[EventRecord],
-    params: dict[str, Any],
+    plan: ScenarioPlan,
     axes: list[ValidationCheck],
 ) -> ValidationCheck:
     """Only credit a discriminator we actually measured. Unequal streams alone prove little."""
@@ -299,6 +300,10 @@ def _separation(
         if _same_controls(positive, negative):
             return check(False, "distinct controls", "identical records after removing labels")
         tid = contract.technique_id
+        params = plan.effective_params
+        if tid in COMPARISONS:
+            passed, observed = COMPARISONS[tid](plan, positive, negative)
+            return check(passed, ", ".join(contract.negative_control.separable_by), observed)
         axis = contract.measurable_axes[0]
         if tid == "REP-001":
             return check(axes[0].status == "pass", "higher benign gap CV", axes[0].observed)
@@ -317,13 +322,23 @@ def _separation(
                 f"positive {unique[0]}, benign {unique[1]}",
             )
         if tid == "REP-016":
-            ratio = sum(e.extra.get("rcode") == "NXDOMAIN" for e in negative) / len(negative)
+            failed_names = [
+                [e.extra.get("qname") for e in rows if e.extra.get("rcode") == "NXDOMAIN"]
+                for rows in (positive, negative)
+            ]
+            ratio = len(failed_names[1]) / len(negative)
+            distinct_failed, stale = (len(set(names)) for names in failed_names)
             return check(
                 axes[0].status == "pass"
+                and len(positive) == len(negative)
+                and len({e.src for e in plan.events}) == 1
+                and all(e.src and e.extra.get("qname") for e in plan.events)
+                and distinct_failed >= 0.95 * len(failed_names[0])
+                and 1 <= stale <= 5
                 and 0.02 <= ratio <= 0.08
                 and all(e.extra.get("rcode") in {"NXDOMAIN", "NOERROR"} for e in negative),
-                "benign NXDOMAIN fraction 0.02 to 0.08",
-                f"{ratio:.3f}",
+                "distinct failing names vs <=5 benign names with NXDOMAIN fraction 0.02 to 0.08",
+                f"positive {distinct_failed}, benign {stale}, benign fraction {ratio:.3f}",
             )
         if tid == "REP-009":
             spans = [
@@ -475,9 +490,57 @@ def evaluate_plan(
                 detail=contract.negative_control.reason,
             )
         )
+    if contract.technique_id == "REP-008":
+        cutoff = plan.anchor_epoch + 3600
+        history_counts = Counter(e.dst for e in positive if e.eventtime < cutoff)
+        contacts = [e.dst for e in positive if e.eventtime >= cutoff]
+        checks.append(
+            _check(
+                "destination-history",
+                all(e.src and e.dst for e in positive)
+                and len({e.src for e in positive}) == 1
+                and len(history_counts) == 5
+                and set(history_counts.values()) == {plan.effective_params["baseline_days"]}
+                and len(set(contacts)) == len(contacts) == plan.effective_params["novel_dst"]
+                and history_counts.keys().isdisjoint(contacts),
+                "one host, five repeated peers then first contacts",
+                f"{len(history_counts)} historical, {len(set(contacts)-history_counts.keys())} new",
+                "The first hour holds compressed destination history.",
+            )
+        )
+    if contract.technique_id == "REP-017":
+        switch = plan.anchor_epoch + plan.effective_params["switch_at_min"] * 60
+        dns = [e for e in positive if e.subtype == "dns-query"]
+        https = [e for e in positive if e.subtype == "forward"]
+        checks.append(
+            _check(
+                "resolver-switch",
+                bool(dns)
+                and len(dns) + len(https) == len(positive)
+                and len({e.src for e in positive}) == 1
+                and all(e.src and e.dst for e in positive)
+                and all(e.dpt == 53 and plan.anchor_epoch <= e.eventtime < switch for e in dns)
+                and len({e.dst for e in dns}) == 1
+                and len(https) == plan.effective_params["doh_sessions"]
+                and len({e.dst for e in https}) == plan.effective_params["resolvers"]
+                and all(
+                    e.dpt == 443
+                    and e.action == "accept"
+                    and switch
+                    <= e.eventtime
+                    < plan.anchor_epoch + plan.effective_params["baseline_min"] * 60
+                    for e in https
+                ),
+                "DNS stops before HTTPS starts on the same host",
+                f"{len(dns)} DNS queries, {len(https)} flows, switch epoch {switch}",
+                "The sequence alone cannot identify encrypted content.",
+            )
+        )
     if contract.technique_id == "REP-020":
         n = int(plan.effective_params["baseline_domains"])
         count = int(plan.effective_params["novel_domains"])
+        end = plan.anchor_epoch + plan.effective_params["window_min"] * 60
+        pause = min(300, plan.effective_params["window_min"] * 20)
         history = {e.extra.get("qname") for e in positive[:n]}
         evaluation = positive[n:]
         novel = {e.extra.get("qname") for e in evaluation} - history
@@ -486,7 +549,9 @@ def evaluate_plan(
             _check(
                 "first-contact",
                 len(history) == n
-                and None not in history | novel
+                and all(e.src and e.extra.get("qname") for e in positive)
+                and all(plan.anchor_epoch <= e.eventtime < end - 2 * pause for e in positive[:n])
+                and all(end - pause <= e.eventtime < end for e in evaluation)
                 and len(novel) == count
                 and len(pairs) == count
                 and all(
@@ -508,7 +573,7 @@ def evaluate_plan(
     checks.extend(axes)
     separation: DimensionStatus = "not_run"
     if contract.negative_control.mode == "standalone":
-        comparison = _separation(contract, positive, negative, plan.effective_params, axes)
+        comparison = _separation(contract, positive, negative, plan, axes)
         checks.append(comparison)
         if comparison.status != "not_run":
             separation = "pass" if comparison.status == "pass" else "fail_contract"

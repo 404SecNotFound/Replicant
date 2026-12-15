@@ -33,3 +33,18 @@ cases:
     tier: plan
     expected_events: 400
     require_checks: ["axis:unique_ports", "negative-control"]
+  - id: login-path
+    technique: REP-018
+    vendor: fortigate
+    intensity: low
+    seed: 1337
+    tier: plan
+    expected_events: 10
+    require_checks: ["axis:family_progression", "control-separated"]
+  - id: vpn-history
+    technique: REP-046
+    vendor: paloalto
+    intensity: low
+    seed: 1337
+    tier: plan
+    require_checks: ["control-separated"]
