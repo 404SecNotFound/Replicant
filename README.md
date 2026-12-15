@@ -347,6 +347,10 @@ A catalog objective describes a hypothesis that still needs a rule test.
 
 Each technique produces a statistically shaped stream rather than flat constants. REP-001 holds the source, destination, port, and protocol constant while varying byte sizes and session identifiers on a fixed interval with jitter. REP-003 holds one source and one port while sweeping many unique destination hosts, mostly denied. REP-004 emits high-entropy query names under one synthetic parent domain with query types weighted toward TXT and NULL.
 
+[Prioritize ATT&CK evidence gaps](tools/attack_gaps.md) by tactic or technique,
+vendor and preset. The report separates local failures, stale measurements
+and untested entries.
+
 ## Offline detection validation
 
 Every technique has a packaged validation contract. Tier 0 checks the
