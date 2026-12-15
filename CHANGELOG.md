@@ -43,6 +43,13 @@ Claims that have not been validated against a live vendor build or a real host a
 - The web installer checks the locked Node engine range. The sample cache evicts
   one least recently used entry at capacity.
 
+### Compare offline suites with reviewed results
+
+- The [regression runner](tools/regression.md#compare-with-a-reviewed-run)
+  accepts a trusted `--baseline` report and checks plan hashes, component
+  digests, event counts, catalog rule IDs and validation dimensions per
+  case. A changed suite requires review before execution.
+
 ### Update acceptance checks for the current checkout
 
 - [UAT revision 7](tasks/uat-plan.md) uses the current test results and

@@ -13,7 +13,9 @@
 # limitations under the License.
 """Exercise the checkout runner with real plan evidence and failed expectations."""
 
+import hashlib
 import json
+import sys
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -24,7 +26,7 @@ from pydantic import ValidationError
 from replicant.config.settings import VENDORS
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
-from tools.regression import Case, Suite, catalog_suite, run
+from tools.regression import Case, Suite, catalog_suite, main, run
 
 CASE = dict(
     id="paired",
@@ -95,3 +97,143 @@ def test_infrastructure_error_is_visible(tmp_path, monkeypatch):
     assert run(Suite.model_validate(dict(version=1, cases=[CASE])), out) == 2
     assert "disk full" in (out / "junit.xml").read_text()
     assert json.loads((out / "results.json").read_text())["errors"] == 1
+
+
+@pytest.fixture
+def baseline(tmp_path):
+    suite = Suite.model_validate(
+        dict(version=1, cases=[CASE, {**CASE, "id": "other", "seed": 1338}])
+    )
+    root = tmp_path / "reference"
+    assert run(suite, root) == 0
+    return suite, root / "results.json"
+
+
+def rerun(tmp_path, monkeypatch, suite, baseline):
+    path = tmp_path / "suite.yaml"
+    path.write_text(yaml.safe_dump(suite.model_dump()))
+    out = tmp_path / "candidate"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["regression", "--suite", str(path), "--baseline", str(baseline), "--out", str(out)],
+    )
+    return main(), out
+
+
+def test_reviewed_baseline_follows_case_ids_across_reordering(tmp_path, monkeypatch, baseline):
+    suite, path = baseline
+    frozen = path.read_bytes()
+    suite.cases.reverse()
+    code, out = rerun(tmp_path, monkeypatch, suite, path)
+    assert code == 0
+    data = json.loads((out / "results.json").read_bytes())
+    assert data["baseline_sha256"] == hashlib.sha256(frozen).hexdigest()
+    refs = json.loads(frozen)["results"][::-1]
+    for row, original in zip(data["results"], refs, strict=True):
+        assert row["baseline_run_id"] == original["run_id"] != row["run_id"]
+        assert row["status"] == "pass" and not row["differences"]
+    assert path.read_bytes() == frozen
+
+
+def test_equal_counts_and_local_pass_still_report_baseline_drift(tmp_path, monkeypatch, baseline):
+    suite, path = baseline
+    original = json.loads(path.read_bytes())
+    row = original["results"][0]
+    row["plan_sha256"] = "a" * 64
+    row["component_sha256"]["parser"] = "b" * 64
+    row["dimensions"]["control_separated"] = "not_run"
+    row["dimensions"]["negative_control"] = "not_run"
+    row["rule_id"] = "prior"
+    path.write_text(json.dumps(original))
+    code, out = rerun(tmp_path, monkeypatch, suite, path)
+    assert code == 1
+    result = json.loads((out / "results.json").read_bytes())
+    changed, clean = result["results"]
+    assert changed["events"] == row["events"]
+    assert changed["verdict"] == "pass" and changed["status"] == "fail"
+    assert clean["status"] == "pass" and result["failures"] == 1
+    assert (out / changed["evidence"] / "REPORT.md").is_file()
+    failure = ET.parse(out / "junit.xml").find("testcase/failure")
+    assert failure.text == "\n".join(changed["differences"])
+    for detail in (
+        "plan_sha256",
+        "component parser",
+        "dimension control_separated",
+        "not_run -> pass",
+        "rule_id",
+    ):
+        assert detail in failure.text
+
+
+@pytest.mark.parametrize("problem", ["missing", "extra", "change_seed", "change_checks"])
+def test_baseline_requires_the_same_resolved_cases(
+    tmp_path, monkeypatch, baseline, problem, capsys
+):
+    suite, path = baseline
+    if problem == "missing":
+        suite.cases.pop()
+    if problem == "extra":
+        suite.cases.append(Case.model_validate({**CASE, "id": "new_case"}))
+    if problem == "change_seed":
+        suite.cases[0].seed += 1
+    if problem == "change_checks":
+        suite.cases[0].require_checks = ["axis:cadence"]
+    code, out = rerun(tmp_path, monkeypatch, suite, path)
+    assert code == 3 and not out.exists()
+    assert {
+        "missing": "removed other",
+        "extra": "added new_case",
+        "change_seed": "paired changed seed",
+        "change_checks": "paired changed require_checks",
+    }[problem] in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "problem",
+    [
+        "failed",
+        "error",
+        "schema",
+        "duplicate",
+        "bad_hash",
+        "missing_parser",
+        "detection",
+        "wrong_suite",
+        "duplicate_key",
+        "no_file",
+    ],
+)
+def test_incomplete_or_invalid_baselines_never_run(
+    tmp_path, monkeypatch, capsys, baseline, problem
+):
+    suite, path = baseline
+    data = json.loads(path.read_bytes())
+    row = data["results"][0]
+    if problem == "failed":
+        row["status"] = "fail"
+    if problem == "error":
+        data["errors"] = 1
+    if problem == "schema":
+        data["schema"] = 2
+    if problem == "duplicate":
+        data["results"][1]["run_id"] = row["run_id"]
+    if problem == "bad_hash":
+        row["plan_sha256"] = "private-invalid-hash"
+    if problem == "missing_parser":
+        del row["component_sha256"]["parser"]
+    if problem == "detection":
+        row["dimensions"]["detection"] = "pass"
+    if problem == "wrong_suite":
+        data["suite_sha256"] = "a" * 64
+    raw = json.dumps(data)
+    if problem == "duplicate_key":
+        raw = raw.replace('"schema": 1', '"schema": 2, "schema": 1')
+    path.write_text(raw)
+    if problem == "no_file":
+        path = path.with_name("missing.json")
+    monkeypatch.setattr("tools.regression._case", lambda *_: pytest.fail("should not run"))
+    code, out = rerun(tmp_path, monkeypatch, suite, path)
+    assert code == 3 and not out.exists()
+    err = capsys.readouterr().err
+    assert "baseline" in err.lower() and "private-invalid-hash" not in err
