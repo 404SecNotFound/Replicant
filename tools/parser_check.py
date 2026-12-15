@@ -19,6 +19,7 @@ import argparse
 import hashlib
 import json
 from collections import defaultdict
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -27,8 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from replicant.config.settings import Settings
 from replicant.core.models import EventRecord, RunManifest, load_catalog
 from replicant.core.orchestrator import Orchestrator
-from replicant.evidence.pack import MAX_EVIDENCE_EVENTS, plan_digest
-from replicant.evidence.replay import read_recipe, replay_evidence
+from replicant.evidence.pack import MAX_EVIDENCE_EVENTS, plan_digest, sample_indices
+from replicant.evidence.replay import read_recipe, replay_with_plan
 from replicant.profiles.base import VendorProfile
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.sources.file import parse_cef_line
@@ -56,7 +57,7 @@ class PlanSample(BaseModel):
     source: Literal["plan"]
     original_count: int
     sample_count: int
-    sample_strategy: Literal["all"]
+    sample_strategy: Literal["all", "first-middle-last"]
     truncated: bool
     links: None
     events: list[EventRecord]
@@ -96,7 +97,7 @@ def _normalize(name: str, value: str | None, vendor: str) -> int | str | None:
 
 
 def _local(
-    lines: list[str],
+    lines: Iterable[str],
     profile: VendorProfile,
     vendor: str,
     sample: EventRecord,
@@ -119,6 +120,51 @@ def _local(
             fields[field] = _normalize(field, value, vendor)
         rows.append(Row(line=number, fields=fields))
     return rows
+
+
+def _full_input(
+    path: Path,
+    orchestrator: Orchestrator,
+    events: list[EventRecord],
+    indices: list[int],
+    sample_sha256: str,
+    local_keys: tuple[str, ...] | None,
+) -> tuple[str, list[Row]]:
+    """Verify one bounded line at a time, including positions absent from the pack."""
+    selected = set(indices)
+    full = hashlib.sha256()
+    sample = hashlib.sha256()
+
+    def verified_lines() -> Iterator[str]:
+        with path.open("rb") as stream:
+            for index, event in enumerate(events):
+                expected = (orchestrator.render_line(event) + "\n").encode("utf-8")
+                raw = stream.readline(len(expected) + 1)
+                if raw != expected:
+                    raise Inconclusive("full CEF input disagrees with replay")
+                full.update(raw)
+                if index in selected:
+                    sample.update(raw)
+                yield raw[:-1].decode("utf-8")
+            if stream.read(1):
+                raise Inconclusive("extra data after full CEF input")
+        if sample.hexdigest() != sample_sha256:
+            raise Inconclusive("archived CEF sample disagrees with full input")
+
+    rows: list[Row] = []
+    if local_keys is None:
+        # An export still needs every source byte verified before comparing its digest.
+        for _ in verified_lines():
+            pass
+    else:
+        rows = _local(
+            verified_lines(),
+            orchestrator.profile,
+            orchestrator.settings.vendor,
+            events[0],
+            local_keys,
+        )
+    return full.hexdigest(), rows
 
 
 def _compare(events: list[EventRecord], rows: list[Row], keys: tuple[str, ...]) -> dict[str, Any]:
@@ -161,17 +207,19 @@ def _compare(events: list[EventRecord], rows: list[Row], keys: tuple[str, ...]) 
     )
 
 
-def check(pack: Path, export: Path | None) -> dict[str, Any]:
+def check(pack: Path, export: Path | None, full_cef: Path | None = None) -> dict[str, Any]:
     """Use the original typed plan as the oracle and hash the exact parser input."""
     recipe = read_recipe(pack / "replay.json")
     keys = FIELDS.get(recipe.technique_id)
     if keys is None:
         raise Inconclusive("unsupported technique")
-    if recipe.schema_version != "1.1" or not 0 < recipe.event_count <= MAX_EVIDENCE_EVENTS:
-        raise Inconclusive("requires complete unsampled 1.1 plan evidence")
+    if recipe.schema_version != "1.1" or recipe.event_count <= 0:
+        raise Inconclusive("requires 1.1 plan evidence")
+    if recipe.event_count > MAX_EVIDENCE_EVENTS and full_cef is None:
+        raise Inconclusive("sampled plan requires a complete render via --full-cef")
     catalog = load_catalog(TECHNIQUE_CATALOG)
     settings = Settings(vendor=recipe.vendor)
-    replay = replay_evidence(pack, catalog, settings)
+    replay, plan = replay_with_plan(pack, catalog, settings)
     if (
         replay.warning
         or not replay.matches
@@ -187,8 +235,10 @@ def check(pack: Path, export: Path | None) -> dict[str, Any]:
     )
     sample = PlanSample.model_validate(load_evidence((pack / "telemetry.json").read_bytes()))
     raw = (pack / "telemetry.cef").read_bytes()
-    digest = hashlib.sha256(raw).hexdigest()
-    lines = raw.decode("utf-8").splitlines()
+    sample_digest = hashlib.sha256(raw).hexdigest()
+    events = plan.events
+    indices = sample_indices(len(events))
+    sampled = len(indices) < len(events)
     if not (
         result.tier == "plan"
         and result.verdict == Verdict.PASS
@@ -205,21 +255,37 @@ def check(pack: Path, export: Path | None) -> dict[str, Any]:
         and manifest.ended_at
         and manifest.error is None
         and not manifest.partial
-        and not sample.truncated
+        and not plan.truncated
+        and sample.truncated == sampled
+        and sample.sample_strategy == ("first-middle-last" if sampled else "all")
         and recipe.artifact_sha256
-        and recipe.artifact_sha256["telemetry.cef"] == digest
-        and len(lines)
-        == sample.sample_count
-        == sample.original_count
+        and recipe.artifact_sha256["telemetry.cef"] == sample_digest
+        and sample.sample_count == len(sample.events) == len(indices)
+        and sample.original_count
         == manifest.planned_event_count
         == result.expected_events
         == result.observed_events
         == recipe.event_count
     ):
         raise Inconclusive("requires a complete passing plan pack")
-    events = sample.events
-    if len(events) != len(lines) or plan_digest(events) != replay.observed_sha256:
+    expected_digest = (
+        plan_digest([events[i] for i in indices]) if sampled else replay.observed_sha256
+    )
+    if plan_digest(sample.events) != expected_digest:
         raise Inconclusive("plan sample disagrees with replay")
+
+    orchestrator = Orchestrator(catalog, settings)
+    if full_cef is not None:
+        digest, rows = _full_input(
+            full_cef, orchestrator, events, indices, sample_digest, keys if export is None else None
+        )
+    else:
+        digest = sample_digest
+        lines = raw.decode("utf-8").splitlines()
+        if len(lines) != len(events):
+            raise Inconclusive("requires complete CEF input")
+        if export is None:
+            rows = _local(lines, orchestrator.profile, recipe.vendor, events[0], keys)
 
     report: dict[str, Any] = dict(
         source="local" if export is None else "export",
@@ -227,14 +293,13 @@ def check(pack: Path, export: Path | None) -> dict[str, Any]:
         run_id=result.run_id,
         technique=recipe.technique_id,
         vendor=recipe.vendor,
+        input="full_render" if full_cef is not None else "pack",
+        sample_count=sample.sample_count,
+        sample_sha256=sample_digest,
         telemetry_sha256=digest,
         plan_sha256=replay.observed_sha256,
     )
-    if export is None:
-        rows = _local(
-            lines, Orchestrator(catalog, settings).profile, recipe.vendor, events[0], keys
-        )
-    else:
+    if export is not None:
         data = export.read_bytes()
         parsed = Export.model_validate(load_evidence(data))
         if not parsed.complete or parsed.telemetry_sha256 != digest:
@@ -254,9 +319,12 @@ def main() -> int:
     source = cli.add_mutually_exclusive_group(required=True)
     source.add_argument("--local", action="store_true", help="parse locally rendered synthetic CEF")
     source.add_argument("--export", type=Path, help="complete normalized parser export JSON")
+    cli.add_argument(
+        "--full-cef", type=Path, help="complete file-only render, required for a sampled plan"
+    )
     args = cli.parse_args()
     try:
-        report = check(args.pack, args.export)
+        report = check(args.pack, args.export, args.full_cef)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid or unreadable evidence"
         report = dict(verdict="inconclusive", reason=reason, detection="not_run")

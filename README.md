@@ -381,6 +381,7 @@ Use a new output directory for each run. Keep lab data outside the repository.
 
 | Question | Start here | Result |
 |---|---|---|
+| Did the parser preserve each value and source line? | [Compare parser output to the plan](tools/parser_check.md) | Missing, duplicated and changed rows, including rows beyond the archive sample with `--full-cef` |
 | Did a plan, field or local receipt check regress? | [Run a regression suite](tools/regression.md) | Case differences, JSON, JUnit and evidence packs |
 | Does a candidate rule also alert on scheduled services? | [Score the synthetic benchmark](tools/specificity.md) | Misses, repeat alerts, false alerts by role, latency and optional limits |
 | Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, stale runs, field gaps and scenario joins |

@@ -20,9 +20,40 @@ python -m tools.parser_check "$pack" --local
 Expect two matched rows. The offline regression workflow retains the
 low-preset plans and `fields.json` for each reference and renderer.
 
+## Check a sampled plan
+
+A pack retains at most 10,000 records. If the plan is larger, supply a
+separate full render. This example uses the default offline anchor and
+marker settings. Use a fresh directory because the file sink overwrites
+its destination.
+
+```sh
+dir=$(mktemp -d)
+replicant validate REP-016 --vendor fortigate --tier plan --intensity high \
+  --seed 1337 --evidence-dir "$dir" --json > "$dir/plan.json"
+replicant run REP-016 --vendor fortigate --intensity high --seed 1337 \
+  --controls both --no-send --to-file "$dir/full.cef"
+python -m tools.parser_check "$dir"/RUN-*/ --local --full-cef "$dir/full.cef"
+```
+
+Expect 12,800 matched rows and a `sample_count` of 10,000. The tool
+checks the retained typed events and CEF at their original positions.
+It also checks every byte of the separate file against a fresh render
+of the replayed plan, including the final LF. Use the same vendor, seed,
+intensity, controls, anchor and any parameter overrides. Keep the pack
+unchanged. This measures parser behavior on a reproducible new render.
+It cannot recover missing historical observations.
+
+For an offline export, give your parser only `"$dir/full.cef"` and run
+the same check with `--export parser.json` in place of `--local`. Use the
+full file's SHA-256 and original line numbers, including rows outside
+the sample. The report identifies `input` as `full_render` or `pack`.
+`telemetry_sha256` identifies the parser input. `sample_sha256` always
+identifies the pack's `telemetry.cef`.
+
 ## Check a parser revision
 
-Give your offline parser only the original `telemetry.cef` file. Keep the
+For an unsampled pack, give your offline parser only `telemetry.cef`. Keep the
 one-based line number attached to each input through parsing. Write one
 JSON object using the parser's observed output. Never fill gaps from
 `telemetry.json` or infer line numbers from output order. Use a non-sensitive
@@ -92,8 +123,8 @@ milliseconds. Read `cs4` as the supplied country only when `cs4Label` is
 | 2 | inconclusive | Evidence cannot support a comparison. Check the reason and regenerate the plan or export as needed. |
 
 Use a trusted unpacked, passing tier 0 pack with a current 1.1 recipe,
-matching version and components, and all events present. Packs above
-10,000 events are sampled and cannot measure loss across the whole input.
+matching version and components, and a complete parser input. A sampled
+pack alone or a different full render returns exit 2.
 Unsupported references, mismatched digests, unknown fields or line numbers,
 ambiguous JSON keys and invalid exports also leave the comparison inconclusive.
 

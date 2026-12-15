@@ -26,6 +26,7 @@ from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import Catalog, Intensity, RunManifest, RunRequest
 from replicant.core.orchestrator import Orchestrator
 from replicant.evidence.pack import component_digests, file_digest, plan_digest
+from replicant.scenario.engine import ScenarioPlan
 
 
 class _Recipe(BaseModel):
@@ -124,6 +125,13 @@ class ReplayResult(BaseModel):
 
 
 def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> ReplayResult:
+    return replay_with_plan(path, catalog, settings)[0]
+
+
+def replay_with_plan(
+    path: str | Path, catalog: Catalog, settings: Settings
+) -> tuple[ReplayResult, ScenarioPlan]:
+    """Return the rebuilt plan alongside its checks without serializing the events."""
     supplied = Path(path)
     replay_path = supplied / "replay.json" if supplied.is_dir() else supplied
     recipe = read_recipe(replay_path)
@@ -207,7 +215,7 @@ def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> R
             if current.get(key) != components.get(key)
         )
 
-    return ReplayResult(
+    result = ReplayResult(
         artifacts_match=not changed if hashes is not None else None,
         changed_artifacts=changed,
         changed_components=changed_components,
@@ -224,3 +232,4 @@ def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> R
         observed_sha256=observed_hash,
         warning=warning,
     )
+    return result, plan
