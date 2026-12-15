@@ -141,6 +141,11 @@ class EntityModel:
     internal_network: list[str] = field(default_factory=list)
 
     @property
+    def approved_proxy(self) -> str | None:
+        """The host reserved for the sanctioned relay in the REP-024 lab case."""
+        return self.internal_hosts[-1] if len(self.internal_hosts) >= 2 else None
+
+    @property
     def internal_wide(self) -> list[str]:
         """The whole workstation pool: the unpinned pool when a scenario kept
         one, otherwise internal_hosts itself."""

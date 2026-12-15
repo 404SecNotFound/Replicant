@@ -89,6 +89,7 @@ def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> R
             catalog.by_id(request.technique_id),
             orchestrator.validation_contract(request.technique_id),
             orchestrator.profile,
+            orchestrator.entities,
         )
         changed_components = sorted(
             key

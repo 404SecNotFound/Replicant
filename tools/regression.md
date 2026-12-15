@@ -39,3 +39,10 @@ catalog matrix every Monday at 04:17 UTC and on manual dispatch. GitHub
 retains synthetic reports for seven days. Keep any real lab evidence out of
 the checkout and CI. The catalog rule ID is a reference and the rule revision
 is null. A separate owner-reviewed export is required to claim a detection.
+
+## Checking roles
+
+For a case that relies on asset context, pin `control-separated` in
+`require_checks`. For example, REP-052 compares a workstation and a software
+distribution server writing to many shares. See the [synthetic role lookup](asset_roles.md)
+for a separate CSV usable in local rule tests. Keep it out of the CEF stream.

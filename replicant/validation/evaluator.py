@@ -23,7 +23,9 @@ from itertools import groupby, zip_longest
 from typing import Any
 
 from replicant.core.models import EventRecord
+from replicant.entities.model import EntityModel
 from replicant.scenario.engine import ScenarioPlan
+from replicant.validation.context import compare_context, contextual
 from replicant.validation.contract import MeasurementAxis, ValidationContract
 from replicant.validation.receipt import Receipt
 from replicant.validation.sources.base import Alert, DetectionScope
@@ -396,6 +398,7 @@ def evaluate_plan(
     *,
     seed: int,
     run_id: str | None = None,
+    entities: EntityModel | None = None,
 ) -> ValidationResult:
     """Evaluate one generated plan without reading files, sockets, or clocks."""
 
@@ -510,6 +513,17 @@ def evaluate_plan(
     if contract.negative_control.mode == "standalone":
         comparison = _separation(contract, positive, negative, plan.effective_params, axes)
         checks.append(comparison)
+        # Replace only the unmeasured fallback. Identical streams already failed
+        # the common comparison and cannot gain credit from a role assignment.
+        if (
+            comparison.status == "not_run"
+            and entities is not None
+            and positive
+            and negative
+            and contextual(contract.technique_id)
+        ):
+            comparison = compare_context(plan, positive, negative, entities)
+            checks[-1] = comparison
         if comparison.status != "not_run":
             separation = "pass" if comparison.status == "pass" else "fail_contract"
     verdict = _plan_verdict(checks)
