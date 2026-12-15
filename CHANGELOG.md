@@ -175,6 +175,12 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
   catches and distinguishes time to approval from time to withhold. The
   paired evidence report now includes the start of each query window.
 
+### Reconcile Coverage claims with individual checks
+
+- [Coverage](tools/coverage_snapshot.md) marks results from a different
+  Replicant version stale. A relabeled plan or a receipt verdict that
+  contradicts its checks can no longer appear as a current pass.
+
 ### Fixed (coverage freshness)
 
 - [Coverage](tools/coverage_snapshot.md) now ages each run, the paired pilot
