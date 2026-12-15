@@ -96,6 +96,33 @@ the eighth event, the minimum sample in this spec. Unrelated or out-of-window
 alerts require review. SHA-256 digests identify inputs but cannot authenticate
 them. Keep the report private along with the source files.
 
+## Diagnose a failed or incomplete pair
+
+Read the positive and negative reports separately. Check `stage` first.
+A null `matched` means the tool could not assess the rule for that run.
+Keep the original files intact while investigating.
+
+| Stage | What to check |
+| --- | --- |
+| `inputs` | Check the indicated file and field path. Array positions start at zero. Unknown keys are hidden. |
+| `observation` | Read every entry in `issues`. Verify run and revision identity, the completeness flag, clocks, run end and both query bounds. For a short window, `shortfall_seconds` is the gap between the required deadline and the supplied observation end. Extend the search and obtain a complete export. |
+| `receipt` | `receipt_delta` equals raw count minus rendered count. A negative number flags missing receipts. A positive number flags excess receipts. Check marker scope and collection before investigating parsing. |
+| `mapping` | Compare `exact_rows`, `missing` and `unexpected` with the counts below. Review the named fields in the original export. |
+| `rule` | The observations passed the earlier checks. Inspect the matching alert count and any measured positive delay. |
+
+**Mapping counts include repeated rows.** Exact matches plus missing rows
+equal the plan count. Exact matches plus unexpected rows equal the parsed
+count. `duplicate_excess` counts copies beyond the planned multiplicity.
+For a wholly unexpected row, only copies after its first occurrence count
+as duplicates.
+
+`field_differences` compares the frequency of each field's values independently.
+For example, one incorrect byte value produces one missing and one unexpected
+`out_bytes` value. Losing an entire row can affect every field. Swapping two
+timestamps between different rows can leave the field counts unchanged and
+still fail the complete-row check. In that case verify which fields belong
+together. The counts cannot identify the cause by themselves.
+
 ## Compare normal and Replicant-assisted review
 
 This optional checkout tool scores decisions on one noisy, owner-approved

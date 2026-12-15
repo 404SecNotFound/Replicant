@@ -106,6 +106,13 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 0.07 bits under its 3.5 limit; it now covers every preset with the boundary at 4.0 (foil
 3.05 to 3.43, cluster 4.98 to 5.00, 24 seeds).
 
+### Diagnose incomplete REP-001 evidence
+
+- The [private review](docs/detection-specs/pilot-review.md#diagnose-a-failed-or-incomplete-pair)
+  reports short observation windows, raw count differences, missing and
+  extra parsed rows, duplicate copies and field count mismatches. Input
+  errors identify the file and hide unknown field names.
+
 ### Compare private REP-001 review decisions
 
 - The [review worksheet](docs/detection-specs/pilot-review.md#compare-normal-and-replicant-assisted-review)

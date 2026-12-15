@@ -350,4 +350,7 @@ Preserve failures and incomplete observations. Only the lab owner can establish
 that the exports are complete and attributable to those runs.
 
 Use the [offline pilot review](../docs/detection-specs/pilot-review.md) to check
-the pair. A pass applies to the observed lab configuration and revisions only.
+the pair. For a missing result, inspect the [observation, receipt and mapping
+diagnostics](../docs/detection-specs/pilot-review.md#diagnose-a-failed-or-incomplete-pair)
+before interpreting silence. A pass applies to the observed lab configuration
+and revisions only.

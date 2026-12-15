@@ -183,3 +183,119 @@ def test_benign_alert_counts_against_specificity(pair):
 
 def test_absent_export_is_inconclusive(tmp_path):
     assert review(tmp_path, NOW)["verdict"] == "inconclusive"
+
+
+def negative_report(pair, change):
+    path = pair / "negative.json"
+    export = json.loads(path.read_bytes())
+    change(export)
+    path.write_text(json.dumps(export))
+    original = path.read_bytes()
+    report = review(pair, NOW)
+    assert path.read_bytes() == original
+    assert report["positive"]["verdict"] == "pass"
+    row = report["negative"]
+    assert row["matched"] is None
+    return row
+
+
+@pytest.mark.parametrize(
+    ("field", "changed"),
+    [
+        ("run_id", "unexpected-private-run"),
+        ("src", "unexpected-private-source"),
+        ("dst", "unexpected-private-address"),
+        ("proto", 255),
+        ("dpt", 32543),
+        ("eventtime", NOW * 1000),
+        ("out_bytes", 123456789),
+    ],
+)
+def test_diagnose_individual_mapping_drift_without_values(pair, field, changed):
+    row = negative_report(pair, lambda data: data["events"][0].update({field: changed}))
+    assert row["stage"] == "mapping" and row["verdict"] == "fail"
+    assert row["missing"] == row["unexpected"] == 1
+    assert row["exact_rows"] == 15 and row["duplicate_excess"] == 0
+    assert row["field_differences"] == {field: dict(missing=1, unexpected=1)}
+    assert str(changed) not in json.dumps(row)
+
+
+@pytest.mark.parametrize(
+    ("operation", "missing", "extra", "duplicates"),
+    [
+        ("extra_copy", 0, 1, 1),
+        ("drop", 1, 0, 0),
+        ("drop_duplicate", 1, 1, 1),
+        ("swap", 2, 2, 0),
+    ],
+)
+def test_row_reconciliation_preserves_multiplicity_and_associations(
+    pair, operation, missing, extra, duplicates
+):
+    def change(data):
+        rows = data["events"]
+        if operation in ("drop", "drop_duplicate"):
+            rows.pop()
+        if operation in ("extra_copy", "drop_duplicate"):
+            rows.append(rows[0])
+        if operation == "swap":
+            a = rows[0]
+            b = next(row for row in rows if row["out_bytes"] != a["out_bytes"])
+            a["eventtime"], b["eventtime"] = b["eventtime"], a["eventtime"]
+
+    row = negative_report(pair, change)
+    assert row["stage"] == "mapping" and row["verdict"] == "fail"
+    assert row["missing"] == missing and row["unexpected"] == extra
+    assert row["duplicate_excess"] == duplicates
+    assert row["exact_rows"] + missing == row["planned"]
+    assert row["exact_rows"] + extra == row["parsed"]
+    if operation == "swap":
+        assert row["field_differences"] == {}
+    else:
+        assert row["field_differences"]["eventtime"] == dict(missing=missing, unexpected=extra)
+
+
+@pytest.mark.parametrize("delta", [-1, 2])
+def test_receipt_gap_precedes_field_diagnosis(pair, delta):
+    row = negative_report(pair, lambda data: data.update(raw_count=16 + delta, events=[]))
+    assert row["stage"] == "receipt" and row["verdict"] == "fail"
+    assert row["receipt_delta"] == delta and "field_differences" not in row
+
+
+def test_incomplete_window_lists_every_gap_before_attempting_mapping(pair):
+    def change(data):
+        data.update(complete=False, events=[], query_start=NOW, observed_through=NOW - 1000)
+
+    row = negative_report(pair, change)
+    assert row["verdict"] == "inconclusive" and row["stage"] == "observation"
+    assert row["issues"] == ["incomplete_export", "late_query_start", "short_window"]
+    assert row["shortfall_seconds"] == 20
+    assert "field_differences" not in row
+
+
+@pytest.mark.parametrize(
+    ("change", "issue"),
+    [
+        (dict(observed_through=NOW + 1), "future_observation"),
+        (dict(run_id="private-wrong-id"), "run_mismatch"),
+        (dict(revision={**REV, "parser_revision": "private-old-parser"}), "revision_mismatch"),
+    ],
+)
+def test_observation_identifies_invalid_scope_and_timing(pair, change, issue):
+    row = negative_report(pair, lambda data: data.update(change))
+    assert row["verdict"] == "inconclusive"
+    assert row["issues"] == [issue]
+    assert "private-" not in json.dumps(row)
+
+
+def test_validation_diagnostics_identify_file_without_private_keys(pair):
+    path = pair / "positive.json"
+    data = json.loads(path.read_bytes())
+    data["events"][0]["sensitive-column-name"] = "private-input"
+    path.write_text(json.dumps(data))
+    report = review(pair, NOW)
+    assert report["verdict"] == "inconclusive" and report["stage"] == "inputs"
+    assert "sensitive-column-name" not in json.dumps(report)
+    assert "private-input" not in json.dumps(report)
+    assert report["file"] == "positive.json"
+    assert report["field"][:2] == ["events", 0]
