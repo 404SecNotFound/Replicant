@@ -1,29 +1,42 @@
 # Reference detection specs
 
-The blueprint's differentiator 5 promises that telemetry and detection *ship
-together*. The technique catalog carries a `ndr_rule` and a `ndr_uc` label for
-every entry, and a one-sentence `objective`, but a label is not a spec you can
-build a rule from. These documents close that gap: for a technique, a
-human-authored reference for the detection its telemetry is shaped to exercise.
+Use these references to translate synthetic CEF into a test for a rule you
+own. Start with the [REP-001 pilot](REP-001.md) or the draft index below.
+The catalog's `ndr_rule` and `ndr_uc` identify a use case. A passing offline
+validation leaves detection unmeasured.
 
-## What these are, and are not
+## Scope
 
-- **Written documentation, not generated rules.** Each spec describes the
-  detection logic in SIEM-neutral pseudocode a detection engineer implements in
-  their own platform (LogRhythm AIE, Splunk, Elastic, Sentinel, ...). Replicant
-  does not auto-author Sigma/AIE rules at runtime, and neither do these specs;
-  that constraint is deliberate (see the roadmap and the scenario advisory
-  boundary).
-- **Anchored to the emitted telemetry.** Every threshold ties to a catalog preset
-  or distribution, so the spec and the stream `replicant run` produces stay in
-  step. A spec that drifts from the catalog is a defect.
-- **Honest about what a green result proves.** Each spec states its
-  transferability (does exercising it exercise the *shipped* rule, or only its
-  parser?). Local receipt and timing checks leave live parsing and rule
-  behavior unconfirmed. The [lab runbook](../../tasks/lab-test-runbook.md)
-  separates raw receipt, field mapping and alert outcomes.
+- **Rule ownership.** Each spec describes the logic in SIEM-neutral
+  pseudocode. The lab owner implements and tunes the rule in their platform.
+  Replicant does not generate or install rules.
+- **Thresholds.** Preset values describe the generated records. Proposed
+  rule windows and cutoffs require calibration in the intended environment.
+- **Evidence.** Transferability describes the behavior a rule could exercise.
+  [Offline validation](../offline-detection-validation.md) checks the plan
+  or local receiver. Use the [lab runbook](../../tasks/lab-test-runbook.md)
+  to separate raw receipt, field mapping and observed rule outcomes.
 
 For paired REP-001 evidence, see the [offline pilot review](pilot-review.md).
+
+## Normalize event time and protocol
+
+The pseudocode uses `rt` for Unix event time in seconds and protocol numbers
+6 and 17. Read the CEF extension produced by the selected renderer before
+grouping events or calculating gaps. Use these encodings for Replicant files.
+
+| Renderer | Event time key | Unit | TCP | UDP |
+|---|---|---|---|---|
+| `fortigate` | `FTNTFGTeventtime` | seconds | `6` | `17` |
+| `paloalto` | `rt` | seconds | `tcp` | `udp` |
+| `checkpoint` | `rt` | milliseconds | `6` | `17` |
+
+For Check Point, divide the raw event time by 1,000. For PAN-OS, map
+`tcp` and `udp` to the corresponding numbers. Use the event clock even
+when the syslog header or receipt clock differs. A parser may already
+normalize values. Check a known event before applying either conversion.
+These encodings are tested on synthetic records. Live appliance output and
+the lab parser need independent checks.
 
 ## Logical families and vendor-native fields
 
@@ -47,20 +60,13 @@ additive `logical_*` and `native_*` fields instead.
 
 ## Machine-readable contracts and phasing
 
-All 31 techniques now have a machine-readable validation contract in
+Each technique has a machine-readable validation contract in
 `replicant/data/detection-contracts.yaml`. Those contracts define what the
-offline evaluator can measure; they are not detection rules and do not replace
-these human-authored references.
+offline evaluator can measure. The table below links the available rule
+references.
 
-Authoring 31 full rule specs up front, against a live SIEM path that has never
-been observed end to end, would be effort ahead of proof. They land in the order
-the roadmap sets:
-
-1. **The pilot technique** the operational adoption gate runs first: **REP-001**
-   ([`REP-001.md`](REP-001.md)).
-2. The **parser-only** techniques next (REP-011, REP-016, REP-020), because their
-   specs must state most sharply what a green result does *not* prove.
-3. The rest, only after the first observed rule fire.
+REP-001 is the pilot. The parser-only drafts await owner review. Further
+specs depend on observing the first live rule match.
 
 | Use case | Rule | Technique | Spec |
 |---|---|---|---|
@@ -71,10 +77,11 @@ the roadmap sets:
 
 Rows are added as specs are authored; the table is not the full catalog.
 
-Implementation note, 2026-10-19. The counts above said 27; the catalog and the
-contracts file hold 31. The three phase 2 specs were machine-drafted from the
-catalog and from measured plans, and each carries a `Status` row saying so. They
-are drafts for the owner to rewrite or sign, not the human-authored references
-this README describes, until the `Status` row says otherwise. Each states its
-judgment calls and what the technique cannot yet exercise. The REP-020 draft
-uses paired known and novel FQDNs. Registration age remains outside the test.
+Implementation note, 2026-10-19. At that revision the catalog and contracts
+file held 31 entries. The index previously said 27. The three phase 2 specs were
+machine-drafted from the catalog and measured plans. Each carries a
+`Status` row and review notes for the owner.
+
+Implementation note, 2026-12-15. The file and plan examples now use the
+same preset, seed and vendor. The checks compare every emitted CEF row.
+The three drafts still require owner review.

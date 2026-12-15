@@ -43,6 +43,13 @@ Claims that have not been validated against a live vendor build or a real host a
   installer failures in isolated shells. The recorded container results
   and live lab requirements remain separate.
 
+### Align detection references with rendered CEF
+
+- The [detection specs](docs/detection-specs/README.md) identify native
+  action keys, login success values, event time units and protocol encodings.
+  The draft file and plan examples now reproduce the same CEF with pinned
+  presets, vendor and seed. Local checks leave rule outcomes unmeasured.
+
 ### Correct timing previews for offline renders
 
 - File-only and dry runs now show the rendered event-time span without a

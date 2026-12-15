@@ -83,8 +83,7 @@ def test_spec_header_matches_the_catalog(spec_path: Path) -> None:
 
 def test_rep001_spec_cites_its_catalog_presets() -> None:
     """The load-bearing numbers: a preset change that the spec does not follow
-    (interval, ports) turns this red, per the README's 'every threshold ties to a
-    catalog preset' promise."""
+    (interval, ports) turns this red. Proposed rule cutoffs are separate."""
 
     technique = CATALOG.by_id("REP-001")
     spec = (SPECS / "REP-001.md").read_text(encoding="utf-8")
@@ -198,3 +197,102 @@ def test_specs_carry_no_typographic_dashes() -> None:
         text = spec_path.read_text(encoding="utf-8")
         assert "—" not in text, f"em-dash in {spec_path.name}"
         assert "–" not in text, f"en-dash in {spec_path.name}"
+
+
+@pytest.mark.parametrize("spec_path", SPEC_FILES, ids=lambda p: p.stem)
+def test_pilot_header_names_the_rendered_fortigate_action(spec_path: Path) -> None:
+    from replicant.core.orchestrator import Orchestrator
+    from replicant.validation.sources.file import parse_cef_line
+
+    header = _header_table(spec_path.read_text())["Pilot native mapping"]
+    action = re.search(r"`(\w+)=([^`]+)`", header)
+    signature = re.search(r"CEF signature (\d+)", header)
+    assert action and signature
+    orch = Orchestrator(CATALOG)
+    for event in _plan(spec_path.stem, "low", 1337).events:
+        record = parse_cef_line(orch.render_line(event))
+        assert record["signature_id"] == signature[1]
+        assert record.get(action[1]) == action[2], header
+
+
+@pytest.mark.parametrize("vendor", ["fortigate", "paloalto", "checkpoint"])
+def test_normalization_table_matches_local_cef(vendor: str) -> None:
+    from replicant.config.settings import Settings
+    from replicant.core.orchestrator import Orchestrator
+    from replicant.validation.sources.file import parse_cef_line
+
+    index = (SPECS / "README.md").read_text()
+    rows = [r for r in index.splitlines() if r.startswith(f"| `{vendor}` |")]
+    assert len(rows) == 1
+    _, key, unit, tcp, udp = (s.strip(" `") for s in rows[0].strip("|").split("|"))
+    scale = {"seconds": 1, "milliseconds": 1000}[unit]
+    orch = Orchestrator(CATALOG, Settings(vendor=vendor))
+    protocols = set()
+    for path in SPEC_FILES:
+        for event in _plan(path.stem, "low", 1337).events:
+            record = parse_cef_line(orch.render_line(event))
+            assert int(record[key]) == event.eventtime * scale, path.stem
+            if event.proto in (6, 17):
+                protocols.add(event.proto)
+                assert record["proto"] == {6: tcp, 17: udp}[event.proto]
+    assert protocols == {6, 17}
+
+
+@pytest.mark.parametrize("technique", ["REP-011", "REP-016", "REP-020"])
+def test_draft_offline_examples_reproduce_the_plan(
+    technique: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Compare all file rows, reuniting REP-016's separately rendered controls."""
+    import json
+    import shlex
+    from collections import Counter
+
+    from replicant.cli.app import main
+
+    monkeypatch.chdir(tmp_path)
+    spec = (SPECS / f"{technique}.md").read_text()
+    output = []
+    validation = []
+    for line in spec.splitlines():
+        if line.startswith(f"replicant run {technique} ") and "--no-send" in line:
+            args = shlex.split(line)[1:]
+            assert "--no-send" in args
+            path = Path(args[args.index("--to-file") + 1])
+            assert path.resolve().parent == tmp_path
+            assert main(args) == 0
+            output.extend(path.read_text().splitlines())
+        elif line.startswith(f"replicant validate {technique} "):
+            validation.append(shlex.split(line)[1:])
+    assert output
+    (args,) = validation
+    assert args[args.index("--tier") + 1] == "plan"
+    capsys.readouterr()
+    assert main([*args, "--json"]) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["dimensions"]["detection"] == "not_run"
+    pack = Path(data["evidence_path"])
+    cef = (pack / "telemetry.cef").read_text().splitlines()
+    assert len(output) == len(cef) == data["expected_events"]
+    assert Counter(output) == Counter(cef)
+    assert "--seed" in args and "--vendor" in args
+
+
+@pytest.mark.parametrize("vendor", ["fortigate", "paloalto", "checkpoint"])
+def test_rep011_documented_success_filter_selects_the_logins(vendor: str) -> None:
+    from replicant.config.settings import Settings
+    from replicant.core.orchestrator import Orchestrator
+    from replicant.validation.sources.file import parse_cef_line
+
+    spec = (SPECS / "REP-011.md").read_text()
+    rows = [r for r in spec.splitlines() if r.startswith("| successful login |")]
+    assert len(rows) == 1
+    columns = ["fortigate", "paloalto", "checkpoint"]
+    cells = re.findall(r"`(\w+)=([^`]+)`", rows[0])
+    key, value = cells[columns.index(vendor)]
+    orch = Orchestrator(CATALOG, Settings(vendor=vendor))
+    for event in _plan("REP-011", "high", 1337).events:
+        record = parse_cef_line(orch.render_line(event))
+        assert record.get(key) == value
