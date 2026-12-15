@@ -12,9 +12,12 @@ Neither tier executes an attack. Both generate and inspect log records only.
 Tier 1 binds only to `127.0.0.1`; it does not create a second network-egress
 path. Live collector and detection validation remain manual, lab-gated work.
 
-For the four [reference specs](detection-specs/README.md), use a complete
+For the four [reference specs](detection-specs/README.md), use a passing
 tier 0 pack to [check normalized parser values](../tools/parser_check.md)
-per CEF line. This optional check leaves the tier verdict unchanged.
+per CEF line. For plans above 10,000 rows, supply a separate
+[full render](../tools/parser_check.md#check-a-sampled-plan) with
+`--full-cef`. A sample alone is inconclusive. This optional check leaves
+the pack and tier verdict unchanged.
 
 ## Contract registry
 

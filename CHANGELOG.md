@@ -12,6 +12,10 @@ Claims that have not been validated against a live vendor build or a real host a
   line for four detection references across all three renderers. Use the local
   parser or a complete offline export. Reports identify missing, duplicated
   and changed records without including raw field values.
+- For [sampled plans](tools/parser_check.md#check-a-sampled-plan), supply
+  `--full-cef` to check every row of a verified file-only render. This
+  includes all 12,800 rows of REP-016 high at seed 1337. The original
+  evidence archive stays bounded.
 
 ### Check native CEF fields by record family
 

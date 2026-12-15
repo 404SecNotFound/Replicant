@@ -26,6 +26,7 @@ on:
       - "tests/test_regression*.py"
       - "tools/parser_check.py"
       - "tests/test_parser_check.py"
+      - "tests/test_parser_full.py"
       - "pyproject.toml"
       - ".github/workflows/offline-regression.yml"
   schedule:
@@ -68,6 +69,18 @@ jobs:
                 --intensity low --seed 1337 --evidence-dir "$dir" --json > "$dir/plan.json"
               python -m tools.parser_check "$dir"/RUN-*/ --local > "$dir/fields.json"
             done
+          done
+      - name: Check all REP-016 high rows beyond the evidence sample
+        run: |
+          for vendor in fortigate paloalto checkpoint; do
+            dir="out/parser/$vendor/REP-016-high"
+            mkdir -p "$dir"
+            full="$RUNNER_TEMP/$vendor.cef"
+            python -m replicant.cli.app validate REP-016 --tier plan --vendor "$vendor" \
+              --intensity high --seed 1337 --evidence-dir "$dir" --json > "$dir/plan.json"
+            python -m replicant.cli.app run REP-016 --vendor "$vendor" --intensity high \
+              --seed 1337 --controls both --no-send --to-file "$full"
+            python -m tools.parser_check "$dir"/RUN-*/ --local --full-cef "$full" > "$dir/fields.json"
           done
       - name: All low presets across profiles
         if: github.event_name != 'pull_request'
