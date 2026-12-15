@@ -36,6 +36,7 @@ from replicant.evidence.replay import read_recipe, replay_evidence
 from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
 from replicant.scenario import engine
 from replicant.scenario.composer import ComposedPlan, compose
+from replicant.validation.evaluator import _plan_verdict
 from replicant.validation.sources import file as parser
 from replicant.validation.verdict import ValidationResult
 
@@ -79,6 +80,62 @@ def _pilot_key(orch: Orchestrator) -> str:
     return digest.hexdigest()
 
 
+def _check_result(manifest: RunManifest, result: ValidationResult) -> None:
+    """Check current pack claims against the run and its individual measurements."""
+    checks = {check.id: check.status for check in result.checks}
+    required = (
+        "positive-events",
+        "not-truncated",
+        "event-order",
+        "event-families",
+        "signal-fields",
+    )
+    if (
+        manifest.error is not None
+        or manifest.planned_event_count != manifest.event_count
+        or result.expected_events != manifest.event_count
+        or result.observed_events < 0
+        or result.dimensions.get("detection") != "not_run"
+        or len(checks) != len(result.checks)
+        or any(checks.get(key) not in ("pass", "fail") for key in required)
+    ):
+        raise ValueError("inconsistent validation measurements")
+
+    plan = _plan_verdict([c for c in result.checks if not c.id.startswith("ingest-")])
+    receipt = {key: status for key, status in checks.items() if key.startswith("ingest-")}
+    counts_match = result.observed_events == result.expected_events
+    delivery = "not_run"
+    if result.tier == "plan":
+        if (
+            receipt
+            or not counts_match
+            or manifest.send_stats is not None
+            or manifest.transport != "none"
+            or manifest.target != "dry-run"
+        ):
+            raise ValueError("inconsistent plan evidence")
+    else:
+        if (
+            manifest.send_stats is None
+            or manifest.transport not in ("tcp", "udp")
+            or not re.fullmatch(r"127\.0\.0\.1:[0-9]+/" + manifest.transport, manifest.target)
+            or receipt.keys() != {"ingest-count", "ingest-payloads", "ingest-fields"}
+            or "not_run" in receipt.values()
+            or (receipt["ingest-count"] == "pass") != counts_match
+        ):
+            raise ValueError("inconsistent loopback evidence")
+        delivery = "fail_no_events" if "fail" in receipt.values() else "pass"
+
+    # A plan failure takes precedence, even when delivery independently failed.
+    verdict = delivery if plan == "pass" and result.tier == "ingest" else plan
+    if (
+        result.dimensions.get("plan") != plan
+        or result.dimensions.get("delivery") != delivery
+        or result.verdict != verdict
+    ):
+        raise ValueError("verdict disagrees with checks")
+
+
 def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict[str, Any] | None:
     if pack.is_symlink() or any(p.is_symlink() for p in pack.iterdir()):
         raise ValueError("linked evidence")
@@ -112,12 +169,20 @@ def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict
         reasons.append("unverifiable recipe")
     else:
         replay = replay_evidence(pack, catalog, Settings(vendor=vendor)).model_dump()
+        if replay["warning"]:
+            reasons.append("version")
         if not replay["matches"]:
             reasons.append("plan")
         if replay.get("artifacts_match") is not True:
             reasons.append("artifacts")
         if replay.get("changed_components") != []:
             reasons.append("components")
+        # Old evaluators may use different checks. Retain their stale history.
+        if not reasons:
+            started = datetime.fromisoformat(manifest.started_at)
+            if started.utcoffset() is None or started > date:
+                raise ValueError("invalid run interval")
+            _check_result(manifest, result)
     return dict(
         technique=manifest.technique_id,
         run=pack.name,

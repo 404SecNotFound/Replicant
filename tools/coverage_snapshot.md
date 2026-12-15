@@ -29,6 +29,13 @@ smaller directories. No upload or server-side evidence listing is involved.
   tab resumes. A result stays current through the last second of the
   limit. A snapshot dated more than five minutes ahead of the browser
   clock is stale. Check the clock before relying on any age.
+- A Replicant version mismatch also marks the run stale, even if the plan
+  reproduces exactly. For otherwise current packs the helper checks the run
+  interval, counts, core plan checks and verdict against the manifest.
+  Loopback receipt requires a local target, send statistics and measured
+  count, payload and field checks. An actual delivery failure stays visible.
+  Contradictory claims go in `invalid`. These are consistency checks on
+  trusted files. They cannot authenticate the observations.
 - Once the snapshot expires, both plan joins are stale. Regenerate it
   to recompute the joins. Each run ages from its own completion time.
   Rebuilding the snapshot cannot renew an old run. Expand a stale row
