@@ -6,6 +6,13 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Compare REP-001 rule revisions offline
+
+- The [specificity tool](tools/specificity.md) compares alert changes by
+  synthetic entity. A new miss or increased benign alert count flags a
+  regression even when totals stay flat. Missing or inconsistent parsed
+  rows leave the comparison inconclusive.
+
 ### Validation and evidence integrity (2026-12-14)
 
 - Tier 1 compares individual CEF payloads with multiplicity and reports ordering.

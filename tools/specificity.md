@@ -50,3 +50,36 @@ comparisons on this same fixture. It cannot estimate a real SOC's alert rate.
    eighth callback. A distinct repeat on a benign entity adds to alert load.
    Empty samples have null percentiles. The tool trusts supplied metadata
    and has no live SIEM connection.
+
+## Check a change before sign-off
+
+For a direct comparison use two distinct revisions of one rule with the
+same parser revision, query bounds and synthetic input. Keep the exports
+private. Run this from the checkout after creating the fixture above.
+
+```bash
+python -m tools.specificity out/cadence --seed 1337 \
+  --compare /private/baseline.json /private/candidate.json
+```
+
+Each export must include an `events` array like the one in the current
+`reference.json`. Export every row your parser actually saw, including
+warm-up. Use `src` and `dst` strings and integer `dpt`, `proto`, `eventtime`
+(Unix seconds) and `out_bytes` fields. Never fill gaps from the reference.
+Both sets of rows must match the generated plan including duplicates.
+Their order may differ. An older export without rows still works with
+`--score` for a single count-based assessment.
+
+| Exit | JSON verdict | Interpretation |
+| --- | --- | --- |
+| 0 | `no_regression` | No previously detected positive was lost and no benign tuple gained alerts. Existing misses and false alerts may remain. |
+| 1 | `regression` | At least one previously detected positive was missed or one benign tuple gained alerts, including repeats. |
+| 2 | `inconclusive` | Evidence was missing, inconsistent or incomparable. Resolve the reported reason before judging the rule. |
+
+Inspect `changes` for the tuple, role and alert counts. If one service
+goes quiet while a workstation starts alerting, both changes are visible
+and the regression still counts. The two scores report timing and repeat
+alerts on positives for review. Neither measure gates the verdict.
+The SHA-256 values identify the exact export files. A comparison depends
+on accurate labels and complete exports supplied by the evaluator.
+It does not establish live detection performance.
