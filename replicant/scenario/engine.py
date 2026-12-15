@@ -3299,48 +3299,39 @@ class ScenarioEngine:
             for label in labels[baseline_domains:]
         ]
 
-        truncated = False
-        baseline_events = min(baseline_domains, max(self.max_events - novel_domains, 1))
-        if baseline_events < baseline_domains:
-            truncated = True
-
+        # Reserve equal room for learning, a quiet interval and evaluation on short
+        # overrides. Full presets have a five-minute pause and a five-minute test.
+        phase_s = min(300, window_s // 3)
+        baseline_span_s = window_s - 2 * phase_s
+        evaluation_start = anchor + window_s - phase_s
         events: list[EventRecord] = []
         session = int(rng.integers(10_000, 60_000))
-        baseline_span_s = max(window_s - 300, 60)
-        for index in range(baseline_events):
-            events.append(
-                self._dns_query_record(
-                    rng,
-                    srcs[index % len(srcs)],
-                    entities.resolver,
-                    known[index % len(known)],
-                    "A",
-                    anchor + int(index * baseline_span_s / max(baseline_events, 1)),
-                    session,
-                )
-            )
-            session += 1
 
-        novel_start = anchor + baseline_span_s + 1
-        for index, qname in enumerate(novel):
-            events.append(
-                self._dns_query_record(
-                    rng,
-                    srcs[index % len(srcs)],
-                    entities.resolver,
-                    qname,
-                    "A",
-                    novel_start + index * 30,
-                    session,
+        def query(src: str, name: str, timestamp: int) -> None:
+            if len(events) < self.max_events:
+                events.append(
+                    self._dns_query_record(
+                        rng, src, entities.resolver, name, "A", timestamp, session + len(events)
+                    )
                 )
-            )
-            session += 1
 
+        for index, name in enumerate(known):
+            query(srcs[index % len(srcs)], name, anchor + index * baseline_span_s // len(known))
+
+        # Match the time and querying host of every new FQDN with a known one.
+        # Randomize pair order so neither a time cutoff nor row parity can pass.
+        for index, name in enumerate(novel):
+            when = evaluation_start + index * phase_s // len(novel)
+            pair = [name, known[int(rng.integers(0, len(known)))]]
+            rng.shuffle(pair)
+            for qname in pair:
+                query(srcs[index % len(srcs)], qname, when)
+
+        truncated = len(events) < len(known) + 2 * len(novel)
         note = (
-            f"Baseline: {len(known)} known domains queried by {len(srcs)} host(s) "
-            f"({baseline_events} events). First contact begins at event {baseline_events} "
-            f"with {len(novel)} never-before-queried domain(s). Novelty is "
-            "organization-wide, unlike REP-008 which is novel per host."
+            f"Learn {len(known)} FQDNs across {len(srcs)} host(s), then pause {phase_s}s. "
+            f"First contact evaluation starts at epoch {evaluation_start} with {len(novel)} "
+            "new FQDNs paired with known names. Registration age is unmeasured."
         )
         return events, note, truncated
 

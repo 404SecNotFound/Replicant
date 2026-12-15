@@ -6,7 +6,7 @@
 
 Replicant fabricates realistic firewall CEF logs for FortiGate, Palo Alto PAN-OS, and Check Point, streams them over syslog to your SIEM, and lets a detection engineer pick an ATT&CK-grounded technique from a menu to exercise the matching detection. It writes log text only. It never runs commands, scans hosts, resolves domains, or moves data.
 
-> **Maturity: offline validation available, live SIEM delivery unverified.** Every catalog preset has a machine-readable plan contract, and UDP/TCP delivery can be observed through the local Tier 1 receiver. Those results prove generated plan structure or loopback delivery and parseability only. End-to-end delivery to a live SIEM and a detection actually firing have not been observed. See [offline detection validation](#offline-detection-validation) and the [roadmap](#roadmap).
+> **Offline validation is available. Live detection remains unverified.** Project notes report that LogRhythm received raw CEF on 3 August 2026 as an unidentified source. Correct parsing, event-time fidelity, a matching rule alert and a quiet benign control remain unconfirmed. See [offline detection validation](#offline-detection-validation) and the [lab runbook](tasks/lab-test-runbook.md).
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB.svg)](pyproject.toml)
@@ -152,36 +152,41 @@ The installer resolves prerequisites by asking your package manager what it woul
 
 | Distribution | Status |
 |---|---|
-| Debian 13, Fedora | Full install including the web UI. Verified on Debian 13, which ships Node 20. |
-| Debian 12, Ubuntu 24.04 | CLI installs cleanly. Both ship Node 18, which the web UI's toolchain no longer accepts, so use `--no-web` or install Node 20+ from NodeSource first. Verified on Debian 12. |
-| RHEL / Rocky / Alma 9 | CLI installs cleanly (resolves Python 3.12). The web UI needs Node 20+, so either run `sudo dnf module enable nodejs:20` first or use `--no-web`. Verified on Rocky 9. |
+| Debian 13, Fedora | Check the available Node version before building the web UI. |
+| Debian 12, Ubuntu 24.04 | The supplied Node 18 is too old. Use `--no-web` or install a supported Node release. |
+| RHEL / Rocky / Alma 9 | Use Python 3.12 and a supported Node release, or `--no-web` for CLI only. |
 | Ubuntu 22.04, Debian 11, RHEL / Rocky / Alma 8 | Refused, with guidance. These ship Python 3.10 or older, and Ubuntu 22.04 offers `python3.11` only as a release candidate. Add the deadsnakes PPA (Ubuntu) or a versioned package, then re-run. Verified on Ubuntu 22.04. |
+
+The web toolchain requires npm and Node 20.19+ within 20.x or Node 22.12.0 and later. Node 21 is unsupported.
 
 Verified means the installer was executed against that distribution's live package repositories. [Unverified] on Alma, on RHEL proper as distinct from Rocky, and on Arch and openSUSE, whose package mappings are carried over unchanged and unexercised. The interactive consent prompt and the `sudo` elevation path are also [Unverified], since the container runs that validated the rest execute as root.
 
 Installing pulls packages from your distribution, PyPI, and npm. That is install-time egress and is separate from the runtime rule that Replicant's only network egress is the collector you configure.
 
-List the catalog, send a test log to a collector, then run a technique:
+Start offline. These commands need no collector and use reproducible event times.
 
 ```bash
 replicant list
-replicant connect --host 10.20.0.50 --port 514 --transport udp --test
-replicant run REP-001 --intensity medium --duration 30m --seed 1337
+replicant run REP-001 --intensity medium --duration 15m --seed 1337 --to-file ./rep001.log --no-send
+replicant validate REP-001 --tier plan --seed 1337 --json
+```
+
+Validation evaluates the full preset with both streams where available. It does not read the preceding output file. For the paired 15-minute rule test, follow the [pilot procedure](docs/detection-specs/REP-001.md).
+
+For an authorized lab, substitute the collector address and port. Save the destination with `--save` and select it explicitly with `--profile`.
+
+```bash
+replicant connect --host 10.20.0.50 --port 514 --transport udp --save lab-udp --test
+replicant run REP-001 --profile lab-udp --intensity medium --duration 15m --seed 1337 --anchor now --pace plan --controls positive
 ```
 
 `connect --test` sends one benign line and prints what that did and did not establish, the same report the web UI's Collector tab shows from *Send test log*: a verdict, the source -> destination path with its interface and next hop, what the result proves and what it does not. It exits 1 when the collector refused or could not be reached. A UDP verdict is never stronger than `sent_unconfirmed`, because UDP has no acknowledgement; confirm receipt on the collector. Every live run prints the same path line on stderr before it sends, so a mistyped collector octet that routes via a gateway is visible before the first datagram.
 
-Preview a technique to a file with no network egress:
+A TLS profile keeps the private CA setting for the run. Use a persistent absolute CA path and a certificate valid for the collector address.
 
 ```bash
-replicant run REP-004 --intensity high --duration 15m --to-file ./out/dns.log --no-send
-```
-
-Stream over TLS to a collector (use `--tls-cafile` for a private CA, or `--tls-insecure` for a lab self-signed certificate):
-
-```bash
-replicant connect --host 10.20.0.50 --port 6514 --transport tls --tls-cafile ./ca.pem --test
-replicant run REP-007 --intensity high --duration 8m --host 10.20.0.50 --port 6514 --transport tls
+replicant connect --host 10.20.0.50 --port 6514 --transport tls --tls-cafile /path/to/ca.pem --save lab-tls --test
+replicant run REP-007 --profile lab-tls --intensity high --duration 8m --anchor now
 ```
 
 A TCP or TLS collector that drops the connection mid-run is reconnected up to three times (after 0.5s, 1s, 2s) and the record whose send failed is sent again; the manifest's `send_stats.reconnects` and `send_stats.resent` count this. TCP has no application acknowledgement, so records already buffered in the kernel when the collector closed can still be lost without an error. Only the collector's own count confirms delivery.
@@ -342,7 +347,9 @@ Each technique produces a statistically shaped stream rather than flat constants
 Every technique has a packaged validation contract. Tier 0 checks the
 deterministic plan without I/O. Tier 1 sends the same plan through the real UDP
 or TCP emitter to a loopback receiver, reads the records back, and checks exact
-run-tagged counts plus required selected-profile fields.
+run-tagged payloads, including repeated records, plus required fields for each
+event family. Check `control_present` and `control_separated` separately. A
+`not_run` comparison means the intended distinction remains unmeasured.
 
 ```bash
 replicant validate show REP-001
@@ -351,13 +358,12 @@ replicant validate REP-001 --tier ingest --transport udp
 replicant replay manifests/evidence/RUN-.../
 ```
 
-Tier 0 does not prove collector receipt or a detection alert. Tier 1 proves
-delivery and parseability on the observed local receiver path only; it does not
-prove that any SIEM rule fired. Each run writes a bounded eight-file evidence
-directory and a web-downloadable ZIP. Telemetry above 10,000 records uses an
-explicit deterministic sample with original and sample counts. Replay verifies
-the canonical plan digest from the stored seed, parameters, anchor, technique,
-vendor, controls, and version.
+These checks establish plan properties and local receipt only. Each validation
+writes an eight-file evidence directory and ZIP. Above 10,000 records, telemetry
+is sampled after checking the full stream. Replay compares the regenerated plan
+and checks the seven files listed in the recipe separately. CLI packs default to
+`manifests/evidence`. Web packs live in `manifests/web-evidence`, with the latest
+20 completed web packs retained by default. Existing mixed archives remain on disk.
 
 See the [offline validation contract and evidence reference](docs/offline-detection-validation.md).
 
@@ -544,12 +550,9 @@ The Scenario Engine does no I/O and is seeded, so the same seed plus technique p
 
 Read this before pointing Replicant at a SIEM for the first time.
 
-That fixed anchor is what makes runs byte-identical, and it is also a trap on a live send. The syslog header is stamped at send time, while the CEF `eventtime` stays at the anchor, so the two disagree by however long ago the anchor is. Whether it matters depends on your SIEM:
+Live collector sends default to the current time. File-only and offline runs keep the configured fixed anchor for reproducibility. Use an explicit epoch or ISO timestamp for historical replay. A SIEM that uses event time can exclude historical records from recent-window rules even when it received every record.
 
-- **Keys on receipt time:** the run looks normal, rules fire.
-- **Keys on the parsed event time:** the events land outside every recent-window rule and **nothing fires**, which looks exactly like a broken detection.
-
-Use `--anchor` to emit at the current time:
+To make current event time explicit, use `--anchor now`.
 
 ```bash
 replicant run REP-001 --anchor now --host 10.20.0.50 --port 514
@@ -575,7 +578,7 @@ replicant run REP-001 --anchor now --pace burst --host 10.20.0.50  # all at once
 - **`plan`** reproduces the plan's own gaps. Event time equals send time throughout, and nothing is future-dated. This is the default whenever events go to a collector.
 - **`burst`** is the old behaviour: as fast as `--rate` allows, plan timeline ignored. The default for `--to-file`, where the wall clock means nothing.
 - Events that share one second of event time (`eventtime` is integer seconds) are spread evenly across that second rather than sent back to back, so a dense second arrives as a stream. Each still leaves inside its own second. With `--pace burst --anchor now`, events stamped more than 60 seconds ahead of their send time produce a warning on stderr and a manifest `notes` entry.
-- **`--speed N`** compresses the timeline **including the event times**, so the payload never claims a spread it did not deliver. The tradeoff is real and worth stating: compression preserves *relative* timing and changes *absolute* intervals, so a rule keyed on five minute gaps will not match a run compressed 60x. Use real time to validate a rule, a compressed run for a smoke test.
+- **`--speed N`** compresses both timestamps and pacing. Whole-second rounding can change the variation between gaps. REP-001 records the compressed gap coefficient of variation in the manifest. Use original cadence for rule testing and compression for transport checks.
 
 `--rate` is separate from pacing. It can lower the configured events-per-second flood guard for one run, but it cannot raise that collector-protection ceiling. The effective rate acts as a floor on how close two sends can ever be under either pace. Pacing sets the shape; rate sets the ceiling.
 
@@ -630,26 +633,11 @@ The loopback transport test stands up an in-process UDP, TCP, and TLS receiver, 
 
 ## Roadmap
 
-- **Phase 1 (complete):** end-to-end pipeline plus three techniques (REP-001, REP-002, REP-004), FortiGate profile, UDP and TCP syslog, headless CLI, and the Rich menu.
-- **Phase 1.5 (complete):** web UI and an embedded terminal over the same Orchestrator.
-- **Phase 2 (complete):** all eleven techniques implemented (REP-001 through REP-011), the off-hours (00:00-06:00) start pinning used by REP-005, TLS syslog transport, and a warm-up baseline for REP-008 whose boundary is recorded in the run manifest.
-- **Phase 3 (complete):** multi-vendor. Palo Alto (PAN-OS) and Check Point (Log Exporter) profiles join FortiGate, each with an `[Unverified]` reference doc and byte-for-byte golden lines. Select the vendor with `--vendor {fortigate,paloalto,checkpoint}`, in the Rich menu (`[v]`), or in the web UI; one technique catalog and one scenario engine drive every vendor, only the serialization differs.
-- **Phase 4 (complete):** ATT&CK scenario composition. Curated scenarios compose the existing techniques into one deterministic, multi-stage CEF timeline with a shared synthetic through-line, plus an advisory coverage document that maps the chain to ATT&CK tactics and flags gaps. Any AI assistance stays advisory while a human authors the detection design. Driven from `replicant scenario` (list/show/run) and the Rich menu `[a]`.
-- **Catalog expansion (complete):** the catalog grew from 11 techniques to 24 in v0.2.0, then to 26 after the 2026-09-08 all-round research review. The latest additions cover a distributed credential spray and role-aware IPS-to-egress correlation. The same pass strengthened beacon, DNS and IPS negative controls and added phase-aware DNS behavior.
-- **Web UI access and navigation (complete):** the UI serves on a fixed port and can bind an address the rest of the segment can reach, with a persistent token, an httpOnly session cookie, a Host allowlist that follows the bind address, and the embedded terminal off by default once the bind is not loopback. The left rail is grouped by ATT&CK tactic with a filter box and log-type toggles, a Docs tab renders the vendor CEF references in the browser, and the event-time anchor is a visible control in the run form.
-- **Light theme and responsive layout (complete, light theme since removed):** the web UI briefly shipped a measured light palette alongside the dark one; the Factory redesign below made the UI dark-only and removed it. The responsive half survives: below 1024px the fixed-viewport shell becomes an ordinary scrolling page and the left rail becomes a disclosure panel; wide content such as CEF samples and the reference tables scrolls inside its own container rather than pushing the page sideways.
-- **Silver-and-red workspace (complete):** persistent navigation, a three-step run form, separate technique library and collector view, plan and CEF previews, readable silver text, saturated red selections, and retained drafts and run evidence. Design contract: `docs/webui-silver-red-design.md`.
-- **Operations console revision (complete):** handling banners, a top command bar with live status cells, the ATT&CK Coverage board in place of the technique list, and the Wire view (event list, CEF dissection, byte view) in place of the plain event stream. Same palette roles, darker canvas, hairline layout. Recorded as the 2026-10-19 revision in `docs/webui-silver-red-design.md`.
-- **Factory redesign (complete, superseded):** the previous web UI visual system was the archived dark-era Factory design, "terminal war room at midnight": Geist and JetBrains Mono (both OFL, self-hosted with their licenses), the #101010/#ee6018 palette on a single dark theme, weight 400 everywhere, no gradients or shadows, chromatic color reserved for live data, and the run panel rebuilt as a dashboard frame with an instrumented sparkline. Design contract: `docs/webui-factory-design.md`.
-- **Roadmap 2026-09 executed (v0.10.0):** the five-persona roadmap in [`docs/roadmap-2026-09.md`](docs/roadmap-2026-09.md) shipped its 13 buildable items, including the per-technique validation-transferability property, the per-run analyst validation card, the statistical fidelity suite (narrow at first; one measured claim per catalog entry since 2026-10-19), two structural false-positive foils, a CLI-first container image, the first reference detection spec, and the destination-conditional synthetic marker. The three remaining items are gated on the lab test below.
-- **Offline detection-validation track (complete):** all 31 techniques have
-  packaged contracts; Tier 0 evaluates deterministic plans; Tier 1 observes the
-  real UDP/TCP emitter on loopback; bounded evidence packs and deterministic
-  replay are available from CLI and web. These tiers do not replace the live
-  LogRhythm gate.
-- **Next (hard launch gate):** the first observed rule fire in LogRhythm. Delivery to a real SIEM was observed on 2026-08-03 (Replicant CEF landed in the lab LogRhythm from the sensor VM, arriving as an unidentified log source until a parsing rule exists); every timing claim above is still loopback-only, and the headline "exercises the matching detection" has never been observed end to end. Until the first observed rule fire, the honest posture is "generates vendor-accurate CEF, detection-unverified." Nothing that adds surface ships before the pipe is proven. Decision record: [`docs/roadmap-2026-09.md`](docs/roadmap-2026-09.md).
-- **Community ask:** the Palo Alto and Check Point profiles stay beta until their `[Unverified]` references are confirmed against a live appliance. FortiGate's golden lines are `[Constructed]` from vendor documentation rather than captured, so a live FortiOS capture is welcome there too; clearing any of the three needs real hardware, so it is an open contribution path for anyone who runs those platforms.
-- **Direction (not shipped):** detection-as-code teams live in CI, and a check that fails a build when a firewall detection stops firing is a category none of Atomic Red Team, CALDERA, Attack Range, or flightsim occupy. The intended framing is "unit tests for your firewall detections": Replicant emits the telemetry, an offline detection-regression check asserts the rule still fires, and a GitHub Action gates the build. The check and the Action are planned, not built, and their claim is scoped to **offline** regression against a local pipeline; neither implies production SIEM assurance, which stays behind the lab-test gate above.
+The next milestone is a paired [REP-001 lab test](tasks/lab-test-runbook.md) against an owner-approved LogRhythm rule. Record the source type, parser and rule revisions, event-time mapping, received counts, positive alert, alert latency and a completed benign observation window. Missing evidence stays inconclusive.
+
+The longer-term goal is repeatable regression testing of owner-supplied detections with versioned evidence. The current CLI exposes plan and loopback ingestion checks only. See the [decision record](docs/roadmap-2026-09.md) and [release history](CHANGELOG.md).
+
+The Palo Alto and Check Point profiles remain beta. Verification of all three vendors requires real device captures. FortiGate golden lines were constructed from documentation.
 
 ## Prior art and positioning
 

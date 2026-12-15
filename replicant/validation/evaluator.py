@@ -17,14 +17,16 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
+from itertools import groupby, zip_longest
 from typing import Any
 
 from replicant.core.models import EventRecord
 from replicant.scenario.engine import ScenarioPlan
 from replicant.validation.contract import MeasurementAxis, ValidationContract
-from replicant.validation.sources.base import Alert, Observation
+from replicant.validation.receipt import Receipt
+from replicant.validation.sources.base import Alert, DetectionScope
 from replicant.validation.verdict import (
     DimensionStatus,
     ValidationCheck,
@@ -32,7 +34,7 @@ from replicant.validation.verdict import (
     Verdict,
 )
 
-PLAN_PROVES = "Tier 0 proves that the deterministic generated plan satisfies its contract."
+PLAN_PROVES = "Tier 0 passed the measured plan checks. Unmeasured controls remain NOT RUN."
 PLAN_LIMIT = "Tier 0 does not prove that any event reached a collector or that any detection fired."
 INGEST_PROVES = "Tier 1 proves delivery and parseability on this observed receiver path."
 INGEST_LIMIT = "Tier 1 does not prove that any SIEM rule fired."
@@ -107,7 +109,29 @@ def _axis_check(
     params: dict[str, Any],
 ) -> ValidationCheck:
     groups = _groups(positive, axis.group_by)
-    threshold = float(params[axis.parameter]) * axis.scale if axis.parameter else None
+    parameter = params.get(axis.parameter) if axis.parameter else None
+    # Presets with a sampled range promise at least the lower bound.
+    if isinstance(parameter, list):
+        parameter = parameter[0]
+    threshold = float(parameter) * axis.scale if parameter is not None else None
+    if axis.metric == "nxdomain_ratio":
+        per_epoch = int(params["domains_per_epoch"])
+        epochs = int(params["epochs"])
+        expected_nx = int(per_epoch * float(params["nx_ratio"]))
+        buckets = [positive[i : i + per_epoch] for i in range(0, len(positive), per_epoch)]
+        nx = [sum(event.extra.get("rcode") == "NXDOMAIN" for event in group) for group in buckets]
+        valid = (
+            len(positive) == per_epoch * epochs
+            and nx == [expected_nx] * epochs
+            and all(e.extra.get("rcode") in {"NXDOMAIN", "NOERROR"} for e in positive)
+        )
+        return _check(
+            f"axis:{axis.id}",
+            valid,
+            f"{expected_nx}/{per_epoch} NXDOMAIN in each of {epochs} epochs",
+            f"NXDOMAIN counts {nx}",
+            axis.description,
+        )
     if axis.metric == "event_count":
         observed = max((len(group) for group in groups), default=0)
         passed = observed > 0 and (threshold is None or observed >= threshold)
@@ -121,7 +145,7 @@ def _axis_check(
     if axis.metric == "distinct":
         assert axis.field is not None
         observed_distinct = max(
-            (len({_value(event, axis.field) for event in group}) for group in groups),
+            (len({_value(event, axis.field) for event in group} - {None, ""}) for group in groups),
             default=0,
         )
         passed = observed_distinct > 0 and (threshold is None or observed_distinct >= threshold)
@@ -211,6 +235,144 @@ def _axis_check(
         f"positive CV <= {maximum:.3f}",
         f"positive CV={observed_cv:.3f}{negative_note}",
         axis.description,
+    )
+
+
+def _window_check(
+    contract: ValidationContract, events: list[EventRecord], params: dict[str, Any]
+) -> ValidationCheck | None:
+    """Enforce full-stream windows only where the preset declares a single interval."""
+
+    window = contract.observation_window
+    seconds = window.fixed_seconds
+    for name, scale in (
+        ("window_s", 1),
+        ("window_min", 60),
+        ("duration_min", 60),
+        ("duration_h", 3600),
+        ("session_min", 60),
+    ):
+        if name in window.parameters:
+            seconds = int(params[name]) * scale
+            break
+    if not seconds or not events or contract.technique_id == "REP-046":
+        return None  # The latter includes history before the evaluation interval.
+    groups = _groups(events, ["externalId"]) if "session_min" in window.parameters else [events]
+    span = max(
+        max(e.eventtime for e in group) - min(e.eventtime for e in group) for group in groups
+    )
+    return _check(
+        "observation-window",
+        span <= seconds,
+        f"<= {seconds} seconds",
+        f"{span} seconds",
+        window.description,
+    )
+
+
+def _same_controls(positive: list[EventRecord], negative: list[EventRecord]) -> bool:
+    """Ignore control labels and the order of records tied at one timestamp."""
+
+    if len(positive) != len(negative):
+        return False
+
+    def signatures(events: list[EventRecord]) -> Iterable[tuple[int, Counter[str]]]:
+        for timestamp, rows in groupby(events, key=lambda event: event.eventtime):
+            yield timestamp, Counter(event.model_dump_json(exclude={"control"}) for event in rows)
+
+    return all(p == n for p, n in zip_longest(signatures(positive), signatures(negative)))
+
+
+def _separation(
+    contract: ValidationContract,
+    positive: list[EventRecord],
+    negative: list[EventRecord],
+    params: dict[str, Any],
+    axes: list[ValidationCheck],
+) -> ValidationCheck:
+    """Only credit a discriminator we actually measured. Unequal streams alone prove little."""
+
+    def check(ok: bool, expected: str, observed: str) -> ValidationCheck:
+        return _check("control-separated", ok, expected, observed, contract.negative_control.reason)
+
+    if positive and negative:
+        if _same_controls(positive, negative):
+            return check(False, "distinct controls", "identical records after removing labels")
+        tid = contract.technique_id
+        axis = contract.measurable_axes[0]
+        if tid == "REP-001":
+            return check(axes[0].status == "pass", "higher benign gap CV", axes[0].observed)
+        if tid in {"REP-002", "REP-003", "REP-004", "REP-010"}:
+            other = _axis_check(axis, negative, [], params)
+            return check(
+                axes[0].status == "pass" and other.status == "fail",
+                f"benign stream below {axis.id} threshold",
+                f"positive {axes[0].observed}, benign {other.observed}",
+            )
+        if tid == "REP-015":
+            unique = [len({e.extra.get("qname") for e in group}) for group in (positive, negative)]
+            return check(
+                unique[0] > unique[1],
+                "lower benign DNS cardinality",
+                f"positive {unique[0]}, benign {unique[1]}",
+            )
+        if tid == "REP-016":
+            ratio = sum(e.extra.get("rcode") == "NXDOMAIN" for e in negative) / len(negative)
+            return check(
+                axes[0].status == "pass"
+                and 0.02 <= ratio <= 0.08
+                and all(e.extra.get("rcode") in {"NXDOMAIN", "NOERROR"} for e in negative),
+                "benign NXDOMAIN fraction 0.02 to 0.08",
+                f"{ratio:.3f}",
+            )
+        if tid == "REP-009":
+            spans = [
+                max(e.eventtime for e in group) - min(e.eventtime for e in group)
+                for group in (positive, negative)
+            ]
+            return check(
+                len(positive) == len(negative)
+                and spans[0]
+                <= params["window_min"] * 60
+                < spans[1]
+                <= params["baseline_window_min"] * 60,
+                "same volume over a longer baseline",
+                f"positive {spans[0]}s, benign {spans[1]}s",
+            )
+        if tid in {"REP-007", "REP-030"}:
+            successes = {(e.src, e.duser): e.eventtime for e in negative if e.action == "tunnel-up"}
+            failures = [e for e in negative if e.action == "ssl-login-fail"]
+            corrected = sum(successes.get((e.src, e.duser), -1) > e.eventtime for e in failures)
+            positive_failures = sum(e.action == "ssl-login-fail" for e in positive)
+            return check(
+                bool(successes)
+                and corrected == len(failures)
+                and positive_failures / len(positive) > len(failures) / len(negative),
+                "lower benign failure rate with successful recovery",
+                f"{corrected}/{len(failures)} benign failures followed by success",
+            )
+        if tid == "REP-053":
+            low, high = params["amplification"]
+
+            def within(group: list[EventRecord], lo: float, hi: float) -> bool:
+                return all(
+                    e.out_bytes
+                    and e.in_bytes
+                    and lo - 0.02 <= e.in_bytes / e.out_bytes <= hi + 0.02
+                    for e in group
+                )
+
+            return check(
+                within(positive, low, high) and within(negative, 0.8, 1.25),
+                "preset amplification and symmetric benign replies",
+                f"{len(positive)} positive and {len(negative)} benign ratios",
+            )
+    return ValidationCheck(
+        id="control-separated",
+        status="not_run",
+        expected=", ".join(contract.negative_control.separable_by),
+        observed="discriminator unmeasured",
+        detail="Missing stream or no runtime test for the declared discriminator.",
     )
 
 
@@ -313,10 +475,43 @@ def evaluate_plan(
                 detail=contract.negative_control.reason,
             )
         )
-    checks.extend(
+    if contract.technique_id == "REP-020":
+        n = int(plan.effective_params["baseline_domains"])
+        count = int(plan.effective_params["novel_domains"])
+        history = {e.extra.get("qname") for e in positive[:n]}
+        evaluation = positive[n:]
+        novel = {e.extra.get("qname") for e in evaluation} - history
+        pairs = _groups(evaluation, ["src", "rt"])
+        checks.append(
+            _check(
+                "first-contact",
+                len(history) == n
+                and None not in history | novel
+                and len(novel) == count
+                and len(pairs) == count
+                and all(
+                    len(pair) == 2 and sum(e.extra.get("qname") in history for e in pair) == 1
+                    for pair in pairs
+                ),
+                f"{count} novel FQDNs paired with known names by source and time",
+                f"{len(novel)} new FQDNs in {len(pairs)} groups",
+                "A time cutoff cannot distinguish the matched observations.",
+            )
+        )
+    window = _window_check(contract, positive, plan.effective_params)
+    if window:
+        checks.append(window)
+    axes = [
         _axis_check(axis, positive, negative, plan.effective_params)
         for axis in contract.measurable_axes
-    )
+    ]
+    checks.extend(axes)
+    separation: DimensionStatus = "not_run"
+    if contract.negative_control.mode == "standalone":
+        comparison = _separation(contract, positive, negative, plan.effective_params, axes)
+        checks.append(comparison)
+        if comparison.status != "not_run":
+            separation = "pass" if comparison.status == "pass" else "fail_contract"
     verdict = _plan_verdict(checks)
     plan_status: DimensionStatus = (
         "pass"
@@ -336,50 +531,51 @@ def evaluate_plan(
             "plan": plan_status,
             "delivery": "not_run",
             "detection": "not_run",
-            "negative_control": negative_status,
+            "control_present": negative_status,
+            "control_separated": separation,
+            "negative_control": negative_status if negative_status != "pass" else separation,
         },
         checks=checks,
-        proves=PLAN_PROVES,
+        proves=PLAN_PROVES if verdict == Verdict.PASS else "The plan failed validation.",
         does_not_prove=PLAN_LIMIT,
         limitations=contract.limitations,
     )
 
 
-def evaluate_ingest(
-    plan_result: ValidationResult,
-    observation: Observation,
-    required_fields: Iterable[str],
-) -> ValidationResult:
-    """Compare an observation with a previously evaluated plan."""
+def evaluate_ingest(plan_result: ValidationResult, receipt: Receipt) -> ValidationResult:
+    """Decide delivery independently of the plan and of any detector."""
 
     expected = plan_result.expected_events
-    observed = len(observation.records)
-    required = sorted(set(required_fields))
-    absent = [
-        field
-        for field in required
-        if not any(field in record and record[field] != "" for record in observation.records)
+    observed = receipt.observed
+    missing = expected - receipt.matched
+    delivery = [
+        _check(
+            "ingest-count",
+            observed == expected and receipt.run_id == plan_result.run_id,
+            f"{expected} records",
+            f"{observed} records",
+            "Run identity and received record count must match the plan.",
+        ),
+        _check(
+            "ingest-payloads",
+            missing == receipt.duplicates == receipt.unexpected == 0,
+            "each rendered CEF payload received exactly as often as sent",
+            f"matched={receipt.matched}, missing={missing}, duplicates={receipt.duplicates}, "
+            f"unexpected={receipt.unexpected}, reordered={receipt.reordered}",
+            "Reordering is informational. Extra copies cannot replace missing payloads.",
+        ),
+        _check(
+            "ingest-fields",
+            receipt.invalid == 0 and receipt.unexpected == 0 and receipt.matched > 0,
+            "valid timestamp and mapped signal fields for identified payloads",
+            f"checked={receipt.matched}, unidentified={receipt.unexpected}, "
+            f"invalid={receipt.invalid} "
+            + ", ".join(f"{key}={count}" for key, count in sorted(receipt.errors.items())),
+            "Field requirements are specific to the matched event family and profile.",
+        ),
     ]
-    checks = list(plan_result.checks)
-    checks.extend(
-        [
-            _check(
-                "ingest-count",
-                observed == expected,
-                f"{expected} records",
-                f"{observed} records",
-                "Expected and observed run-tagged record counts must match exactly.",
-            ),
-            _check(
-                "ingest-fields",
-                not absent,
-                "all selected-profile signal fields parse",
-                "none missing" if not absent else f"missing {', '.join(absent)}",
-                "Required native signal fields must be present in the observed records.",
-            ),
-        ]
-    )
-    delivery_failed = observed != expected or bool(absent)
+    checks = [*plan_result.checks, *delivery]
+    delivery_failed = any(check.status == "fail" for check in delivery)
     verdict: Verdict
     if plan_result.verdict != Verdict.PASS:
         # A plan that already failed keeps its own named failure; delivery of a
@@ -398,41 +594,88 @@ def evaluate_ingest(
             "observed_events": observed,
             "dimensions": dimensions,
             "checks": checks,
-            "proves": INGEST_PROVES,
+            "proves": (
+                "Complete delivery and parseability were not established."
+                if delivery_failed
+                else INGEST_PROVES
+            ),
             "does_not_prove": INGEST_LIMIT,
         }
     )
 
 
 def evaluate_detection(
-    ingest_result: ValidationResult, alerts: Sequence[Alert]
+    ingest_result: ValidationResult, alerts: Sequence[Alert], *, scope: DetectionScope | None = None
 ) -> ValidationResult:
-    """Generic Tier 2 truth table, independent of any unimplemented SIEM adapter."""
+    """Evaluate a complete, scoped fixture only. No CLI or web adapter is enabled."""
 
-    if ingest_result.verdict != Verdict.PASS:
-        return ingest_result.model_copy(update={"tier": "detect"})
-    verdict = Verdict.PASS if alerts else Verdict.FAIL_NO_ALERT
     dimensions = dict(ingest_result.dimensions)
-    dimensions["detection"] = "pass" if alerts else "fail_no_alert"
-    return ingest_result.model_copy(
+    dimensions["detection"] = "inconclusive"
+    result = ingest_result.model_copy(
         update={
             "tier": "detect",
-            "verdict": verdict,
+            "verdict": Verdict.INCONCLUSIVE,
             "dimensions": dimensions,
+            "proves": "No complete, correlated detection observation was established.",
+            "does_not_prove": "This observation cannot establish rule performance elsewhere.",
+        }
+    )
+    if ingest_result.verdict != Verdict.PASS:
+        dimensions["detection"] = "not_run"
+        return result.model_copy(update={"verdict": ingest_result.verdict})
+    if (
+        ingest_result.tier != "ingest"
+        or dimensions.get("delivery") != "pass"
+        or dimensions.get("plan") != "pass"
+        or scope is None
+        or scope.run_id != ingest_result.run_id
+        or not scope.complete
+        or scope.observed_through < scope.window[1]
+    ):
+        return result
+
+    def correlated(alert: Alert) -> bool:
+        return (
+            alert.source == scope.source
+            and alert.run_id == scope.run_id
+            and alert.rule_id == scope.rule_id
+            and alert.rule_version == scope.rule_version
+            and alert.eventtime is not None
+            and scope.window[0] <= alert.eventtime <= scope.window[1]
+        )
+
+    relevant = [alert for alert in alerts if correlated(alert)]
+    if alerts and not relevant:
+        return result  # Stale or unrelated export, not a completed empty query.
+    positive = [a for a in relevant if scope.positive.items() <= a.fields.items()]
+    benign = [a for a in relevant if scope.benign.items() <= a.fields.items()]
+    if len(positive) + len(benign) != len(relevant):
+        return result
+    verdict = (
+        Verdict.FAIL_CONTRACT if benign else Verdict.PASS if positive else Verdict.FAIL_NO_ALERT
+    )
+    dimensions["detection"] = "fail_contract" if benign else "pass" if positive else "fail_no_alert"
+    return result.model_copy(
+        update={
+            "verdict": verdict,
             "checks": [
                 *ingest_result.checks,
                 _check(
                     "detection-alert",
-                    bool(alerts),
-                    "at least one observed alert",
-                    f"{len(alerts)} alerts",
-                    "No alert is a detection failure only after ingestion passed.",
+                    bool(positive),
+                    "at least one positive match",
+                    str(len(positive)),
+                    f"{scope.source} {scope.rule_id} {scope.rule_version}",
+                ),
+                _check(
+                    "benign-alert",
+                    not benign,
+                    "no benign match",
+                    str(len(benign)),
+                    "A matching benign alert fails specificity.",
                 ),
             ],
-            "proves": "Tier 2 proves an observed configured detection produced an alert.",
-            "does_not_prove": (
-                "Tier 2 does not prove exploit success, compromise, or performance outside the "
-                "observed configuration."
-            ),
+            "proves": f"Completed fixture window with {len(positive)} positive and "
+            f"{len(benign)} benign matches.",
         }
     )

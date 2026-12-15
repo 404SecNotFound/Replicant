@@ -43,7 +43,9 @@ terminal replacement failed.
 | `planned_event_count` | Number of records in the completed plan before output begins. |
 | `event_count` | Individual-run CEF records rendered so far. |
 | `total_event_count` | Scenario-run CEF records rendered so far. |
-| `controls` | Scenario manifests only (added 2026-10-07; older scenario manifests read as `positive`): which streams the stages contributed, `positive`, `both` or `negative`. Individual-run manifests record the same choice under `params.controls`. |
+| `controls` | Top-level selected stream for individual and scenario runs. Older individual records have unknown selection. Older scenarios default to `positive`. |
+| `planned_control_counts` | Individual runs record planned `positive` and `negative` counts before output. Older records have unknown counts. |
+| `emitted_control_counts` | Rendered counts by control at the last durable checkpoint or finalization. Their sum equals `event_count`. Collector receipt requires separate evidence. |
 | `negative_event_count` | Scenario manifests only: benign foil events composed onto the timeline. Counted in `planned_event_count`, never in any stage's `event_count`. |
 | `partial` | `true` exactly when the rendered count is below `planned_event_count`. |
 | `send_stats` | Socket statistics for an individual or scenario run, or `null` when there was no collector. |
@@ -149,7 +151,8 @@ is not.
 
 Tier 0 and Tier 1 validation runs use the same individual-run manifest lifecycle.
 The manifest remains execution evidence only. Validation then writes a separate
-bounded directory under `evidence/<run-id>/` containing the resolved contract,
+bounded directory under `evidence/<run-id>/` for CLI defaults or
+`web-evidence/<run-id>/` for web validation. Each directory contains the resolved contract,
 validation result, observed telemetry sample, derived renderer mapping, report,
 and replay recipe.
 

@@ -158,3 +158,68 @@ def test_the_card_carries_a_parser_only_transferability_note(tmp_path: Path) -> 
     text = result.card_path.read_text(encoding="utf-8")  # type: ignore[union-attr]
     assert "parser-only" in text
     assert "GeoIP" in text  # from REP-011's transferability_note
+
+
+def test_controls_and_counts_follow_rendered_stream(tmp_path: Path) -> None:
+    for control in ("positive", "negative", "both"):
+        orch = Orchestrator(CATALOG, Settings(manifest_dir=str(tmp_path)))
+        result = orch.run(
+            RunRequest(
+                technique_id="REP-001",
+                no_send=True,
+                intensity="medium",
+                duration="15m",
+                controls=control,
+            )
+        )
+        manifest = result.manifest
+        assert manifest.controls == control
+        counts = {
+            key: sum(e.control == key for e in result.plan.events)
+            for key in ("positive", "negative")
+        }
+        assert manifest.planned_control_counts == manifest.emitted_control_counts == counts
+        card = result.card_path.read_text()
+        window = next(line for line in card.splitlines() if "Emitted window" in line)
+        assert f"{sum(counts.values())} events" in window
+        assert f"Destination port(s): {result.plan.events[0].dpt}" in card
+        if control == "negative":
+            assert "Benign control only" in card
+
+
+def test_stop_reports_only_controls_rendered_so_far(tmp_path: Path) -> None:
+    orch = Orchestrator(CATALOG, Settings(manifest_dir=str(tmp_path)))
+    seen = []
+
+    def stop_after_three(line, event):
+        seen.append(event.control)
+        if len(seen) == 3:
+            orch.stop()
+
+    run = orch.run(RunRequest(technique_id="REP-001", no_send=True), on_event=stop_after_three)
+    assert run.stopped and run.event_count == 3
+    assert run.manifest.emitted_control_counts == {
+        key: seen.count(key) for key in ("positive", "negative")
+    }
+    assert sum(run.manifest.planned_control_counts.values()) > 3
+
+
+def test_compressed_pilot_reports_post_rounding_cadence(tmp_path: Path) -> None:
+    from statistics import fmean, pstdev
+
+    from replicant.core.pacing import compress_timeline
+
+    orch = Orchestrator(CATALOG, Settings(manifest_dir=str(tmp_path)))
+    run = orch.run(
+        RunRequest(
+            technique_id="REP-001",
+            intensity="medium",
+            no_send=True,
+            controls="positive",
+            speed=60,
+            pace="plan",
+        )
+    )
+    times = [e.eventtime for e in compress_timeline(run.plan.events, 60)]
+    gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+    assert any(f"gap CV {pstdev(gaps) / fmean(gaps):.3f}" in note for note in run.manifest.notes)

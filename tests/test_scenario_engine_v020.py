@@ -540,8 +540,7 @@ def test_rep019_total_probes_is_the_emitted_positive_count(intensity: str) -> No
 
 
 def _rep020_split(intensity: str = "low", seed: int = 1337):
-    """(baseline, novel) events. Novel names share the baseline's parent pool,
-    so they are the events after the baseline_domains count, not a suffix."""
+    """Split learning and mixed evaluation windows."""
     plan = _plan("REP-020", intensity, seed)
     baseline_count = int(CATALOG.by_id("REP-020").params[intensity]["baseline_domains"])
     return plan.events[:baseline_count], plan.events[baseline_count:]
@@ -552,7 +551,8 @@ def test_rep020_novel_domains_follow_the_baseline() -> None:
     assert novel and baseline
     assert min(e.eventtime for e in novel) > max(e.eventtime for e in baseline)
     known = {str(e.extra["qname"]) for e in baseline}
-    assert not known & {str(e.extra["qname"]) for e in novel}
+    assert known & {str(e.extra["qname"]) for e in novel}
+    assert {str(e.extra["qname"]) for e in novel} - known
 
 
 def test_rep020_novel_domains_cannot_resolve() -> None:

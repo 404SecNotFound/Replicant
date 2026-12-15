@@ -74,4 +74,4 @@ catalog and from measured plans, and each carries a `Status` row saying so. They
 are drafts for the owner to rewrite or sign, not the human-authored references
 this README describes, until the `Status` row says otherwise. Each states its
 judgment calls and what the technique cannot yet exercise. The REP-020 draft
-records that the technique cannot be cleanly run in a lab today.
+uses paired known and novel FQDNs. Registration age remains outside the test.

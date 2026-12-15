@@ -26,6 +26,7 @@ refused.
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from pydantic import ValidationError
@@ -290,8 +291,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--anchor",
         metavar="WHEN",
         help="event-time anchor: 'now', an epoch, or an ISO-8601 timestamp. "
-        "Defaults to a fixed anchor so identical seeds give byte-identical output; "
-        "pass 'now' when sending to a SIEM that keys on event time",
+        "Live sends default to now. Offline runs use the configured fixed anchor.",
     )
     run.add_argument("--to-file", metavar="PATH", help="mirror CEF payloads to a file")
     run.add_argument("--no-send", action="store_true", help="do not send to a collector")
@@ -375,6 +375,7 @@ def build_parser() -> argparse.ArgumentParser:
         default="udp",
         help="local Tier 1 receiver transport: udp or tcp",
     )
+    validate.add_argument("--json", action="store_true", help="print machine-readable JSON")
     validate.add_argument("--evidence-dir", metavar="PATH", help="evidence output root")
     validate.add_argument("--vendor", choices=list(VENDORS), help="vendor profile")
 
@@ -554,6 +555,8 @@ def cmd_run(
         return 1
 
     anchor = settings.anchor_epoch
+    if not args.anchor and collector is not None and not args.no_send:
+        anchor = parse_anchor("now")
     if getattr(args, "anchor", None):
         try:
             anchor = parse_anchor(args.anchor)
@@ -685,6 +688,8 @@ def cmd_scenario(
     if not ok:
         return 1
     anchor = settings.anchor_epoch
+    if not args.anchor and collector is not None and not args.no_send:
+        anchor = parse_anchor("now")
     if getattr(args, "anchor", None):
         try:
             anchor = parse_anchor(args.anchor)
@@ -782,7 +787,10 @@ def cmd_validate(
         _fail(f"[red]validation configuration error[/red]: {exc}")
         return 3
     if args.target == "show":
-        console.print(yaml.safe_dump(contract.model_dump(mode="json"), sort_keys=False))
+        if args.json:
+            print(contract.model_dump_json())
+        else:
+            console.print(yaml.safe_dump(contract.model_dump(mode="json"), sort_keys=False))
         return 0
     if args.tier not in {"plan", "ingest"}:
         _fail("[red]validation usage error[/red]: --tier must be plan or ingest")
@@ -813,13 +821,21 @@ def cmd_validate(
         _fail(f"[red]validation configuration error[/red]: {exc}")
         return 3
 
+    if args.json:
+        print(result.model_dump_json())
+        return exit_code(result)
+
     color = "green" if result.verdict.value == "pass" else "yellow"
     console.print(
         f"[{color}]{result.verdict.value.upper()}[/{color}]  {result.technique_id}  "
         f"tier={result.tier}  observed={result.observed_events}/{result.expected_events}"
     )
     for dimension, status in result.dimensions.items():
-        console.print(f"  {dimension:<18} {status.upper()}")
+        if dimension != "negative_control":
+            console.print(f"  {dimension:<18} {status.upper()}")
+    for check in result.checks:
+        if check.status == "fail" or check.id == "ingest-payloads":
+            console.print(f"  {check.id} · {escape(check.observed)}")
     console.print(f"proves: {result.proves}")
     console.print(f"does not prove: {result.does_not_prove}")
     if result.evidence_path:
@@ -839,7 +855,7 @@ def cmd_replay(
         return 3
     if result.warning:
         console.print(f"[yellow]warning[/yellow]: {result.warning}")
-    status = "PASS" if result.matches else "FAIL"
+    status = "PLAN PASS" if result.matches else "PLAN FAIL"
     color = "green" if result.matches else "red"
     console.print(
         f"[{color}]{status}[/{color}]  {result.technique_id}  "
@@ -848,12 +864,37 @@ def cmd_replay(
     console.print(f"expected sha256: {result.expected_sha256}")
     console.print(f"observed sha256: {result.observed_sha256}")
     console.print(f"effective parameters: {'MATCH' if result.parameters_match else 'MISMATCH'}")
-    return 0 if result.matches else 1
+    if result.artifacts_match is None:
+        console.print("artifact integrity unknown (legacy recipe)")
+    elif result.artifacts_match:
+        console.print("artifact hashes match")
+    else:
+        console.print(
+            f"[red]changed or missing artifacts[/red] {', '.join(result.changed_artifacts)}"
+        )
+    if result.changed_components:
+        console.print(f"[yellow]changed components[/yellow] {', '.join(result.changed_components)}")
+    elif result.changed_components is not None:
+        console.print("validation component hashes match")
+    return (
+        0
+        if (
+            result.matches and result.artifacts_match is not False and not result.changed_components
+        )
+        else 1
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
-    args = parser.parse_args(argv)
+    arguments = sys.argv[1:] if argv is None else argv
+    validation = arguments[:1] == ["validate"]
+    try:
+        args = parser.parse_args(arguments)
+    except SystemExit as exc:
+        if validation and exc.code == 2:
+            return 3  # reserved for validation usage errors, including argparse
+        raise
     console = Console()
     # WARNING and above from replicant loggers reach the operator on stderr. The
     # off-segment gateway warning used to arrive only via Python's lastResort.
@@ -863,12 +904,12 @@ def main(argv: list[str] | None = None) -> int:
     except (ValidationError, ValueError) as exc:
         detail = _first_error(exc) if isinstance(exc, ValidationError) else str(exc)
         _fail(f"[red]settings refused[/red]: {escape(detail)}")
-        return 1
+        return 3 if validation else 1
     if getattr(args, "vendor", None):
         settings = settings.model_copy(update={"vendor": args.vendor})
     catalog = _load_catalog(settings, console)
     if catalog is None:
-        return 1
+        return 3 if validation else 1
 
     command = args.command or "menu"
     if command == "list":

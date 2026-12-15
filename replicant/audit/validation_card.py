@@ -87,9 +87,13 @@ def build_validation_card(
     """The card text. ``marked`` is whether the run stamped the synthetic marker,
     which decides whether the primary search can key on the run id."""
 
-    srcs = _top([e.src or "" for e in events])
-    dsts = _top([e.dst or "" for e in events])
-    users = _top([e.duser or "" for e in events])
+    positive = [event for event in events if event.control == "positive"]
+    pivot = positive or events
+    focus = "Positive control" if positive else "Benign control" if events else "No records"
+    ports = _top([str(e.dpt) for e in pivot if e.dpt is not None])
+    srcs = _top([e.src or "" for e in pivot])
+    dsts = _top([e.dst or "" for e in pivot])
+    users = _top([e.duser or "" for e in pivot])
     times = [e.eventtime for e in events]
     first = min(times) if times else None
     last = max(times) if times else None
@@ -101,9 +105,16 @@ def build_validation_card(
         f"Run `{manifest.run_id}` | seed {manifest.seed} | intensity {manifest.intensity} "
         f"| vendor {manifest.vendor or 'fortigate'}",
         "",
+        f"Selected controls · {manifest.controls or 'unknown'}",
+        f"Rendered · {len(positive)} positive and {len(events) - len(positive)} benign",
+        "",
         "## What this run is meant to establish",
         "",
-        technique.objective or "(no objective recorded)",
+        (
+            "Benign control only. Check for false positives."
+            if manifest.controls == "negative"
+            else technique.objective or "(no objective recorded)"
+        ),
         "",
         f"Detection: **{technique.ndr_rule}** (use case {technique.ndr_uc})",
         "",
@@ -132,13 +143,16 @@ def build_validation_card(
 
     lines += [
         "",
-        "## Pivot",
+        f"## Pivot · {focus}",
         "",
         f"- Source(s): {', '.join(srcs) or '-'}",
         f"- Destination(s): {', '.join(dsts) or '-'}",
+        f"- Destination port(s): {', '.join(ports) or '-'}",
         f"- User(s): {', '.join(users) or '-'}",
         f"- Correlate on (held constant): {', '.join(technique.cef_fields_held) or '-'}",
         f"- What varies: {', '.join(technique.cef_fields_varied) or '-'}",
+        f"- {focus} window: {_fmt(pivot[0].eventtime if pivot else None)} to "
+        f"{_fmt(pivot[-1].eventtime if pivot else None)}, {len(pivot)} events",
         f"- Emitted window: {_fmt(first)} to {_fmt(last)} ({_span(span)}), {len(events)} events",
         "",
         "  The window above is the event times as emitted (compressed by `--speed` if given). "

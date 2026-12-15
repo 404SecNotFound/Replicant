@@ -206,10 +206,8 @@ class RunHandle:
 class ValidationInProgressError(RuntimeError):
     """A run or validation was requested while a web validation is running.
 
-    Validation builds the full plan and holds every rendered line in memory,
-    about 830 MB for REP-004 at high intensity. It shares the host with runs, so
-    the two are admitted one at a time: peak memory is then the larger of the
-    two rather than their sum.
+    Validation builds the full plan. Admit one validation or one run at a
+    time so the two large allocations cannot overlap.
     """
 
     def __init__(self) -> None:
@@ -483,12 +481,8 @@ class RunManager:
     ) -> RunHandle:
         """Start a run. ``total`` and ``plan`` skip work the caller has already done.
 
-        Building the plan is pure CPU but not free: REP-004 at high intensity is
-        180,000 events and about 1.6 seconds. The endpoint previews the run to
-        price its pacing before starting it, so it passes both the count and the
-        plan it built, and the worker emits that plan instead of building it
-        again. A start without them builds once for the count and once in the
-        worker, as before.
+        The endpoint prices pacing before starting and passes the plan to
+        the worker. Reusing it avoids a second large allocation.
         """
 
         effective_settings = settings if settings is not None else self.settings

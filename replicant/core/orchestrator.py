@@ -244,6 +244,20 @@ class _ManifestCheckpoint:
     planned_count: int
     count: int = 0
     last_write: float = 0.0
+    control_events: Sequence[EventRecord] | None = None
+
+    def _progress(self) -> dict[str, Any]:
+        progress: dict[str, Any] = {
+            self.count_field: self.count,
+            "partial": self.count < self.planned_count,
+        }
+        if isinstance(self.manifest, RunManifest) and self.control_events is not None:
+            counts = dict(self.manifest.emitted_control_counts or {})
+            # Advance from the last durable checkpoint, including stopped/error paths.
+            for index in range(self.durable_count, self.count):
+                counts[self.control_events[index].control] += 1
+            progress["emitted_control_counts"] = counts
+        return progress
 
     def observe(self, count: int, total: int) -> None:
         """Remember exact progress; fsync it no more than about once a second."""
@@ -272,13 +286,7 @@ class _ManifestCheckpoint:
         """Durably replace the record with the latest observed count."""
 
         stamp = now_dubai_iso()
-        next_manifest = self.manifest.model_copy(
-            update={
-                self.count_field: self.count,
-                "partial": self.count < self.planned_count,
-                "updated_at": stamp,
-            }
-        )
+        next_manifest = self.manifest.model_copy(update={**self._progress(), "updated_at": stamp})
         update_manifest(next_manifest, self.path)
         # Only advance this reference after the durable update is confirmed. If
         # replace/fsync raises, ``manifest`` remains the last known durable record
@@ -293,8 +301,7 @@ class _ManifestCheckpoint:
 
         stamp = now_dubai_iso()
         final = {
-            self.count_field: self.count,
-            "partial": self.count < self.planned_count,
+            **self._progress(),
             "ended_at": stamp,
             "updated_at": stamp,
             **updates,
@@ -688,8 +695,9 @@ class Orchestrator:
 
         from tempfile import TemporaryDirectory
 
-        from replicant.evidence.pack import write_evidence_pack
+        from replicant.evidence.pack import sample_indices, write_evidence_pack
         from replicant.validation.evaluator import evaluate_ingest, evaluate_plan
+        from replicant.validation.receipt import fingerprint, reconcile
         from replicant.validation.receiver import LocalSyslogReceiver
         from replicant.validation.sources.file import FileLogSource
 
@@ -700,12 +708,8 @@ class Orchestrator:
         technique = self.catalog.by_id(request.technique_id)
         contract = self.validation_contract(request.technique_id)
         run_id = new_run_id()
-        captured_lines: list[str] = []
-        captured_events: list[EventRecord] = []
-
-        def capture(line: str, event: EventRecord) -> None:
-            captured_lines.append(line)
-            captured_events.append(event)
+        observed_lines: list[str] = []
+        observed_links = None
 
         base_updates: dict[str, Any] = {
             "controls": "both",
@@ -717,16 +721,29 @@ class Orchestrator:
             validation_request = request.model_copy(
                 update={**base_updates, "no_send": True, "collector": None}
             )
-            run_result = self.run(validation_request, on_event=capture, run_id=run_id)
+            plan = self.build_plan(validation_request)
+            selected = set(sample_indices(len(plan.events)))
+            rendered = 0
+
+            def sample(line: str, event: EventRecord) -> None:
+                nonlocal rendered
+                if rendered in selected:
+                    observed_lines.append(line)
+                rendered += 1
+
+            run_result = self.run(validation_request, on_event=sample, run_id=run_id, plan=plan)
             validation = evaluate_plan(
                 contract,
                 run_result.plan,
                 seed=validation_request.seed,
                 run_id=run_id,
             )
-            observed_events = captured_events
-            observed_lines = captured_lines
         else:
+            sent: list[bytes] = []
+
+            def capture(line: str, event: EventRecord) -> None:
+                sent.append(fingerprint(line))
+
             transport = ingest_transport
             with TemporaryDirectory(prefix="replicant-ingest-") as temporary:
                 capture_path = Path(temporary) / "receiver.log"
@@ -772,26 +789,20 @@ class Orchestrator:
                     if times
                     else (run_result.plan.anchor_epoch, run_result.plan.anchor_epoch)
                 )
-                observation = FileLogSource(capture_path).fetch(run_id, window)
+                source = FileLogSource(capture_path)
+                receipt = reconcile(
+                    source, run_id, window, sent, run_result.plan.events, contract, self.profile
+                )
+                observed_lines, observed_links = receipt.sample(
+                    source, sample_indices(receipt.observed), run_result.plan.events
+                )
             plan_validation = evaluate_plan(
                 contract,
                 run_result.plan,
                 seed=validation_request.seed,
                 run_id=run_id,
             )
-            required_fields: set[str] = {"flexString1", "flexString1Label"}
-            for field in contract.signal_fields.held + contract.signal_fields.varied:
-                for log_type, subtype in technique.logical_families():
-                    native = self.profile.detection_field_name(
-                        field,
-                        log_type=log_type,
-                        subtype=subtype,
-                    )
-                    if native is not None:
-                        required_fields.add(native)
-            validation = evaluate_ingest(plan_validation, observation, required_fields)
-            observed_events = captured_events[: len(observation.raw_lines)]
-            observed_lines = observation.raw_lines
+            validation = evaluate_ingest(plan_validation, receipt)
 
         root = (
             Path(evidence_root)
@@ -803,9 +814,9 @@ class Orchestrator:
             manifest=run_result.manifest,
             contract=contract,
             result=validation,
-            events=observed_events,
+            events=run_result.plan.events,
             cef_lines=observed_lines,
-            replay_events=run_result.plan.events,
+            observed_links=observed_links,
             request=validation_request,
             technique=technique,
             profile=self.profile,
@@ -847,7 +858,7 @@ class Orchestrator:
         self.last_send_stats = None
         # A caller that already built this plan (the web start path prices the
         # run first) passes it in; building is pure and seeded, so it is the
-        # same plan, and REP-004 high is 180,000 events to build twice.
+        # same plan, and large presets are expensive to build twice.
         if plan is None:
             plan = self.build_plan(request)
 
@@ -859,6 +870,27 @@ class Orchestrator:
             plan.events, pace=pace, speed=request.speed, eps_cap=eps_cap, send=send
         )
 
+        if request.technique_id == "REP-001" and request.speed != 1:
+            # Compression rounds each event timestamp independently. Report the
+            # resulting gaps, even if the original preset passed Tier 0.
+            from statistics import fmean, pstdev
+
+            rendered = compress_timeline(plan.events, request.speed)
+            for control in ("positive", "negative"):
+                times = [e.eventtime for e in rendered if e.control == control]
+                if not times:
+                    continue
+                gaps = [b - a for a, b in zip(times, times[1:], strict=False)]
+                cv = pstdev(gaps) / fmean(gaps) if gaps and fmean(gaps) > 0 else None
+                measured = f"{cv:.3f}" if cv is not None else "undefined"
+                note = (
+                    f"REP-001 {control} after compression: {len(times)} records, "
+                    f"gap CV {measured} (pilot maximum 0.25). Use original cadence "
+                    "for detection tests. Compressed timing is for transport checks."
+                )
+                _log.warning("%s", note)
+                notes.append(note)
+
         started_at = now_dubai_iso()
         warmup = plan.warmup_note
         if plan.truncated:
@@ -869,7 +901,14 @@ class Orchestrator:
         # destination file. A process/power failure after output begins therefore
         # leaves a discoverable ``running`` record with the planned count, rather
         # than making an already-sent synthetic run disappear from the audit trail.
+        positives = sum(event.control == "positive" for event in plan.events)
         manifest = RunManifest(
+            controls=request.controls,
+            planned_control_counts={
+                "positive": positives,
+                "negative": len(plan.events) - positives,
+            },
+            emitted_control_counts={"positive": 0, "negative": 0},
             replicant_version=__version__,
             run_id=run_id,
             technique_id=technique.id,
@@ -910,6 +949,7 @@ class Orchestrator:
             manifest=manifest,
             path=manifest_path,
             count_field="event_count",
+            control_events=plan.events,
             planned_count=len(plan.events),
             last_write=time.monotonic(),
         )
@@ -1001,16 +1041,10 @@ class Orchestrator:
         # card whose window or count disagreed with the wire would send the analyst
         # hunting for events that were never emitted.
         emitted = compress_timeline(plan.events, request.speed)[:count]
-        # The card describes the ATTACK, so its pivot is the positive stream: a
-        # structural foil (roadmap #9) introduces a distinct benign source, and a
-        # card built from both would list that benign proxy/NAT as an attack pivot.
-        # Fall back to the whole stream for a --controls negative run, which has no
-        # positive events to describe.
-        card_events = [e for e in emitted if e.control == "positive"] or emitted
         card_path: Path | None = None
         try:
             card_path = write_validation_card(
-                build_validation_card(technique, card_events, manifest, marked=marker_on),
+                build_validation_card(technique, emitted, manifest, marked=marker_on),
                 manifest_path,
             )
         except OSError as exc:
@@ -1284,10 +1318,7 @@ class Orchestrator:
     ) -> PacingPreview:
         """How long this run will take, and refuse it now if it cannot be run.
 
-        Builds the plan unless the caller already has one. Building is pure CPU
-        with no I/O, but REP-004 at high intensity is 180,000 events and about
-        1.6 seconds, so a caller holding a plan should pass it rather than pay
-        for it twice.
+        Reuse an existing plan where possible to avoid building large presets twice.
         """
 
         if plan is None:

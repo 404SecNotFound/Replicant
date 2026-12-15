@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Protocol
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class Observation(BaseModel):
@@ -39,7 +39,34 @@ class Alert(BaseModel):
     run_id: str
     eventtime: int | None = None
     rule_id: str | None = None
+    rule_version: str | None = None
     fields: dict[str, str] = Field(default_factory=dict)
+
+
+class DetectionScope(BaseModel):
+    """Identity and completeness of one paired, locally supplied observation."""
+
+    source: str = Field(min_length=1)
+    run_id: str = Field(min_length=1)
+    rule_id: str = Field(min_length=1)
+    rule_version: str = Field(min_length=1)
+    window: tuple[int, int]
+    observed_through: int
+    complete: bool = False
+    positive: dict[str, str] = Field(min_length=1)
+    benign: dict[str, str] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _disjoint(self) -> DetectionScope:
+        if self.window[0] > self.window[1]:
+            raise ValueError("invalid observation interval")
+        if (
+            self.positive.keys() != self.benign.keys()
+            or self.positive == self.benign
+            or not all(k and v and self.benign[k] for k, v in self.positive.items())
+        ):
+            raise ValueError("positive and benign pivots must be nonempty and distinct")
+        return self
 
 
 class TelemetrySource(Protocol):

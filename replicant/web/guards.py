@@ -350,32 +350,39 @@ DEFAULT_EVIDENCE_KEEP = 20
 _RUN_ID = re.compile(r"^RUN-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
 
 
-def prune_evidence(root: Path, keep: int) -> list[str]:
-    """Delete all but the newest ``keep`` evidence packs directly under ``root``.
+def prune_evidence(root: Path, keep: int, *, newest: str | None = None) -> list[str]:
+    """Retain completed web packs by ZIP publication time, preserving incomplete work.
 
-    Returns the run ids removed. Only entries named like a run id
-    (``RUN-<stamp>Z-<hex>`` or that plus ``.zip``) are candidates, so nothing
-    else an operator keeps in the directory is touched. Symlinks are never
-    followed or removed: a planted ``RUN-...`` link to somewhere else is left
-    alone rather than resolved, and ``shutil.rmtree`` does not follow links
-    inside a pack. Run ids sort chronologically by construction.
+    The writer publishes the ZIP last. A current successful validation wins a
+    timestamp tie even on coarse filesystems. Never traverse symlinks.
     """
 
     if keep < 1:
         raise ValueError("keep must be at least 1")
+    if root.is_symlink():
+        return []
     try:
-        entries = list(os.scandir(root))
+        entries = {e.name: e for e in os.scandir(root) if not e.is_symlink()}
     except FileNotFoundError:
         return []
-    packs: dict[str, list[os.DirEntry[str]]] = {}
-    for entry in entries:
-        run_id = entry.name[:-4] if entry.name.endswith(".zip") else entry.name
-        if not _RUN_ID.match(run_id) or entry.is_symlink():
+    completed: list[tuple[int, bool, str]] = []
+    for name, archive in entries.items():
+        if not name.endswith(".zip") or not archive.is_file(follow_symlinks=False):
             continue
-        packs.setdefault(run_id, []).append(entry)
+        run_id = name[:-4]
+        directory = entries.get(run_id)
+        if (
+            not _RUN_ID.fullmatch(run_id)
+            or not directory
+            or not directory.is_dir(follow_symlinks=False)
+        ):
+            continue
+        completed.append(
+            (archive.stat(follow_symlinks=False).st_mtime_ns, run_id == newest, run_id)
+        )
     removed: list[str] = []
-    for run_id in sorted(packs)[:-keep]:
-        for entry in packs[run_id]:
+    for _, _, run_id in sorted(completed)[:-keep]:
+        for entry in (entries[f"{run_id}.zip"], entries[run_id]):
             try:
                 if entry.is_dir(follow_symlinks=False):
                     shutil.rmtree(entry.path)
@@ -397,13 +404,8 @@ class GateBusy(RuntimeError):
 class BuildGate:
     """At most ``concurrent`` plan builds at once, with a bounded wait queue.
 
-    Pricing (``POST /api/plan``), samples and validation each build a whole
-    plan, about 400 MB for REP-004 at high intensity and about 830 MB for its
-    validation. None of them was bounded. Callers wait for a slot, because the
-    run form re-prices on every change and the newest request is the one whose
-    answer matters, but only ``max_waiting`` may wait at once: each waiter holds
-    a worker thread, and an unbounded queue would move the exhaustion from memory
-    to the thread pool.
+    Pricing, samples and validation each build a whole plan. Bound the number
+    of large allocations and the number of worker threads waiting for a slot.
     """
 
     def __init__(self, concurrent: int = 1, max_waiting: int = 4, timeout_s: float = 30.0) -> None:

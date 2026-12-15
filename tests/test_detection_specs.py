@@ -142,22 +142,18 @@ def _plan(tid: str, intensity: str, seed: int):  # type: ignore[no-untyped-def]
 
 
 @pytest.mark.parametrize("intensity", ["low", "medium", "high"])
-def test_rep020_spec_lab_problem_still_holds(intensity: str) -> None:
-    """The REP-020 draft says every history name is queried once by one host,
-    first contact follows within seconds, and no known name is queried after the
-    history. If the engine changes any of that, this goes red and the spec's lab
-    section must be rewritten rather than left describing a problem that is gone."""
-
+def test_rep020_requires_history_to_separate_matched_names(intensity: str) -> None:
     for seed in range(1, 21):
         plan = _plan("REP-020", intensity, seed)
-        events = sorted(plan.events, key=lambda e: e.eventtime)
         n = int(plan.effective_params["baseline_domains"])
-        history, window = events[:n], events[n:]
-        names = [e.extra["qname"] for e in history]
-        assert len(set(names)) == len(names), "a history name is queried twice"
-        assert not {e.extra["qname"] for e in window} & set(names), "a known name re-queried"
-        gap = window[0].eventtime - history[-1].eventtime
-        assert 0 <= gap <= 18, (intensity, seed, gap)
+        history, window = plan.events[:n], plan.events[n:]
+        names = {e.extra["qname"] for e in history}
+        assert len(names) == n
+        assert window[0].eventtime - history[-1].eventtime >= 300
+        assert len(window) == 2 * plan.effective_params["novel_domains"]
+        for first, second in zip(window[::2], window[1::2], strict=True):
+            assert first.eventtime == second.eventtime and first.src == second.src
+            assert (first.extra["qname"] in names) != (second.extra["qname"] in names)
 
 
 @pytest.mark.parametrize("intensity", ["low", "medium", "high"])

@@ -353,6 +353,10 @@ class RunManifest(BaseModel):
     #: from ``event_count`` so a write-ahead or interrupted manifest can say how
     #: much work remained. ``None`` keeps older manifests loadable.
     planned_event_count: int | None = None
+    # Legacy runs don't establish the chosen stream, even when the count looks familiar.
+    controls: Literal["both", "positive", "negative"] | None = None
+    planned_control_counts: dict[str, int] | None = None
+    emitted_control_counts: dict[str, int] | None = None
     started_at: str
     #: Absent on the initial ``running`` record. A final atomic replacement sets
     #: it on every handled completion, stop, or error path.
