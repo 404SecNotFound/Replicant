@@ -225,3 +225,22 @@ def test_export_digest_cannot_authorize_a_different_render(
     path = tmp_path / "parser.json"
     path.write_text(json.dumps(data))
     assert run(monkeypatch, capsys, pack, changed, path)[0] == 2
+
+
+def test_revision_comparison_outside_the_archive(large_plan, normalized, tmp_path):
+    pack, full = large_plan
+    baseline = tmp_path / "baseline.json"
+    baseline.write_text(normalized)
+    candidate = tmp_path / "candidate.json"
+    data = json.loads(normalized)
+    data["parser_revision"] = "v2"
+    del data["events"][OMITTED - 1]["fields"]["rcode"]
+    candidate.write_text(json.dumps(data))
+    report = parser_check.check(pack, candidate, full, baseline=baseline)
+    assert report["input"] == "full_render"
+    assert report["candidate"]["matched"] == 12799
+    assert report["changes"]["newly_broken"] == [
+        dict(line=OMITTED, field="rcode", before="pass", after="missing")
+    ]
+    with pytest.raises(parser_check.Inconclusive, match="sampled"):
+        parser_check.check(pack, candidate, baseline=baseline)

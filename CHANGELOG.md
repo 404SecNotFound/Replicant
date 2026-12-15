@@ -16,6 +16,10 @@ Claims that have not been validated against a live vendor build or a real host a
   `--full-cef` to check every row of a verified file-only render. This
   includes all 12,800 rows of REP-016 high at seed 1337. The original
   evidence archive stays bounded.
+- [Compare parser revisions](tools/parser_check.md#compare-parser-revisions)
+  on identical input with `--compare`. The report separates new, recovered
+  and persistent faults by source line and field. A passing candidate
+  must match the entire plan.
 
 ### Check native CEF fields by record family
 
