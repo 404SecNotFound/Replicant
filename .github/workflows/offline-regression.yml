@@ -74,6 +74,11 @@ jobs:
               --seed 1337 --controls both --no-send --to-file "$full"
             python -m tools.parser_check "$dir"/RUN-*/ --local --full-cef "$full" > "$dir/fields.json"
           done
+      - name: Compare complete CEF schemas with the reviewed layouts
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m tools.schema_drift | tee out/schema-drift.json
       - name: All low presets across profiles
         run: python -m tools.regression --catalog --out out/catalog
       - name: Enforce reviewed plans, field counts, controls and alert limits

@@ -160,6 +160,12 @@ Claims that have not been validated against a live vendor build or a real host a
   rejects duplicate YAML keys and incomplete field baselines. JSON and
   JUnit identify per-field row count changes even if totals stay constant.
 
+### Detect CEF schema drift in offline CI
+
+- [Schema drift](tools/schema_drift.md) checks every low-preset record for
+  field additions, losses, representation changes and custom label drift.
+  The workflow retains the differences and requires baseline review.
+
 ### Enforce reviewed expectations in offline CI
 
 - The [quality gate](tools/regression.md#enforce-the-offline-ci-policy)
