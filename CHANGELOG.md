@@ -20,6 +20,13 @@ Claims that have not been validated against a live vendor build or a real host a
   case. JSON reports per-field counts and JUnit identifies missing values.
   Matched loopback evidence links now include the logical family.
 
+### Reject ambiguous local observations
+
+- [Local validation](docs/offline-detection-validation.md#tier-1-ingestion)
+  rejects duplicate CEF keys, conflicting fixture identities and ambiguous
+  timestamps. A second marker can no longer hide an invalid receiver row.
+  Review the parser digest change before refreshing earlier baselines.
+
 ### Exercise the REP-001 comparison without lab exports
 
 - Run `python -m tools.specificity out/exercise --exercise` to check unchanged

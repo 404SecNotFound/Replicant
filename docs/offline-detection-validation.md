@@ -103,7 +103,21 @@ remain profile limitations.
 
 File and fixture filters use inclusive event-time windows. FortiGate supplies
 `FTNTFGTeventtime` in seconds, PAN-OS supplies `rt` in seconds and Check Point
-supplies `rt` in milliseconds. Missing or invalid times are reported separately.
+supplies `rt` in milliseconds. Replicant generates whole seconds. The filters
+require one native timestamp in ASCII decimal digits and reject fractional
+seconds, conflicting time fields and unsupported vendor mappings. A fixture
+without a vendor can supply `eventtime` as Unix seconds. JSON integers are
+also accepted. Missing or invalid times are reported separately.
+
+The local parser rejects repeated CEF keys and extension keys that overwrite
+a header field. It checks before filtering by run ID so a second marker cannot
+hide a malformed record. Such rows count as invalid in the private receiver
+and have no sample link. Escaped equals signs inside values remain literal.
+File fixtures require a JSON list of objects with unique keys. When both
+`run_id` and `flexString1` are present in a fixture, they must agree.
+
+This parser change affects component digests. Keep earlier packs for history
+and regenerate reviewed baselines after checking the differences.
 
 ```bash
 replicant validate REP-003 --tier ingest --transport udp

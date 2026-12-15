@@ -85,23 +85,51 @@ def parse_cef_line(line: str) -> dict[str, str]:
     for index, match in enumerate(matches):
         value_start = match.end()
         value_end = matches[index + 1].start() if index + 1 < len(matches) else len(extension)
-        record[match.group(1)] = _unescape(extension[value_start:value_end].rstrip())
+        key = match.group(1)
+        if key in record:
+            # Includes collisions with the header. Never let a second marker
+            # hide a malformed row from the receiver's run filter.
+            raise ValueError("duplicate CEF field")
+        record[key] = _unescape(extension[value_start:value_end].rstrip())
     return record
 
 
 def event_epoch(record: Mapping[str, Any]) -> int:
     """Normalize catalog renderer timestamps to seconds, without guessing by magnitude."""
 
-    if "eventtime" in record:
-        return int(record["eventtime"])
-    if "FTNTFGTeventtime" in record:
-        return int(record["FTNTFGTeventtime"])
+    keys = {"eventtime", "rt", "FTNTFGTeventtime"}.intersection(record)
+    if len(keys) != 1:
+        raise ValueError("missing or ambiguous event time")
+    key = keys.pop()
     vendor = record.get("device_vendor")
-    if vendor == "Palo Alto Networks":
-        return int(record["rt"])
+    if vendor is None:
+        # Standalone fixtures can supply Unix seconds without a CEF header.
+        if key == "rt":
+            raise ValueError("unknown rt units")
+    elif not (
+        (vendor == "Fortinet" and key == "FTNTFGTeventtime")
+        or (vendor in ("Palo Alto Networks", "Check Point") and key == "rt")
+    ):
+        raise ValueError("unsupported renderer timestamp")
+
+    value = record[key]
+    if isinstance(value, str) and value.isascii() and value.isdecimal():
+        value = int(value)
+    if type(value) is not int or value < 0:
+        raise ValueError("invalid event time")
     if vendor == "Check Point":
-        return int(record["rt"]) // 1000
-    raise ValueError("missing or unsupported event time")
+        seconds, remainder = divmod(value, 1000)
+        if remainder:
+            raise ValueError("synthetic event time must represent whole seconds")
+        return seconds
+    return value
+
+
+def _unique_fields(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate JSON field in fixture")
+    return fields
 
 
 class FixtureSource:
@@ -111,9 +139,9 @@ class FixtureSource:
 
     def __init__(self, events: str | Path | Sequence[Mapping[str, Any]]) -> None:
         if isinstance(events, (str, Path)):
-            loaded = json.loads(Path(events).read_text(encoding="utf-8"))
-            if not isinstance(loaded, list):
-                raise ValueError("fixture must contain a JSON list")
+            loaded = json.loads(Path(events).read_bytes(), object_pairs_hook=_unique_fields)
+            if not isinstance(loaded, list) or not all(isinstance(item, dict) for item in loaded):
+                raise ValueError("fixture must contain a JSON list of objects")
             self._events = [dict(item) for item in loaded]
         else:
             self._events = [dict(item) for item in events]
@@ -123,8 +151,11 @@ class FixtureSource:
         records: list[dict[str, str]] = []
         undetermined: list[str] = []
         for number, event in enumerate(self._events, 1):
-            event_run = str(event.get("run_id", event.get("flexString1", "")))
-            if event_run != run_id:
+            identities = [event[k] for k in ("run_id", "flexString1") if k in event]
+            if run_id not in identities:
+                continue
+            if any(value != run_id for value in identities):
+                undetermined.append(f"event {number}: conflicting run markers")
                 continue
             try:
                 timestamp = event_epoch(event)
