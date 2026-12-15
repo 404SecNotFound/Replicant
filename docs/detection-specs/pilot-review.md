@@ -90,3 +90,74 @@ compares event multiplicity. It reports the first positive alert delay from
 the eighth event, the minimum sample in this spec. Unrelated or out-of-window
 alerts require review. SHA-256 digests identify inputs but cannot authenticate
 them. Keep the report private along with the source files.
+
+## Compare normal and Replicant-assisted review
+
+This optional checkout tool scores decisions on one noisy, owner-approved
+LogRhythm detection using authorized synthetic REP-001 evidence. It reads
+private files only. The lab owner supplies both rule revisions and verifies
+their provenance. It cannot measure a review until both methods have made
+their decisions.
+
+### Prepare one private packet
+
+1. Before collecting decisions, record the reference and intentionally
+   weakened test revision in `design.json` outside the checkout. For example,
+   `{"reference_revision":"3","weakened_revision":"4"}`. Use the actual
+   revision strings. Keep this key and the scoring output from reviewers.
+2. Assign the revisions to `a/` and `b/` in either order. Each directory
+   contains the five files described above. Use byte-identical final
+   manifests for the same two synthetic runs. Both isolated revisions must
+   see the same records, lab, parser, rule identity, query windows and
+   deadlines. Every alert ID must be distinct across the packet.
+3. The reference must match the intended case and stay quiet for the
+   complete benign window. The weakened copy must miss the intended case,
+   alert on the benign lookalike, or both. An incomplete export or parsing
+   failure in either pair prevents scoring.
+4. Create a separate **synthetic test copy** of one `positive.json` at
+   `gap.json`. Remove one or more rows from `events`, set `complete` to
+   `false` and `alerts` to `[]`. Leave the raw count and other metadata
+   unchanged. Preserve the originals. This copy tests how a reviewer
+   treats missing telemetry. Never use it as a lab observation.
+5. From the checkout, create two blank forms in a fresh private directory.
+   Check each exit status. The forms identify the packet by a digest of
+   all twelve files. Changing even whitespace invalidates prior forms.
+
+```bash
+packet=/private/rep001
+python -m tools.rep001_review "$packet" --form normal > "$packet/normal.json"
+python -m tools.rep001_review "$packet" --form assisted > "$packet/assisted.json"
+```
+
+### Record decisions independently
+
+Give both reviewers the same evidence and case expectations. Keep their
+answers separate until both forms are complete. Use the team's normal
+review process for one. For the assisted review, include the time to run
+`python -m tools.rep001_pilot` on each revision directory and interpret
+its output. Record any prior familiarity with the data or differences in
+reviewer experience alongside the results.
+
+For each revision, enter `started_at` and `decided_at` in Unix seconds.
+Use `match`, `quiet` or `inconclusive` for the observed `positive` and
+`negative` outcomes. Record `approve` or `withhold` as the decision.
+Enter the time the regression was first identified as `flagged_at`, or
+leave it null if none was identified. Use the same outcome vocabulary
+for the separate `gap` case. Keep the method and digest unchanged.
+
+```bash
+python -m tools.rep001_review "$packet" > "$packet/comparison.json"
+```
+
+A catch requires the correct observations on the weakened revision,
+a flag during the review and withheld approval. The reference needs
+correct observations and approval without a flag. The missing data case
+must be inconclusive. The report keeps time to sign-off and time to
+withhold separate. It subtracts assisted seconds from normal seconds
+for each revision only when both reviewers got every decision right.
+
+Exit 0 means the requested form or score was produced. Check
+`caught_regression` and `all_correct` for each method. Exit 2 means the
+evidence or forms could not be scored. File hashes identify records but
+cannot authenticate them or the reported times. One comparison cannot
+establish SIEM performance or general productivity gains.

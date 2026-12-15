@@ -37,6 +37,10 @@ REV = dict(
 
 @pytest.fixture
 def pair(tmp_path: Path) -> Path:
+    return make_pair(tmp_path)
+
+
+def make_pair(tmp_path: Path) -> Path:
     def stamp(epoch):
         return datetime.fromtimestamp(epoch, UTC).isoformat()
 
