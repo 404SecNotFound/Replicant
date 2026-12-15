@@ -26,6 +26,13 @@ Claims that have not been validated against a live vendor build or a real host a
   regression even when totals stay flat. Missing or inconsistent parsed
   rows leave the comparison inconclusive.
 
+### Reject inconsistent replay recipes
+
+- [Replay](docs/offline-detection-validation.md#deterministic-replay) checks
+  recipe 1.1 against the intact manifest. Missing request fields, conflicting
+  controls and duplicate keys can no longer yield a successful replay or
+  current Coverage entry. Legacy plans retain their limited integrity status.
+
 ### Validation and evidence integrity (2026-12-14)
 
 - Tier 1 compares individual CEF payloads with multiplicity and reports ordering.
