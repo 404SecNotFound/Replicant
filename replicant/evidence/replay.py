@@ -51,14 +51,24 @@ class _Recipe(BaseModel):
 def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     fields = dict(pairs)
     if len(fields) != len(pairs):
-        raise ValueError("duplicate key in replay recipe")
+        raise ValueError("duplicate key in replay evidence")
     return fields
+
+
+def _metadata(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_bytes(), object_pairs_hook=_unique)
+    except RecursionError as exc:
+        raise ValueError("excessive nesting in replay evidence") from exc
+    if not isinstance(data, dict):
+        raise ValueError("expected a JSON object in replay evidence")
+    return data
 
 
 def read_recipe(path: Path) -> _Recipe:
     """Validate the entire recipe before selecting a profile or generating a plan."""
-    data = json.loads(path.read_bytes(), object_pairs_hook=_unique)
-    if not isinstance(data, dict) or data.get("schema_version", "1.0") not in ("1.0", "1.1"):
+    data = _metadata(path)
+    if data.get("schema_version", "1.0") not in ("1.0", "1.1"):
         raise ValueError("unsupported replay recipe version")
     try:
         recipe = _Recipe.model_validate(data)
@@ -78,7 +88,11 @@ def read_recipe(path: Path) -> _Recipe:
 
 def _check_identity(recipe: _Recipe, path: Path) -> RunManifest:
     """Equal plan hashes can conceal a different control selection or run request."""
-    manifest = RunManifest.model_validate_json(path.read_bytes(), strict=True)
+    data = _metadata(path)
+    try:
+        manifest = RunManifest.model_validate(data, strict=True)
+    except ValidationError as exc:
+        raise ValueError("invalid replay manifest fields") from exc
     for field in (
         "technique_id",
         "vendor",
@@ -128,6 +142,7 @@ def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> R
     hashes = recipe.artifact_sha256
     components = recipe.component_sha256
     manifest = None
+    ingest = False
     changed: list[str] = []
     if hashes is not None:
         required = {
@@ -149,6 +164,16 @@ def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> R
                 changed.append(name)
         if "manifest.json" not in changed:
             manifest = _check_identity(recipe, replay_path.parent / "manifest.json")
+            ingest = manifest.send_stats is not None
+        if "result.json" not in changed:
+            # Select the measurement from intact artifacts, never from the
+            # digest keys themselves. Older ingest recipes lack all three.
+            data = _metadata(replay_path.parent / "result.json")
+            if data.get("tier") not in ("plan", "ingest"):
+                raise ValueError("invalid replay result tier")
+            if manifest is not None and ingest != (data["tier"] == "ingest"):
+                raise ValueError("replay result tier disagrees with manifest")
+            ingest = data["tier"] == "ingest"
 
     orchestrator = Orchestrator(catalog, replay_settings)
     plan = orchestrator.build_plan(request)
@@ -174,6 +199,7 @@ def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> R
             orchestrator.validation_contract(request.technique_id),
             orchestrator.profile,
             orchestrator.entities,
+            ingest=ingest,
         )
         changed_components = sorted(
             key

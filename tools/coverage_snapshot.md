@@ -36,6 +36,10 @@ smaller directories. No upload or server-side evidence listing is involved.
   count, payload and field checks. An actual delivery failure stays visible.
   Contradictory claims go in `invalid`. These are consistency checks on
   trusted files. They cannot authenticate the observations.
+- A change to the syslog emitter, receiver or receipt matcher marks
+  loopback history stale under `components`. This includes earlier 1.1
+  loopback packs missing the new fingerprints. Plan-only evidence
+  stays independent of the transport. Rebuild the snapshot after updates.
 - Once the snapshot expires, both plan joins are stale. Regenerate it
   to recompute the joins. Each run ages from its own completion time.
   Rebuilding the snapshot cannot renew an old run. Expand a stale row

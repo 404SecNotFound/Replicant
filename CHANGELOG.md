@@ -54,6 +54,13 @@ Claims that have not been validated against a live vendor build or a real host a
   list can no longer conceal a benign alert. [Review guidance](docs/detection-specs/pilot-review.md#check-the-json-inputs)
   explains how to preserve the original evidence.
 
+### Track the code behind loopback receipt
+
+- [Replay](docs/offline-detection-validation.md#deterministic-replay)
+  checks the syslog emitter, listener and receipt matcher for ingestion.
+  Coverage marks earlier 1.1 ingestion packs stale. Plan checks remain
+  independent of changes to these three components.
+
 ### Reject inconsistent replay recipes
 
 - [Replay](docs/offline-detection-validation.md#deterministic-replay) checks

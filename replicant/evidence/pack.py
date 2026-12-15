@@ -65,6 +65,8 @@ def component_digests(
     contract: ValidationContract,
     profile: VendorProfile,
     entities: EntityModel,
+    *,
+    ingest: bool,
 ) -> dict[str, str]:
     """Identify relevant inputs even when two builds share the same release number."""
 
@@ -84,14 +86,20 @@ def component_digests(
         ).hexdigest()
         if context.__file__ and Path(context.__file__).is_file():
             result["role_checks"] = file_digest(Path(context.__file__))
-    for name, module in (
+    modules = [
         ("renderer", sys.modules[type(profile).__module__]),
         ("serializer", serializer),
         ("parser", parser),
         ("engine", engine),
         ("evaluator", evaluator),
         ("relationships", relationships),
-    ):
+    ]
+    if ingest:
+        from replicant.transport import syslog
+        from replicant.validation import receipt, receiver
+
+        modules.extend([("syslog", syslog), ("receiver", receiver), ("receipt", receipt)])
+    for name, module in modules:
         if module.__file__ and Path(module.__file__).is_file():
             result[name] = file_digest(Path(module.__file__))
     return result
@@ -230,7 +238,9 @@ def write_evidence_pack(
         )
         replay = {
             "schema_version": "1.1",
-            "component_sha256": component_digests(technique, contract, profile, entities),
+            "component_sha256": component_digests(
+                technique, contract, profile, entities, ingest=result.tier == "ingest"
+            ),
             "artifact_sha256": {path.name: file_digest(path) for path in directory.iterdir()},
             "replicant_version": manifest.replicant_version,
             "technique_id": request.technique_id,
