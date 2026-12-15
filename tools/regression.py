@@ -227,7 +227,7 @@ def _baseline_differences(old: _BaselineRow, row: dict[str, Any]) -> list[str]:
     return differences
 
 
-def catalog_suite(catalog: Catalog) -> Suite:
+def catalog_suite(catalog: Catalog, *, tier: Literal["plan", "ingest"] = "plan") -> Suite:
     return Suite(
         version=1,
         cases=[
@@ -237,7 +237,7 @@ def catalog_suite(catalog: Catalog) -> Suite:
                 vendor=vendor,
                 intensity="low",
                 seed=1337,
-                tier="plan",
+                tier=tier,
             )
             for t in catalog.techniques
             for vendor in VENDORS
@@ -438,6 +438,9 @@ def main() -> int:
     choice.add_argument(
         "--catalog", action="store_true", help="low preset on every vendor, plan only"
     )
+    choice.add_argument(
+        "--catalog-receipts", action="store_true", help="low preset on every vendor, TCP loopback"
+    )
     parser.add_argument("--out", type=Path, required=True, help="new evidence directory")
     parser.add_argument(
         "--baseline", type=Path, help="require a match to a trusted passing results.json"
@@ -445,8 +448,10 @@ def main() -> int:
     args = parser.parse_args()
     try:
         suite = (
-            catalog_suite(load_catalog(TECHNIQUE_CATALOG))
-            if args.catalog
+            catalog_suite(
+                load_catalog(TECHNIQUE_CATALOG), tier="ingest" if args.catalog_receipts else "plan"
+            )
+            if args.catalog or args.catalog_receipts
             else Suite.model_validate(yaml.load(args.suite.read_bytes(), Loader=_SuiteLoader))
         )
         return run(suite, args.out, args.baseline)
