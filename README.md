@@ -694,7 +694,8 @@ The loopback transport test stands up an in-process UDP, TCP, and TLS receiver, 
 
 The [offline CI policy](tools/regression.md#enforce-the-offline-ci-policy)
 checks every low-preset plan, smoke field counts and synthetic REP-001
-alert limits on relevant pull requests.
+alert limits on relevant pull requests. Weekly and manual runs also
+[match every catalog plan to a TCP loopback receipt](tools/regression.md#match-full-catalog-tcp-receipts).
 
 ## Roadmap
 

@@ -81,6 +81,13 @@ jobs:
         run: |
           set -o pipefail
           python -m tools.quality_gate out | tee out/quality.json
+      - name: Match all catalog plans to TCP loopback receipts
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m tools.regression --catalog-receipts --out out/receipts
+          python -m tools.quality_gate out --require-receipts | tee out/receipt-quality.json
       - name: Retain reports and synthetic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

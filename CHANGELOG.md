@@ -138,6 +138,9 @@ Claims that have not been validated against a live vendor build or a real host a
   fields, control status, receipt fingerprints and numeric alert limits.
   REP-023 uses a separate expected digest on Python 3.11 because one
   control timestamp rounds differently.
+- Weekly and manual checks now [match every low-preset plan to a TCP
+  receipt](tools/regression.md#match-full-catalog-tcp-receipts), comparing
+  identifiers, control measurements and component fingerprints.
 
 ### Compare offline suites with reviewed results
 

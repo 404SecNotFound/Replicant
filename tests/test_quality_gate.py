@@ -58,10 +58,10 @@ def packet(evidence, tmp_path):
     return tmp_path
 
 
-def run(packet, monkeypatch, capsys):
+def run(packet, monkeypatch, capsys, *flags):
     from tools.quality_gate import main
 
-    monkeypatch.setattr(sys, "argv", ["quality_gate", str(packet)])
+    monkeypatch.setattr(sys, "argv", ["quality_gate", str(packet), *flags])
     capsys.readouterr()
     code = main()
     io = capsys.readouterr()
@@ -159,3 +159,129 @@ def test_pull_requests_run_the_gate_and_retain_evidence_on_failure():
     assert "set -o pipefail" in gate["run"]
     assert steps.index(catalog) < steps.index(gate) < len(steps) - 1
     assert steps[-1]["if"] == "always()" and steps[-1]["with"]["path"] == "out/"
+
+
+def test_catalog_receipt_command_uses_only_tcp_cases(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        sys, "argv", ["regression", "--catalog-receipts", "--out", str(tmp_path / "new")]
+    )
+    seen = []
+
+    def collect(suite, directory, baseline):
+        seen.extend(suite.cases)
+        return 0
+
+    monkeypatch.setattr(regression, "run", collect)
+    assert regression.main() == 0
+    original = regression.catalog_suite(load_catalog(TECHNIQUE_CATALOG))
+    assert seen == [case.model_copy(update={"tier": "ingest"}) for case in original.cases]
+
+
+def test_full_receipts_are_required_on_schedule_and_dispatch_only():
+    workflow = yaml.load(
+        (ROOT / ".github/workflows/offline-regression.yml").read_text(), Loader=yaml.BaseLoader
+    )
+    steps = workflow["jobs"]["regression"]["steps"]
+    step = next(s for s in steps if "--catalog-receipts" in s.get("run", ""))
+    assert (
+        step["if"] == "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    )
+    assert "continue-on-error" not in step
+    commands = step["run"]
+    assert "set -o pipefail" in commands
+    assert commands.index(
+        "tools.regression --catalog-receipts --out out/receipts"
+    ) < commands.index("tools.quality_gate out --require-receipts")
+    assert steps.index(step) < len(steps) - 1
+
+
+@pytest.fixture
+def summaries(packet):
+    """Model receipt summaries with the plan rows and the smoke transport hashes.
+
+    Exercise the reader without transmitting the full catalog in each unit test.
+    """
+    plan = json.loads((packet / "catalog/results.json").read_text())
+    smoke = json.loads((packet / "smoke/results.json").read_text())
+    fingerprints = smoke["results"][0]["component_sha256"]
+    for i, row in enumerate(plan["results"]):
+        row["case"]["tier"] = "ingest"
+        row["run_id"] = f"RUN-20261201T123400Z-{i:06x}"
+        row["dimensions"]["delivery"] = "pass"
+        for name in ["receiver", "syslog", "receipt"]:
+            row["component_sha256"][name] = fingerprints[name]
+    suite = regression.Suite(
+        version=1, cases=[regression.Case.model_validate(r["case"]) for r in plan["results"]]
+    )
+    plan["suite_sha256"] = regression._suite_digest(suite)
+    path = packet / "receipts/results.json"
+    path.parent.mkdir()
+    path.write_text(json.dumps(plan))
+    return packet
+
+
+def test_full_receipt_summary_must_match_every_reviewed_plan(summaries, monkeypatch, capsys):
+    code, d = run(summaries, monkeypatch, capsys, "--require-receipts")
+    assert code == 0 and d["verdict"] == "pass", d
+    assert d["cases"]["receipts"] == d["cases"]["catalog"]
+    assert d["receipt_events"] == sum(
+        row["events"]
+        for row in json.loads((summaries / "catalog/results.json").read_text())["results"]
+    )
+    assert len(d["results_sha256"]["receipts"]) == 64
+
+
+def test_no_fallback_to_smoke_receipts(packet, monkeypatch, capsys):
+    code, d = run(packet, monkeypatch, capsys, "--require-receipts")
+    assert code == 2 and d["verdict"] == "inconclusive"
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ("missing", 2),
+        ("plan_only", 2),
+        ("unmeasured", 2),
+        ("reuse", 2),
+        ("wrong_scope", 2),
+        ("hash", 1),
+        ("count", 1),
+        ("contract", 1),
+        ("receipt", 1),
+        ("rule", 1),
+        ("control", 1),
+    ],
+)
+def test_bad_catalog_receipt_blocks_even_with_clean_smoke(
+    summaries, monkeypatch, capsys, change, code
+):
+    path = summaries / "receipts/results.json"
+    data = json.loads(path.read_text())
+    row = data["results"][-1]
+    if change == "missing":
+        data["results"].pop()
+    elif change == "plan_only":
+        data = json.loads((summaries / "catalog/results.json").read_text())
+    elif change == "unmeasured":
+        row["dimensions"]["delivery"] = "not_run"
+    elif change == "reuse":
+        row["run_id"] = json.loads((summaries / "catalog/results.json").read_text())["results"][0][
+            "run_id"
+        ]
+    elif change == "wrong_scope":
+        row["case"]["seed"] += 1
+    elif change == "hash":
+        row["plan_sha256"] = "0" * 64
+    elif change == "count":
+        row["events"] += 1
+    elif change in ("contract", "receipt"):
+        row["component_sha256"][change] = "0" * 64
+    elif change == "rule":
+        row["rule_id"] = "private-value"
+    else:
+        data["results"][0]["dimensions"]["negative_control"] = "not_run"
+    path.write_text(json.dumps(data))
+    actual, d = run(summaries, monkeypatch, capsys, "--require-receipts")
+    assert actual == code and d["verdict"] == ("blocked" if code == 1 else "inconclusive")
+    if code == 1:
+        assert d["differences"]

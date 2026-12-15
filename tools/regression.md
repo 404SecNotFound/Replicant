@@ -142,6 +142,43 @@ reviewed expectations with the change and explain the difference in the
 PR. The gate never rewrites its policy. These checks rely on freshly
 generated CI inputs and review of changes to the policy itself.
 
+## Match full-catalog TCP receipts
+
+The Monday schedule and manual dispatch add a separate loopback run
+for every catalog case. Pull requests still run the smoke suite and
+all plan cases. The smoke suite exercises TCP on a smaller set of
+entries. A pass there establishes no receipt for other cases.
+
+To reproduce the additional check, first run the [offline CI
+policy commands](#enforce-the-offline-ci-policy) above. Continue in the
+same shell with the same checkout and interpreter. Allow several minutes
+and run one sending process at a time. Replicant uses the built-in TCP
+receiver at 127.0.0.1. No external collector or SIEM is involved.
+
+```sh
+python -m tools.regression --catalog-receipts --out "$dir/receipts"
+python -m tools.quality_gate "$dir" --require-receipts
+```
+
+- The receipt matrix uses the same case IDs, profiles, low preset and
+  seed 1337 as `--catalog`. Each ingest case measures a fresh plan and
+  delivery. The other two suites remain mandatory.
+- All three suites must have distinct run IDs. Both catalog suites
+  must match the reviewed plan hashes, event counts and control policy.
+  The gate also compares the catalog rule ID and shared component hashes
+  for each pair. Transport, receiver and receipt fingerprints must agree
+  across ingest cases, including the smoke suite.
+- In the workflow artifact, use `receipts/results.json` and
+  `receipts/junit.xml` to inspect individual cases. If collection succeeds,
+  `receipt-quality.json` records the extended decision, the number of
+  receipt cases and `receipt_events` for the full matrix only. The
+  standard gate leaves that total null. The workflow stops on either
+  a measured failure or an inconclusive review and retains available
+  evidence for seven days.
+
+Use fresh, trusted summaries. The gate does not authenticate them or
+reopen raw captures. A loopback pass leaves live detection unmeasured.
+
 ## Compare with a reviewed run
 
 Two runs can pass a count check while generating different events. To
