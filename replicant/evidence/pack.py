@@ -26,8 +26,10 @@ from typing import Any
 import yaml
 
 from replicant.core.models import EventRecord, RunManifest, RunRequest, Technique
+from replicant.entities.model import EntityModel
 from replicant.evidence.mapping import build_mapping
 from replicant.profiles.base import VendorProfile
+from replicant.validation import context
 from replicant.validation.contract import ValidationContract
 from replicant.validation.sources.file import parse_cef_line
 from replicant.validation.verdict import ValidationResult
@@ -59,7 +61,10 @@ def file_digest(path: Path) -> str:
 
 
 def component_digests(
-    technique: Technique, contract: ValidationContract, profile: VendorProfile
+    technique: Technique,
+    contract: ValidationContract,
+    profile: VendorProfile,
+    entities: EntityModel,
 ) -> dict[str, str]:
     """Identify relevant inputs even when two builds share the same release number."""
 
@@ -72,6 +77,13 @@ def component_digests(
     for name, model in (("technique", technique), ("contract", contract)):
         data = json.dumps(model.model_dump(mode="json"), sort_keys=True, separators=(",", ":"))
         result[name] = hashlib.sha256(data.encode()).hexdigest()
+    if context.contextual(technique.id):
+        roles = context.inventory(technique.id, entities)
+        result["synthetic_roles"] = hashlib.sha256(
+            json.dumps(roles, sort_keys=True).encode()
+        ).hexdigest()
+        if context.__file__ and Path(context.__file__).is_file():
+            result["role_checks"] = file_digest(Path(context.__file__))
     for name, module in (
         ("renderer", sys.modules[type(profile).__module__]),
         ("serializer", serializer),
@@ -156,6 +168,7 @@ def write_evidence_pack(
     request: RunRequest,
     technique: Technique,
     profile: VendorProfile,
+    entities: EntityModel,
 ) -> ValidationResult:
     """Write the required evidence files and a downloadable ZIP archive."""
 
@@ -217,7 +230,7 @@ def write_evidence_pack(
         )
         replay = {
             "schema_version": "1.1",
-            "component_sha256": component_digests(technique, contract, profile),
+            "component_sha256": component_digests(technique, contract, profile, entities),
             "artifact_sha256": {path.name: file_digest(path) for path in directory.iterdir()},
             "replicant_version": manifest.replicant_version,
             "technique_id": request.technique_id,

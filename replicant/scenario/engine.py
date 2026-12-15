@@ -3812,7 +3812,14 @@ class ScenarioEngine:
         )
         clients = int(preset["clients"])
 
+        # Reserve the approved proxy before either control is drawn. The role can
+        # then be looked up independently of the labels on the completed events.
+        sanctioned = entities.approved_proxy
+        if sanctioned is None:
+            raise ValueError("REP-024 needs a relay and a separate approved proxy")
         relay = str(rng.choice(entities.internal_hosts))
+        if relay == sanctioned:
+            relay = str(rng.choice(entities.internal_hosts[:-1]))
         client_pool = entities.adversary_external
         client_list = [
             client_pool[i]
@@ -3875,7 +3882,6 @@ class ScenarioEngine:
         # capped at twenty whatever the preset) and the same forwarding draw on
         # the outbound leg (it copied the inbound bytes verbatim, so every
         # proxy pair was byte-identical and no relay pair ever was).
-        sanctioned = _last_excluding(entities.internal_hosts, {relay})
         for pair in range(min(relay_pairs, max((self.max_events - len(events)) // 2, 0))):
             when = anchor + int(pair * gap_s) + 3
             request_b = int(rng.integers(400, 2_400))

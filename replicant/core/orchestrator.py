@@ -736,6 +736,7 @@ class Orchestrator:
                 contract,
                 run_result.plan,
                 seed=validation_request.seed,
+                entities=self.entities,
                 run_id=run_id,
             )
         else:
@@ -800,6 +801,7 @@ class Orchestrator:
                 contract,
                 run_result.plan,
                 seed=validation_request.seed,
+                entities=self.entities,
                 run_id=run_id,
             )
             validation = evaluate_ingest(plan_validation, receipt)
@@ -817,6 +819,7 @@ class Orchestrator:
             events=run_result.plan.events,
             cef_lines=observed_lines,
             observed_links=observed_links,
+            entities=self.entities,
             request=validation_request,
             technique=technique,
             profile=self.profile,
