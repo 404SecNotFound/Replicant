@@ -83,8 +83,8 @@ comparisons on this same fixture. It cannot estimate a real SOC's alert rate.
    invalid times yield exit 2. Repeated JSON keys in the answer key or
    either export also give an inconclusive result. Preserve repeated rows
    as separate array elements. Alerts must follow the first event for
-   their tuple or share its timestamp, even during warm-up. Exit 0 means
-   the score was computed.
+   their tuple or share its timestamp, even during warm-up. With no limits,
+   exit 0 means the score was computed.
    Review missed positives, false alerts by role, repeated alerts on each
    tuple, and the sample size and nearest-rank p50 and p95 delays from the
    eighth callback. A distinct repeat on a benign entity adds to alert load.
@@ -123,6 +123,41 @@ export files. A comparison depends on accurate labels and complete
 exports supplied by the evaluator. It does not establish live detection
 performance.
 
+### Set absolute limits on misses and false alerts
+
+Two revisions can miss the same cases or raise the same false alerts.
+Use `--max-missed-positives` or `--max-false-alerts` to require a particular
+outcome from one export or the candidate in a comparison. Both take
+nonnegative integers. An observed count equal to the maximum passes.
+The false-alert count includes repeats on benign entities and excludes
+warm-up. It measures alerts in this fixture's evaluation window.
+
+Try these checks with the [exercise files](#try-the-comparison-without-lab-data).
+At seed 1337 the first command passes with no misses and six false alerts.
+The second exits 1 because both revisions still alert on the same six
+scheduled services, exceeding the example maximum of five.
+
+```bash
+python -m tools.specificity out/exercise --seed 1337 \
+  --score out/exercise/reference.json --max-missed-positives 0 --max-false-alerts 6
+
+python -m tools.specificity out/exercise --seed 1337 \
+  --compare out/exercise/reference.json out/exercise/unchanged.json \
+  --max-missed-positives 0 --max-false-alerts 5
+```
+
+Inspect `candidate_checks` for the observed count, maximum and pass state
+of each configured limit. Choose limits for your own fixture review.
+
+- With limits, `--score` adds the export digest and a verdict of `pass` (0)
+  or `fail` (1). Both modes require complete parsed rows for these checks.
+  Partial, inconsistent or count-only evidence yields `inconclusive` (2).
+- A failed limit gives `--compare` its existing `regression` verdict (1)
+  even if `changes` is empty. A new miss or extra false alert on one tuple
+  still fails the comparison when the candidate meets the overall limits.
+- Absolute counts can be assessed when neither revision detects a positive.
+  Only relative delay and repeat checks require shared positive detections.
+
 ### Check first-alert delay and repeat alerts
 
 For each positive tuple detected by both revisions, the tool compares the
@@ -150,8 +185,7 @@ python -m tools.specificity out/cadence --seed 1337 \
   for the failing checks. An empty `changes` array alone cannot establish
   a pass. Check the top-level verdict and process exit code.
 - Misses and recoveries stay in `changes`. They lack a pair of first
-  alerts. With limits enabled and no shared positives, the result is
-  inconclusive unless a new miss or increased benign alert count already
-  establishes a regression. Incomplete telemetry always takes precedence.
+  alerts. With a relative limit enabled and no shared positives, the result
+  is inconclusive unless another check already establishes a regression. Incomplete telemetry always takes precedence.
 - Use comparable event-clock timestamps. These delays describe the
   supplied synthetic exports. They cannot establish live SIEM latency.

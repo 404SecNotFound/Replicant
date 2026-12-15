@@ -382,7 +382,7 @@ Use a new output directory for each run. Keep lab data outside the repository.
 | Question | Start here | Result |
 |---|---|---|
 | Did a plan, field or local receipt check regress? | [Run a regression suite](tools/regression.md) | Case differences, JSON, JUnit and evidence packs |
-| Does a candidate rule also alert on scheduled services? | [Score the synthetic benchmark](tools/specificity.md) | Missed cases, repeat alerts, false alerts by role and latency |
+| Does a candidate rule also alert on scheduled services? | [Score the synthetic benchmark](tools/specificity.md) | Misses, repeat alerts, false alerts by role, latency and optional limits |
 | Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, stale runs, field gaps and scenario joins |
 | What does a completed lab test establish? | [Review private REP-001 exports](docs/detection-specs/pilot-review.md) | Receipt, parsing, rule outcome and delay for a specific pair |
 

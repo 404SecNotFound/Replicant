@@ -471,3 +471,124 @@ def test_duplicate_keys_never_count_as_complete_evidence(
     code, output = _execute(monkeypatch, capsys, tmp_path, *options)
     assert code == 2
     assert "inconclusive" in str(output) and "private-value" not in str(output)
+
+
+@pytest.mark.parametrize(("misses", "noise", "exit_code"), [(0, 6, 0), (0, 5, 1), (1, 0, 1)])
+def test_same_noisy_revisions_must_meet_absolute_limits(
+    tmp_path, sample, monkeypatch, capsys, misses, noise, exit_code
+):
+    code, report = _compare(
+        tmp_path,
+        sample,
+        monkeypatch,
+        capsys,
+        options=("--max-missed-positives", str(misses), "--max-false-alerts", str(noise)),
+    )
+    assert code == exit_code and report["changes"] == []
+    assert report["verdict"] == ("regression" if code else "no_regression")
+    assert report["candidate_checks"] == {
+        "missed_positives": {"maximum": misses, "observed": 0, "passed": True},
+        "false_alerts": {"maximum": noise, "observed": 6, "passed": noise >= 6},
+    }
+
+
+@pytest.mark.parametrize(
+    ("maximum", "delta", "exit_code"), [(11, False, 1), (12, False, 0), (12, True, 2), (0, True, 1)]
+)
+def test_persistent_misses_can_be_checked_without_shared_detections(
+    tmp_path, sample, monkeypatch, capsys, maximum, delta, exit_code
+):
+    limits = ["--max-missed-positives", str(maximum)]
+    if delta:
+        limits.extend(["--max-delay-increase", "0"])
+    empty = {"alerts": []}
+    code, report = _compare(
+        tmp_path, sample, monkeypatch, capsys, before=empty, after=empty, options=limits
+    )
+    assert code == exit_code
+    assert report["candidate_checks"]["missed_positives"]["observed"] == 12
+    assert report["candidate_checks"]["missed_positives"]["passed"] == (maximum >= 12)
+    assert report["verdict"] == ("no_regression", "regression", "inconclusive")[exit_code]
+
+
+def test_absolute_allowance_cannot_hide_a_new_miss(tmp_path, sample, monkeypatch, capsys):
+    code, report = _compare(
+        tmp_path,
+        sample,
+        monkeypatch,
+        capsys,
+        after={"alerts": []},
+        options=("--max-missed-positives", "12"),
+    )
+    assert report["candidate_checks"]["missed_positives"]["passed"]
+    assert code == 1 and report["verdict"] == "regression"
+
+
+@pytest.mark.parametrize(
+    ("change", "status"),
+    [
+        ("steady", 0),
+        ("repeat", 1),
+        ("warmup", 0),
+        ("missing", 1),
+        ("partial", 2),
+        ("legacy", 2),
+        ("duplicate", 2),
+    ],
+)
+def test_single_export_limits_require_parsed_rows(
+    tmp_path, sample, monkeypatch, capsys, change, status
+):
+    data, truth, export = sample
+    (tmp_path / "telemetry.cef").write_bytes(data)
+    (tmp_path / "truth.json").write_text(json.dumps(truth))
+    obj = export.model_dump()
+    service = next(c for c in truth["cases"] if c["role"] == "scheduled_service")
+    alert = next(a for a in obj["alerts"] if a["src"] == service["src"])
+    if change in ("warmup", "repeat"):
+        obj["alerts"].append(
+            dict(alert, alert_id="second", fired_at=START - 1 if change == "warmup" else END - 1)
+        )
+    elif change == "missing":
+        obj["alerts"] = []
+    elif change == "partial":
+        obj["complete"] = False
+    elif change == "legacy":
+        del obj["events"]
+    elif change == "duplicate":
+        obj["events"][-1] = obj["events"][0]
+    path = tmp_path / "candidate.json"
+    path.write_text(json.dumps(obj))
+    code, report = _execute(
+        monkeypatch,
+        capsys,
+        tmp_path,
+        "--score",
+        path,
+        "--max-false-alerts",
+        "6",
+        "--max-missed-positives",
+        "0",
+    )
+    assert code == status and report["verdict"] == ("pass", "fail", "inconclusive")[status]
+    if code == 2:
+        assert report["reason"] and "candidate_checks" not in report
+    else:
+        assert report["candidate_checks"]["false_alerts"]["observed"] == (
+            7 if change == "repeat" else 0 if change == "missing" else 6
+        )
+        assert report["candidate_checks"]["missed_positives"]["observed"] == (
+            12 if change == "missing" else 0
+        )
+
+
+@pytest.mark.parametrize("flag", ["--max-missed-positives", "--max-false-alerts"])
+def test_absolute_limits_need_a_measurement_and_nonnegative_values(
+    tmp_path, monkeypatch, capsys, flag
+):
+    root = tmp_path / "unused"
+    for mode in ([], ["--exercise"]):
+        code, err = _execute(monkeypatch, capsys, root, *mode, flag, "0")
+        assert code == 2 and "--score" in err and not root.exists()
+    code, report = _execute(monkeypatch, capsys, root, "--score", "unused", flag, "-1")
+    assert code == 2 and "nonnegative" in report["reason"] and not root.exists()

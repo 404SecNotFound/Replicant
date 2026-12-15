@@ -33,6 +33,12 @@ Claims that have not been validated against a live vendor build or a real host a
   results, missed positives, increased benign alerts and missing telemetry.
   The offline regression workflow retains the synthetic exports and reports.
 
+### Enforce absolute limits on synthetic misses and false alerts
+
+- [REP-001 scoring](tools/specificity.md#set-absolute-limits-on-misses-and-false-alerts)
+  can check a single export or candidate against explicit maxima.
+  Unchanged but unacceptable results now fail when limits are set.
+
 ### Check REP-001 alert delays and repeats per entity
 
 - The [offline comparison](tools/specificity.md#check-first-alert-delay-and-repeat-alerts)
