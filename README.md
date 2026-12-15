@@ -402,6 +402,9 @@ python -m tools.specificity out/cadence --seed 1337 --exercise
 python -m tools.regression --suite tools/regression.yaml --out out/smoke
 ```
 
+[Track synthetic rule quality over time](tools/specificity.md#track-changes-across-revisions)
+to compare each revision with its predecessor and the first observation.
+
 ## Three ways to run it
 
 All three call the same Orchestrator. Anything the menu can do, `replicant run` can do headless.
