@@ -19,11 +19,13 @@ import time
 from pathlib import Path
 
 import pytest
+import yaml
 
 from replicant.config.settings import Settings
 from replicant.core.models import RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
+from tools import regression
 
 CATALOG = load_catalog(TECHNIQUE_CATALOG)
 
@@ -156,3 +158,122 @@ def test_age_recovery_and_invalid_pack(tmp_path, monkeypatch, capsys):
 def test_invalid_scope_never_looks_like_an_empty_backlog(tmp_path, monkeypatch, capsys, arg):
     code, report = run(tmp_path, monkeypatch, capsys, arg, "-1")
     assert code == 2 and "entries" not in report
+
+
+def test_export_runs_only_the_next_missing_check(tmp_path, monkeypatch, capsys):
+    evidence = tmp_path / "inventory"
+    evidence.mkdir()
+    for tier in ("plan", "ingest", "complete"):
+        path = tmp_path / f"{tier}.yaml"
+        code, d = run(
+            evidence,
+            monkeypatch,
+            capsys,
+            "--focus",
+            "TA0009",
+            "--only-focus",
+            "--write-suite",
+            str(path),
+        )
+        assert code == 0 and d["detection"] == "not_run"
+        if tier == "complete":
+            assert not path.exists() and d["suite"]["status"] == "empty"
+            assert d["totals"]["current"] == 1
+            break
+        assert d["suite"]["status"] == "written" and d["suite"]["cases"] == 1
+        suite = regression.Suite.model_validate(yaml.safe_load(path.read_bytes()))
+        (case,) = suite.cases
+        assert (case.technique, case.tier, case.vendor) == ("REP-054", tier, "fortigate")
+        assert case.intensity == "low" and case.seed == 1337
+        result = tmp_path / tier
+        assert regression.run(suite, result) == 0
+        (pack,) = [p for p in (result / "evidence").iterdir() if p.is_dir()]
+        pack.rename(evidence / pack.name)
+
+
+def test_export_respects_filters_order_and_budget(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "cases.yaml"
+    code, d = run(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        "--vendor",
+        "checkpoint",
+        "--intensity",
+        "medium",
+        "--seed",
+        "42",
+        "--focus",
+        "TA0009",
+        "--limit",
+        "2",
+        "--write-suite",
+        str(path),
+    )
+    assert code == 0 and d["suite"]["remaining"] == len(CATALOG.techniques) - 2
+    cases = yaml.safe_load(path.read_bytes())["cases"]
+    assert [c["technique"] for c in cases] == ["REP-054", "REP-001"]
+    assert all(
+        c["vendor"] == "checkpoint" and c["seed"] == 42 and c["intensity"] == "medium"
+        for c in cases
+    )
+    assert not list(tmp_path.glob("RUN-*"))
+
+
+def test_failed_stale_and_complete_are_not_retried(tmp_path, monkeypatch, capsys):
+    generate(tmp_path, transport="tcp", drop=True)
+    (generate(tmp_path, "REP-001") / "REPORT.md").write_text("private-value")
+    generate(tmp_path, "REP-018", transport="tcp")
+    generate(tmp_path, "REP-002")
+    path = tmp_path / "suite.yaml"
+    code, d = run(tmp_path, monkeypatch, capsys, "--write-suite", str(path))
+    cases = yaml.safe_load(path.read_bytes())["cases"]
+    assert code == 0 and d["totals"]["failed"] == d["totals"]["stale"] == 1
+    assert not {"REP-001", "REP-011", "REP-018"}.intersection(c["technique"] for c in cases)
+    assert [(c["technique"], c["tier"]) for c in cases if c["tier"] == "ingest"] == [
+        ("REP-002", "ingest")
+    ]
+    assert "RUN-" not in path.read_text()
+
+
+def test_withhold_suite_for_invalid_inventory(tmp_path, monkeypatch, capsys):
+    bad = generate(tmp_path)
+    (bad / "manifest.json").write_text("{}")
+    path = tmp_path / "new.yaml"
+    code, d = run(tmp_path, monkeypatch, capsys, "--write-suite", str(path))
+    assert code == 1 and d["invalid"] == [bad.name] and d["suite"]["status"] == "withheld"
+    assert not path.exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--transport", "udp"),
+        ("--limit", "0"),
+        ("--only-focus",),
+        ("--only-focus", "--focus", "T9999"),
+    ],
+)
+def test_unsafe_export_scope(tmp_path, monkeypatch, capsys, args):
+    path = tmp_path / "new.yaml"
+    code, d = run(tmp_path, monkeypatch, capsys, "--write-suite", str(path), *args)
+    assert code == 2 and d["verdict"] == "inconclusive" and not path.exists()
+
+
+def test_existing_suite_is_preserved(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "private-value"
+    path.write_text("earlier suite")
+    code, d = run(tmp_path, monkeypatch, capsys, "--write-suite", str(path))
+    assert code == 2 and d["verdict"] == "inconclusive" and path.read_text() == "earlier suite"
+
+
+@pytest.mark.parametrize("args", [("--only-focus",), ("--limit", "1")])
+def test_export_options_need_a_destination(tmp_path, monkeypatch, capsys, args):
+    code, data = run(tmp_path, monkeypatch, capsys, *args)
+    assert code == 2 and data["verdict"] == "inconclusive"
+
+
+def test_suite_cannot_be_written_inside_a_pack(tmp_path, monkeypatch, capsys):
+    path = generate(tmp_path) / "suite.yaml"
+    code, _ = run(tmp_path, monkeypatch, capsys, "--write-suite", str(path))
+    assert code == 2 and not path.exists()

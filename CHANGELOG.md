@@ -243,6 +243,9 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 - [ATT&CK evidence gaps](tools/attack_gaps.md) ranks local validation
   work by evidence status and selected ATT&CK IDs. The report keeps
   field gaps and parser-only limits visible without assigning live coverage.
+- [Export the next checks](tools/attack_gaps.md#export-the-next-checks)
+  as reviewable regression YAML. Limit by exact IDs or batch size. Invalid
+  evidence withholds export and failed or stale cases stay under review.
 
 ### Reconcile Coverage claims with individual checks
 

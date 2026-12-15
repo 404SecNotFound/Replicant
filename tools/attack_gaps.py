@@ -21,15 +21,18 @@ import re
 import time
 from collections import Counter, defaultdict
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+import yaml
 
 from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import RunManifest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.evidence.replay import read_recipe
 from replicant.resources import TECHNIQUE_CATALOG
-from tools.coverage_snapshot import snapshot
+from tools.coverage_snapshot import RUN, snapshot
 from tools.evidence_json import load_evidence
+from tools.regression import Case, Suite
 
 ACTIONS = {
     "failed": "inspect failed measurement",
@@ -152,6 +155,53 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
     )
 
 
+def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, Any]:
+    """Propose one missing measurement per entry. Never rerun an observed failure."""
+    path: Path = args.write_suite
+    if (
+        args.transport != "tcp"
+        or (args.limit is not None and args.limit < 1)
+        or (args.only_focus and (not args.focus or data["unmapped"]))
+        or path.exists()
+        or path.is_symlink()
+        or any(RUN.fullmatch(part) for part in path.resolve().parts)
+    ):
+        raise ValueError("invalid suite destination or scope")
+    if data["invalid"]:
+        return dict(status="withheld", cases=0)
+
+    tiers: dict[str, Literal["plan", "ingest"]] = {
+        "missing_plan": "plan",
+        "missing_receipt": "ingest",
+    }
+    pending = [
+        row
+        for row in data["entries"]
+        if row["priority"] in tiers and (not args.only_focus or row["focus"])
+    ]
+    if not pending:
+        return dict(status="empty", cases=0, remaining=0)
+
+    suite = Suite(
+        version=1,
+        cases=[
+            Case(
+                id=f'{row["technique"]}-{args.vendor}',
+                technique=row["technique"],
+                vendor=args.vendor,
+                seed=args.seed,
+                intensity=args.intensity,
+                tier=tiers[row["priority"]],
+            )
+            for row in pending[: args.limit]
+        ],
+    )
+    content = yaml.safe_dump(suite.model_dump(exclude_unset=True), sort_keys=False)
+    with path.open("x", encoding="utf-8") as stream:
+        stream.write(content)
+    return dict(status="written", cases=len(suite.cases), remaining=len(pending) - len(suite.cases))
+
+
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("directory", type=Path)
@@ -163,16 +213,25 @@ def main() -> int:
     cli.add_argument(
         "--focus", action="append", default=[], help="prioritize a tactic or technique ID"
     )
+    cli.add_argument(
+        "--write-suite", type=Path, help="new YAML file for missing plan or TCP checks"
+    )
+    cli.add_argument("--limit", type=int, help="maximum number of cases to export")
+    cli.add_argument("--only-focus", action="store_true", help="export only exact focus matches")
     args = cli.parse_args()
     try:
+        if not args.write_suite and (args.only_focus or args.limit is not None):
+            raise ValueError("export option without suite")
         data = report(args, int(time.time()))
+        if args.write_suite:
+            data["suite"] = _write_suite(args, data)
     except (ValueError, KeyError, OSError, TypeError, OverflowError):
         print(
             json.dumps(
                 dict(
                     verdict="inconclusive",
                     detection="not_run",
-                    reason="check evidence directory, age, seed and ATT&CK IDs",
+                    reason="check evidence, scope, TCP suite options and a new output file",
                 )
             )
         )
