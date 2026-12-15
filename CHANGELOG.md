@@ -84,6 +84,12 @@ Claims that have not been validated against a live vendor build or a real host a
   detected by both revisions. Optional limits can fail a comparison.
   Single-export scoring now rejects alerts before an entity's first event.
 
+### Assess detection grouping across vendor profiles
+
+- [Rule portability](tools/portability.md) checks whether required logical
+  groups split or merge in rendered CEF and whether native action filters
+  can isolate the requested events. Optional gaps stay visible.
+
 ### Track REP-001 quality over time
 
 - [Quality trends](tools/specificity.md#track-changes-across-revisions)
