@@ -149,9 +149,18 @@ def _fixture(seed: int) -> tuple[bytes, dict[str, Any], list[Event]]:
 
 def reference(telemetry: bytes) -> Export:
     """Numeric spec fixture using only rendered CEF in the evaluation interval."""
+    return _numeric(telemetry, minimum=8, revision="1")
+
+
+def _numeric(telemetry: bytes, *, minimum: int, revision: str, missing: bool = False) -> Export:
+    """Evaluate the numeric fixture on CEF alone. The exercise varies the sample minimum."""
     groups: dict[Key, list[tuple[int, int]]] = defaultdict(list)
     events: list[Event] = []
-    for line in telemetry.decode().splitlines():
+    lines = telemetry.decode().splitlines()
+    if missing:
+        # Simulate one missing parser row, keeping the source digest unchanged.
+        lines.pop()
+    for line in lines:
         row = parse_cef_line(line)
         event = Event(
             src=row["src"],
@@ -173,7 +182,7 @@ def reference(telemetry: bytes) -> Export:
     for (src, dst, port), rows in groups.items():
         rows.sort()
         gaps = [b[0] - a[0] for a, b in zip(rows, rows[1:], strict=False)]
-        if len(rows) >= 8 and cv(gaps) <= 0.25 and cv([r[1] for r in rows]) <= 0.8:
+        if len(rows) >= minimum and cv(gaps) <= 0.25 and cv([r[1] for r in rows]) <= 0.8:
             alerts.append(
                 Alert(
                     alert_id=f"fixture-{len(alerts)}", src=src, dst=dst, dpt=port, fired_at=END - 1
@@ -184,11 +193,11 @@ def reference(telemetry: bytes) -> Export:
         parsed_events=len(events),
         events=events,
         rule="numeric fixture",
-        rule_revision="1",
+        rule_revision=revision,
         parser_revision="replicant local CEF",
         observed_from=DEFAULT_ANCHOR_EPOCH,
         observed_through=END - 1,
-        complete=True,
+        complete=not missing,
         alerts=alerts,
     )
 
@@ -333,6 +342,102 @@ def _read_export(path: Path, side: str) -> tuple[Export, str]:
         raise ValueError(f"invalid {side} export") from exc
 
 
+def _comparison(
+    truth: dict[str, Any], expected: list[Event], before: Path, after: Path
+) -> dict[str, Any]:
+    baseline, first = _read_export(before, "baseline")
+    candidate, second = _read_export(after, "candidate")
+    try:
+        result = compare(truth, expected, baseline, candidate)
+    except ValueError as exc:
+        return dict(verdict="inconclusive", reason=str(exc))
+    result["export_sha256"] = dict(baseline=first, candidate=second)
+    return result
+
+
+def _exercise(
+    root: Path, data: bytes, truth: dict[str, Any], expected: list[Event]
+) -> dict[str, Any]:
+    """Test the comparator, including the identity of every affected synthetic tuple."""
+    cases: dict[str, Any] = {}
+    rows = [
+        "# REP-001 synthetic regression exercise",
+        "",
+        f"Seed {truth['seed']}. Local numeric examples only. No SIEM or reviewer measurements.",
+        "",
+        "| Case | Minimum | Expected | Observed | Check |",
+        "| --- | ---: | --- | --- | --- |",
+    ]
+    for name, minimum, verdict, role in (
+        ("unchanged", 8, "no_regression", None),
+        ("missed", 9, "regression", "minimum"),
+        ("noisy", 7, "regression", "below_minimum"),
+        ("incomplete", 8, "inconclusive", None),
+    ):
+        candidate = _numeric(
+            data, minimum=minimum, revision=f"exercise-{name}", missing=name == "incomplete"
+        )
+        path = root / f"{name}.json"
+        path.write_text(candidate.model_dump_json(indent=2) + "\n", encoding="utf-8")
+        report = _comparison(truth, expected, root / "reference.json", path)
+        (root / f"{name}.comparison.json").write_text(
+            json.dumps(report, indent=2) + "\n", encoding="utf-8"
+        )
+        observed = report["verdict"]
+        matched = observed == verdict
+        if name == "incomplete":
+            # A different input error must not satisfy the missing-telemetry control.
+            matched = (
+                matched and report.get("reason") == "candidate parsed events missing or mismatched"
+            )
+        elif matched:
+            changes = [
+                dict(
+                    src=c["src"],
+                    dst=c["dst"],
+                    dpt=c["dpt"],
+                    role=role,
+                    change="missed_positive" if c["positive"] else "more_false_alerts",
+                    baseline_alerts=int(c["positive"]),
+                    candidate_alerts=int(not c["positive"]),
+                )
+                for c in truth["cases"]
+                if c["role"] == role
+            ]
+            matched = (
+                (role is None or len(changes) == 6)
+                and report["changes"] == changes
+                and report["baseline"]["missed_positive_cases"] == []
+                and report["baseline"]["false_alerts"] == 6
+                and report["baseline"]["false_alerts_by_role"].get("scheduled_service") == 6
+            )
+        cases[name] = dict(expected=verdict, observed=observed, matched=matched)
+        check = "pass" if matched else "fail"
+        rows.append(
+            f"| [{name}]({name}.comparison.json) | {minimum} | {verdict} | {observed} | {check} |"
+        )
+
+    rows.extend(
+        [
+            "",
+            "The reference should also alert on six scheduled services. A matching comparison",
+            "can still contain that noise. The nine-event example loses eight-event positives.",
+            "The seven-event example adds alerts on benign boundary cases. A missing parsed",
+            "row makes the last comparison inconclusive. Inspect the linked JSON for details.",
+        ]
+    )
+    (root / "EXERCISE.md").write_text("\n".join(rows) + "\n", encoding="utf-8")
+    summary = dict(
+        scope="Synthetic REP-001 checker exercise only",
+        status="pass" if all(c["matched"] for c in cases.values()) else "fail",
+        seed=truth["seed"],
+        telemetry_sha256=truth["telemetry_sha256"],
+        cases=cases,
+    )
+    (root / "exercise.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    return summary
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -345,6 +450,11 @@ def main() -> int:
         metavar=("BASELINE", "CANDIDATE"),
         help="compare two rule revisions on the same parsed fixture",
     )
+    action.add_argument(
+        "--exercise",
+        action="store_true",
+        help="build and check four synthetic rule comparisons in a new directory",
+    )
     action.add_argument("--score", type=Path, help="score an existing export instead of building")
     args = parser.parse_args()
     root = args.directory
@@ -356,12 +466,9 @@ def main() -> int:
             ) != truth:
                 raise ValueError("benchmark input changed, check generator revision and seed")
             if args.compare:
-                baseline, first = _read_export(args.compare[0], "baseline")
-                candidate, second = _read_export(args.compare[1], "candidate")
-                result = compare(truth, expected, baseline, candidate)
-                result["export_sha256"] = dict(baseline=first, candidate=second)
+                result = _comparison(truth, expected, *args.compare)
                 print(json.dumps(result, indent=2))
-                return int(result["verdict"] == "regression")
+                return {"no_regression": 0, "regression": 1, "inconclusive": 2}[result["verdict"]]
             export, _ = _read_export(args.score, "score")
             if export.events is not None and Counter(export.events) != Counter(expected):
                 raise ValueError("parsed events differ from the fixture")
@@ -373,6 +480,10 @@ def main() -> int:
             (root / "reference.json").write_text(
                 export.model_dump_json(indent=2) + "\n", encoding="utf-8"
             )
+            if args.exercise:
+                summary = _exercise(root, data, truth, expected)
+                print(json.dumps(summary, indent=2))
+                return int(summary["status"] != "pass")
         print(json.dumps(score(truth, export), indent=2))
         return 0
     except (OSError, ValueError) as exc:

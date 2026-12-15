@@ -382,13 +382,15 @@ Use a new output directory for each run. Keep lab data outside the repository.
 | Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, stale runs, field gaps and scenario joins |
 | What does a completed lab test establish? | [Review private REP-001 exports](docs/detection-specs/pilot-review.md) | Receipt, parsing, rule outcome and delay for a specific pair |
 
-For a first comparison, run the small suite with local TCP and generate the
-synthetic benchmark. The reference score demonstrates the scoring method.
-Provide an independent rule export to assess your own rule.
+For a first comparison without lab exports, run the synthetic exercise.
+Open `out/cadence/EXERCISE.md` to see which positives were missed, where
+benign alerts increased and why a missing row is inconclusive. The second
+command checks plan generation and local TCP receipt. Use independent
+exports to assess your own rule.
 
 ```bash
+python -m tools.specificity out/cadence --seed 1337 --exercise
 python -m tools.regression --suite tools/regression.yaml --out out/smoke
-python -m tools.specificity out/cadence --seed 1337
 ```
 
 ## Three ways to run it

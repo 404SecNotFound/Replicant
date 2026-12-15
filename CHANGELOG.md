@@ -6,6 +6,12 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Exercise the REP-001 comparison without lab exports
+
+- Run `python -m tools.specificity out/exercise --exercise` to check unchanged
+  results, missed positives, increased benign alerts and missing telemetry.
+  The offline regression workflow retains the synthetic exports and reports.
+
 ### Compare REP-001 rule revisions offline
 
 - The [specificity tool](tools/specificity.md) compares alert changes by

@@ -8,6 +8,42 @@ python -m tools.specificity out/cadence --seed 1337
 python -m tools.specificity out/cadence --seed 1337 --score out/cadence/reference.json
 ```
 
+## Try the comparison without lab data
+
+Run the exercise in a fresh directory. The helper generates one CEF file
+and evaluates local numeric examples against it. Only the scorer sees
+the separate answer key. No collector or SIEM is involved.
+
+```bash
+python -m tools.specificity out/exercise --seed 1337 --exercise
+```
+
+Start with `EXERCISE.md`. It links each result to a comparison JSON file.
+The reference requires eight events and also flags six scheduled services.
+The exercise preserves that noise so an unchanged result is easy to interpret.
+
+| Export | What changes | Expected comparison |
+| --- | --- | --- |
+| `unchanged.json` | Same numeric test under a distinct fixture revision | No regression |
+| `missed.json` | A nine-event minimum | Six missed eight-event positives |
+| `noisy.json` | A seven-event minimum | Six new alerts on benign seven-event cases |
+| `incomplete.json` | One row omitted during parsing | Inconclusive due to missing telemetry |
+
+The exercise checks each affected tuple, its role and the before and after
+alert counts. It writes `exercise.json` and prints the same summary. Exit 0
+means the checker produced all expected outcomes, including the intentional
+regressions. Exit 1 means an expectation failed. Exit 2 means setup or input
+failed. The offline regression workflow retains these examples in its
+synthetic artifact. They cannot be used as paired pilot exports.
+
+To inspect one result separately, repeat its comparison. This one returns
+exit 1 because the candidate lost positives.
+
+```bash
+python -m tools.specificity out/exercise --seed 1337 \
+  --compare out/exercise/reference.json out/exercise/missed.json
+```
+
 ## What the fixture measures
 
 Six seeded groups each contain five distinct source, destination and port
