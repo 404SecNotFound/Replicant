@@ -243,12 +243,47 @@ def test_the_web_server_prunes_evidence_after_each_validation(tmp_path: Path) ->
         resp = client.post("/api/validate", headers=HEADERS, json=body)
         assert resp.status_code == 200
         ids.append(resp.json()["run_id"])
-        time.sleep(1.05)  # run ids sort by their UTC second
 
-    root = tmp_path / "manifests" / "evidence"
+    root = tmp_path / "manifests" / "web-evidence"
     assert not (root / ids[0]).exists()
     assert not (root / f"{ids[0]}.zip").exists()
     assert (root / ids[2]).is_dir() and (root / f"{ids[2]}.zip").is_file()
+
+
+def test_web_retention_isolated_from_cli_and_unfinished_packs(tmp_path: Path) -> None:
+    from replicant.core.models import RunRequest
+    from replicant.core.orchestrator import Orchestrator
+
+    root = tmp_path / "manifests"
+    cli = Orchestrator(CATALOG, Settings(manifest_dir=str(root))).validate(
+        RunRequest(technique_id="REP-011", intensity="low")
+    )
+    legacy = root / "evidence"
+    _pack(legacy, _rid(2))
+    web = root / "web-evidence"
+    (web / _rid(1)).mkdir(parents=True)
+    client = _client(tmp_path, evidence_keep=1)
+    body = {"technique_id": "REP-011", "tier": "plan", "intensity": "low"}
+    urls = [
+        client.post("/api/validate", headers=HEADERS, json=body).json()["evidence_url"]
+        for _ in range(2)
+    ]
+    assert client.get(urls[0], headers=HEADERS).status_code == 404
+    assert client.get(urls[1], headers=HEADERS).status_code == 200
+    assert (web / _rid(1)).is_dir()
+    for run_id in [cli.run_id, _rid(2)]:
+        assert (legacy / run_id).is_dir()
+        assert (legacy / f"{run_id}.zip").is_file()
+        assert client.get(f"/api/evidence/{run_id}", headers=HEADERS).status_code == 404
+
+
+def test_retention_uses_completion_even_when_run_id_sorts_earlier(tmp_path: Path) -> None:
+    import os
+
+    for n in (3, 2, 1):
+        _pack(tmp_path, _rid(n))
+        os.utime(tmp_path / f"{_rid(n)}.zip", (1, 1 if n == 3 else 2))
+    assert prune_evidence(tmp_path, 1, newest=_rid(1)) == [_rid(3), _rid(2)]
 
 
 def test_evidence_keep_must_be_positive(tmp_path: Path) -> None:

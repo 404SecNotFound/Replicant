@@ -270,6 +270,7 @@ export interface ValidationResult {
   expected_events: number;
   observed_events: number;
   dimensions: Record<string, ValidationDimension>;
+  checks?: { id: string; status: "pass" | "fail" | "not_run"; expected: string; observed: string; detail: string }[];
   proves: string;
   does_not_prove: string;
   limitations: string[];

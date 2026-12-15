@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { TechniqueDetail } from "./TechniqueDetail";
 import { makeTechnique } from "@/test/factories";
@@ -131,5 +131,41 @@ describe("Technique validation", () => {
     expect(screen.getByTestId("validation-dimension-delivery").className).toContain(
       "border-dashed",
     );
+  });
+});
+
+describe("Validation evidence identity", () => {
+  it("ignores a previous technique's delayed response", async () => {
+    const first = makeTechnique({ id: "REP-001" });
+    const second = makeTechnique({ id: "REP-002" });
+    const old = await validateTechnique(first.id, "plan", "medium", "fortigate");
+    let finish!: (value: typeof old) => void;
+    vi.mocked(validateTechnique).mockReturnValueOnce(new Promise((resolve) => {
+      finish = resolve;
+    }));
+    const { rerender } = render(<TechniqueDetail technique={first} vendor="fortigate" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Run Tier 0 · plan" }));
+    vi.mocked(getValidationContract).mockResolvedValue({
+      ...contract,
+      technique_id: second.id,
+      positive_control: { required: true, expectation: "Measure port diversity." },
+    });
+    rerender(<TechniqueDetail technique={second} vendor="fortigate" />);
+    expect(await screen.findByText("Measure port diversity.")).toBeVisible();
+    await act(async () => finish(old));
+    expect(screen.queryByTestId("validation-result")).toBeNull();
+    expect(screen.queryByText("Download evidence pack")).toBeNull();
+  });
+
+  it("clears a previous pass when retry fails", async () => {
+    render(<TechniqueDetail technique={makeTechnique()} vendor="fortigate" />);
+    const button = await screen.findByRole("button", { name: "Run Tier 0 · plan" });
+    fireEvent.click(button);
+    await screen.findByText("Download evidence pack");
+    vi.mocked(validateTechnique).mockRejectedValueOnce(new Error("Retry failed"));
+    fireEvent.click(button);
+    await screen.findByText("Retry failed");
+    expect(screen.queryByTestId("validation-result")).toBeNull();
+    expect(screen.queryByText("Download evidence pack")).toBeNull();
   });
 });

@@ -74,7 +74,7 @@ Added 2026-09-26 with the web-layer review (`docs/security-review-2026-09-26.md`
 | `ProtectKernelTunables/Modules/Logs`, `ProtectControlGroups`, `ProtectClock`, `ProtectHostname`, `ProtectProc=invisible` | Nothing here needs any of it. `ProcSubset=pid` is deliberately absent: it hides `/proc/net/route`, which the connect test reads to show the route. |
 | `NoNewPrivileges`, empty `CapabilityBoundingSet`, `RestrictSUIDSGID`, `RestrictNamespaces`, `RestrictRealtime`, `LockPersonality`, `MemoryDenyWriteExecute`, `SystemCallFilter=@system-service` | No privileges to gain, none to keep. |
 | `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX` | IP for the collector and the listener, Unix for local IPC. |
-| `MemoryMax=1536M`, `TasksMax=256` | Sized from the largest validation (REP-004 high, about 830 MB) plus the process and a terminal. Past it the kernel stops this unit, not the host. |
+| `MemoryMax=1536M`, `TasksMax=256` | One standalone REP-004 high TCP loopback run peaked at 545.4 MiB process RSS with 192,000 records. The unit limit covers the whole cgroup. Verify headroom with the installed service, including temporary capture storage, terminal sessions and downloads. |
 
 `scripts/verify-systemd-unit.sh` asserts these from inside the service's mount
 namespace under a real systemd in CI (job `systemd-unit`), including opening a

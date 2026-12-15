@@ -42,7 +42,7 @@ readonly EX_VERIFY=6
 
 readonly MIN_PY_MAJOR=3
 readonly MIN_PY_MINOR=11
-readonly MIN_NODE_MAJOR=20
+readonly NODE_REQUIREMENT="20.19+ within 20.x or >=22.12.0"
 
 # Fallback only. The real value is WEB_DEFAULT_PORT in replicant/config/settings.py
 # and is read from the installed package at report time, so this is used solely if
@@ -398,17 +398,26 @@ resolve_python_packages() {
   return 0
 }
 
+# Keep the candidate and installed checks aligned with the locked Vite engines.
+node_version_supported() {
+  local version="${1#*:}" major minor
+  version_is_prerelease "$version" && return 1
+  [[ "$version" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)($|[-+~]) ]] || return 1
+  major="${BASH_REMATCH[1]}"
+  minor="${BASH_REMATCH[2]}"
+  (( (major == 20 && minor >= 19) || (major == 22 && minor >= 12) || major > 22 ))
+}
+
 # Node is only needed for the web UI, so --no-web makes this moot. Same output
 # contract as resolve_python_packages: empty stdout means "cannot satisfy".
 resolve_node_packages() {
-  local ver major
+  local ver
   case "$PKG_MGR" in
     apt-get|dnf|yum) ;;
     *) pkg_names_for node; return 0 ;;
   esac
   ver="$(pkg_candidate_version nodejs)"
-  major="${ver%%.*}"
-  if [[ "$major" =~ ^[0-9]+$ ]] && (( major >= MIN_NODE_MAJOR )); then
+  if node_version_supported "$ver"; then
     printf '%s\n' nodejs npm
   fi
   return 0
@@ -449,11 +458,11 @@ refuse_unsatisfiable() {
       esac
       ;;
     node)
-      info "Replicant needs Node >= ${MIN_NODE_MAJOR} to build the web UI. Options:"
+      info "Replicant needs Node ${NODE_REQUIREMENT} to build the web UI. Options:"
       info "  - re-run with --no-web to install the CLI only and skip Node entirely"
       case "$PKG_MGR" in
         dnf|yum) info "  - or enable a newer module stream: sudo dnf module enable nodejs:20" ;;
-        apt-get) info "  - or install Node >= ${MIN_NODE_MAJOR} from NodeSource (https://github.com/nodesource/distributions)" ;;
+        apt-get) info "  - or install Node ${NODE_REQUIREMENT} from NodeSource (https://github.com/nodesource/distributions)" ;;
       esac
       ;;
   esac
@@ -483,9 +492,7 @@ python_has_venv() {
 
 node_ok() {
   have node || return 1
-  local major
-  major="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || printf '0')"
-  [[ "$major" =~ ^[0-9]+$ ]] && (( major >= MIN_NODE_MAJOR ))
+  node_version_supported "$(node -p 'process.versions.node' 2>/dev/null || printf '0')"
 }
 
 check_prereqs() {
@@ -516,7 +523,7 @@ check_prereqs() {
     if node_ok && have npm; then
       ok "Node $(node -p 'process.versions.node') and npm"
     else
-      warn "Node >= ${MIN_NODE_MAJOR} and npm required to build the web UI (use --no-web to skip)"
+      warn "Node ${NODE_REQUIREMENT} and npm required to build the web UI (use --no-web to skip)"
       MISSING+=(node)
     fi
   fi

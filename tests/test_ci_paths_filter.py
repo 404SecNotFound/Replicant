@@ -61,6 +61,8 @@ pytestmark = pytest.mark.skipif(
 LOAD_BEARING = [
     ".github/workflows/ci.yml",
     "README.md",
+    "tasks/uat-plan.md",
+    "tasks/lab-test-runbook.md",
     "pyproject.toml",
     "replicant/cef/serializer.py",
     "replicant/web/server.py",
@@ -86,7 +88,6 @@ PROSE_ONLY = [
     "docs/prior-art-and-licensing.md",
     "docs/webui-reskin-design.md",
     "docs/images/cli-list.png",
-    "tasks/uat-plan.md",
     "tasks/lessons.md",
 ]
 

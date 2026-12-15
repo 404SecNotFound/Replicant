@@ -138,6 +138,7 @@ function ValidationPanel({ technique, vendor }: Props) {
   }, [technique.id, vendor]);
 
   const run = async (tier: "plan" | "ingest") => {
+    setResult(null);
     setPending(tier);
     setError(null);
     try {
@@ -188,6 +189,10 @@ function ValidationPanel({ technique, vendor }: Props) {
         </div>
         <div className="min-w-0 rounded-btn border bg-well p-4">
           <div className="mb-3 font-mono text-label uppercase text-text-4">Run validation</div>
+          <p className="mb-3 text-label leading-relaxed text-text-3">
+            Medium preset · default seed · both controls where available.
+            Tier 1 uses local UDP. Run panel edits do not apply.
+          </p>
           <div className="grid gap-2">
             <button className="quiet-button" disabled={pending !== null} onClick={() => void run("plan")}>
               {pending === "plan" ? "Evaluating…" : "Run Tier 0 · plan"}
@@ -201,11 +206,25 @@ function ValidationPanel({ technique, vendor }: Props) {
               <div className="mb-3 font-mono text-label uppercase text-foreground">
                 {result.verdict.replace(/_/g, " ")} · Tier {result.tier === "plan" ? "0" : "1"}
               </div>
+              <p className="mb-3 wrap-anywhere font-mono text-label leading-relaxed text-text-3">
+                {result.technique_id} · {vendorLabel(vendor)} · {result.intensity} · seed {result.seed}
+                <br />{result.tier === "ingest" ? "UDP loopback" : "Local plan"} · {result.run_id}
+                <br />{result.observed_events} of {result.expected_events} records
+              </p>
               <div className="grid grid-cols-2 gap-2">
-                {Object.entries(result.dimensions).map(([label, status]) => (
+                {Object.entries(result.dimensions)
+                  .filter(([label]) => label !== "negative_control" || !result.dimensions.control_present)
+                  .map(([label, status]) => (
                   <VerdictCell key={label} label={label} status={status} />
                 ))}
               </div>
+              {result.checks?.filter((check) => check.status === "fail" || check.id === "ingest-payloads")
+                .map((check) => (
+                  <p key={check.id} className="mt-3 wrap-anywhere text-label leading-relaxed text-text-3">
+                    <strong>{check.id}</strong> · {check.observed}
+                    {check.status === "fail" && <><br />Expected {check.expected}</>}
+                  </p>
+                ))}
               <p className="mt-3 text-label leading-relaxed text-text-3">{result.proves}</p>
               <p className="mt-2 text-label leading-relaxed text-text-4">{result.does_not_prove}</p>
               <a className="quiet-button mt-3 w-full" href={result.evidence_url}>Download evidence pack</a>
@@ -325,7 +344,8 @@ export function TechniqueDetail({ technique, vendor }: Props) {
         </div>
       </div>
 
-      <ValidationPanel technique={technique} vendor={vendor} />
+      {/* Remount on identity changes so late responses cannot update a different case. */}
+      <ValidationPanel key={JSON.stringify([technique.id, vendor])} technique={technique} vendor={vendor} />
 
       {/* detail cards */}
       <div className="mt-6 grid gap-6 2xl:grid-cols-2">

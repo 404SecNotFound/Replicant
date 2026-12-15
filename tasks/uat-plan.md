@@ -54,7 +54,7 @@ packaging fix, and the light theme.
 - Quality gate (pytest / black / ruff / mypy / frontend build).
 
 **In scope — Round 2 (new)**
-- Phase 4 scenario composition: the 3 curated chains (SCEN-001/002/003), `replicant scenario list|show|run`, and the Rich menu `[a]` flow.
+- Phase 4 scenario composition: the curated chains (SCEN-001, SCEN-002, SCEN-003, SCEN-004, SCEN-005), `replicant scenario list|show|run`, and the Rich menu `[a]` flow.
 - The paired manifest + advisory artifacts written after normal scenario completion or a handled stop, the error-manifest-only failure path, and the advisory's coverage/correlation boundary.
 - `scripts/install.sh` on a real Linux host: flags, consent and sudo scope, the distribution package mappings, and the self-verification step.
 - The use-case detail panel shipped in PR #6, to the extent Suite D touches it.
@@ -139,7 +139,7 @@ for Round 4, which targets the open validation branch below.
 - [ ] Network path from the Replicant host to the collector on the chosen port, and a way to observe arrival independent of the SIEM UI (a packet capture, or the collector's own counters). SIEM-11 needs this to prove the egress claim rather than infer it.
 - [ ] At least one AIE rule or alarm in the lab that corresponds to a technique's `ndr_uc`. Without one, SIEM-08 and SIEM-09 cannot run and Round 3 stops at "parses correctly", which is a weaker claim than the one this suite exists to make.
 - [ ] A marker to bound the test window (a note of the start time, or a dedicated log source), so events from this suite can be separated from whatever else the lab ingests.
-- [ ] **Status 2026-07-29: NOT MET.** No live SIEM has been available at any point in this project. Every Suite H case is **BLOCKED**. Replicant has never sent a single event to a real SIEM.
+- [ ] **Status 2026-07-29.** Suite H was blocked at this review. Project notes subsequently recorded raw receipt by LogRhythm on 3 August 2026. Source recognition, parsing and rule outcomes still need confirmation.
 
 ## 3. Requirement traceability matrix (RTM)
 
@@ -252,7 +252,7 @@ seed  [q] quit`. The `[a]` key and TUI-07..09 were added in r2 (Phase 4).
 | TUI-04 | FR-8 | Seed `[s]` + technique + intensity | Set seed, pick a technique, choose intensity | Run plan uses the chosen seed/intensity | |
 | TUI-05 | FR-5 | Run a technique end to end | Pick REP-004, run to loopback or file | Lines emitted; manifest written; matches CLI behavior | |
 | TUI-06 | — | Quit cleanly | Press `q` | Exits without traceback | |
-| TUI-07 | FR-11 | Scenario picker `[a]` | Press `a` | Numbered picker lists SCEN-001/002/003 with names and stage counts; default `1`; selection accepted | |
+| TUI-07 | FR-11 | Scenario picker `[a]` | Press `a` | Numbered picker lists SCEN-001, SCEN-002, SCEN-003, SCEN-004, SCEN-005 with names and stage counts; default `1`; selection accepted | |
 | TUI-08 | FR-12 | Advisory renders before any emit decision | With **no** collector set, press `a`, pick SCEN-001 | Full advisory printed to the terminal first, then `no collector set; use [c] to connect, or run headless with 'replicant scenario run --to-file'`. Nothing emitted, no manifest written | |
 | TUI-09 | FR-11 | Scenario run to a collector | Set a loopback collector via `[c]`, then `[a]` → SCEN-002 | Progress bar `emitting SCEN-002`; closes with event count, manifest path, advisory path; receiver sees the lines | |
 
@@ -324,7 +324,7 @@ Note the CLI/menu asymmetry recorded as OBS-005: `scenario run` takes `--to-file
 
 | ID | Req | Objective | Command / method | Expected | Result |
 |----|-----|-----------|------------------|----------|--------|
-| CHAIN-01 | FR-9 | Catalog lists all three chains | `replicant scenario list` | SCEN-001/002/003 with name, stage count, tactic span | |
+| CHAIN-01 | FR-9 | Catalog lists all curated chains | `replicant scenario list` | SCEN-001, SCEN-002, SCEN-003, SCEN-004, SCEN-005 with name, stage count, tactic span | |
 | CHAIN-02 | FR-9 | Bare verb defaults to `list` | `replicant scenario` | Identical output to CHAIN-01 (`action` defaults, `cli/app.py:276`) | |
 | CHAIN-03 | FR-9 | `show` is a dry preview that writes nothing | Snapshot `manifests/`; `replicant scenario show SCEN-001`; re-snapshot | Advisory rendered to stdout; **no** manifest, **no** `.advisory.md`, no emit; `manifests/` byte-identical before and after | |
 | CHAIN-04 | FR-9 | Unknown id fails cleanly | `replicant scenario show SCEN-999` | `unknown scenario` + hint to run `scenario list`; exit 1; no traceback | |
@@ -376,7 +376,7 @@ New in r2. Covers `scripts/install.sh` (PR #8) against `docs/linux-install-scrip
 
 New in r3. This is the **oldest open item in the project**; it predates v0.1.0 and has never had pass criteria written against it.
 
-**Replicant has never sent a single event to a real SIEM.** Every transport case in Rounds 1 and 2 used an in-process loopback receiver, which proves framing and delivery and nothing else. It cannot tell you whether LogRhythm identifies the log source, whether the MPE policy parses the CEF, which metadata fields populate, or whether a rule fires. Those are the product's entire reason for existing, and they are currently unmeasured.
+**Live validation remains incomplete.** The raw receipt reported on 3 August 2026 was from an unidentified source. Verify the MPE policy, parsed fields, event times, alert and matched benign result using the [lab runbook](lab-test-runbook.md).
 
 **Executability today: every case is BLOCKED** pending a LogRhythm deployment. Do not record any case as passed on the basis of a loopback receiver, a `--to-file` inspection, or the golden-line tests. Those already pass and are not evidence for anything in this suite.
 

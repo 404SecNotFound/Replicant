@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -89,6 +89,21 @@ def parse_cef_line(line: str) -> dict[str, str]:
     return record
 
 
+def event_epoch(record: Mapping[str, Any]) -> int:
+    """Normalize catalog renderer timestamps to seconds, without guessing by magnitude."""
+
+    if "eventtime" in record:
+        return int(record["eventtime"])
+    if "FTNTFGTeventtime" in record:
+        return int(record["FTNTFGTeventtime"])
+    vendor = record.get("device_vendor")
+    if vendor == "Palo Alto Networks":
+        return int(record["rt"])
+    if vendor == "Check Point":
+        return int(record["rt"]) // 1000
+    raise ValueError("missing or unsupported event time")
+
+
 class FixtureSource:
     """A deterministic source backed by a JSON list or in-memory mappings."""
 
@@ -106,12 +121,25 @@ class FixtureSource:
     def fetch(self, run_id: str, window: tuple[int, int]) -> Observation:
         start, end = window
         records: list[dict[str, str]] = []
-        for event in self._events:
+        undetermined: list[str] = []
+        for number, event in enumerate(self._events, 1):
             event_run = str(event.get("run_id", event.get("flexString1", "")))
-            eventtime = int(event.get("eventtime", event.get("FTNTFGTeventtime", start)))
-            if event_run == run_id and start <= eventtime <= end:
+            if event_run != run_id:
+                continue
+            try:
+                timestamp = event_epoch(event)
+            except (TypeError, KeyError, ValueError):
+                undetermined.append(f"event {number}: missing or invalid event time")
+                continue
+            if start <= timestamp <= end:
                 records.append({str(key): str(value) for key, value in event.items()})
-        return Observation(source=self.name, run_id=run_id, window=window, records=records)
+        return Observation(
+            source=self.name,
+            run_id=run_id,
+            window=window,
+            records=records,
+            undetermined=undetermined,
+        )
 
 
 class FileLogSource:
@@ -122,39 +150,43 @@ class FileLogSource:
     def __init__(self, path: str | Path) -> None:
         self.path = Path(path)
 
-    def fetch(self, run_id: str, window: tuple[int, int]) -> Observation:
-        records: list[dict[str, str]] = []
-        raw_lines: list[str] = []
-        undetermined: list[str] = []
+    def rows(
+        self, run_id: str, window: tuple[int, int]
+    ) -> Iterator[tuple[int, str, dict[str, str], str | None]]:
+        """Yield a byte offset, CEF, parsed fields and any rejection reason per capture row."""
+
         start, end = window
-        for number, line in enumerate(self.path.read_text(encoding="utf-8").splitlines(), start=1):
-            if "CEF:" not in line:
-                continue
-            try:
-                record = parse_cef_line(line)
-            except ValueError as exc:
-                undetermined.append(f"line {number}: {exc}")
-                continue
-            marker = record.get("flexString1", "")
-            marker_label = record.get("flexString1Label", "")
-            if marker_label != "ReplicantSynthetic" or marker != run_id:
-                continue
-            eventtime_text = record.get("FTNTFGTeventtime")
-            if eventtime_text is not None:
+        offset = 0
+        with self.path.open("rb") as stream:
+            for raw in stream:
+                position, offset = offset, offset + len(raw)
+                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
                 try:
-                    eventtime = int(eventtime_text)
-                except ValueError:
-                    undetermined.append(f"line {number}: invalid event time {eventtime_text!r}")
+                    record = parse_cef_line(line)
+                except ValueError as exc:
+                    yield position, "", {}, str(exc)
                     continue
-                if not start <= eventtime <= end:
+                if (
+                    record.get("flexString1Label") != "ReplicantSynthetic"
+                    or record.get("flexString1") != run_id
+                ):
                     continue
-            records.append(record)
-            raw_lines.append(line[line.find("CEF:") :])
-        return Observation(
-            source=self.name,
-            run_id=run_id,
-            window=window,
-            records=records,
-            raw_lines=raw_lines,
-            undetermined=undetermined,
-        )
+                payload = line[line.index("CEF:") :]
+                try:
+                    timestamp = event_epoch(record)
+                except (TypeError, KeyError, ValueError):
+                    yield position, payload, record, "missing or invalid event time"
+                    continue
+                error = None if start <= timestamp <= end else "outside observation window"
+                yield position, payload, record, error
+
+    def fetch(self, run_id: str, window: tuple[int, int]) -> Observation:
+        observation = Observation(source=self.name, run_id=run_id, window=window)
+        for offset, line, record, error in self.rows(run_id, window):
+            if error:
+                if error != "outside observation window":
+                    observation.undetermined.append(f"byte {offset}: {error}")
+                continue
+            observation.records.append(record)
+            observation.raw_lines.append(line)
+        return observation

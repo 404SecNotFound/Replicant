@@ -35,7 +35,7 @@ import threading
 import time
 from pathlib import Path
 from types import TracebackType
-from typing import Literal
+from typing import Literal, TextIO
 
 #: Concurrent TCP connections served at once. A loopback validation run opens
 #: one; the bound only stops a misbehaving local client exhausting threads.
@@ -58,7 +58,8 @@ class LocalSyslogReceiver:
         if transport == "tcp":
             self._socket.listen(MAX_TCP_CONNECTIONS)
         self.port = int(self._socket.getsockname()[1])
-        self._records: list[str] = []
+        self._count = 0
+        self._sink: TextIO | None = None
         self._condition = threading.Condition()
         self._stop = threading.Event()
         self._error: BaseException | None = None
@@ -69,9 +70,13 @@ class LocalSyslogReceiver:
     @property
     def records(self) -> list[str]:
         with self._condition:
-            return list(self._records)
+            if self._sink is not None:
+                self._sink.flush()
+            return self.path.read_text(encoding="utf-8").splitlines() if self._count else []
 
     def __enter__(self) -> LocalSyslogReceiver:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._sink = self.path.open("w", encoding="utf-8")
         self._thread.start()
         return self
 
@@ -91,7 +96,9 @@ class LocalSyslogReceiver:
         if not text:
             return
         with self._condition:
-            self._records.append(text)
+            assert self._sink is not None
+            self._sink.write(text + "\n")
+            self._count += 1
             self._condition.notify_all()
 
     def _fail(self, exc: BaseException) -> None:
@@ -172,14 +179,14 @@ class LocalSyslogReceiver:
 
         deadline = time.monotonic() + timeout
         with self._condition:
-            while len(self._records) < expected and self._error is None:
+            while self._count < expected and self._error is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
                 self._condition.wait(remaining)
         if self._error is not None:
             raise OSError(f"local syslog receiver failed: {self._error!r}") from self._error
-        return len(self.records) >= expected
+        return self._count >= expected
 
     def close(self) -> None:
         self._stop.set()
@@ -188,6 +195,7 @@ class LocalSyslogReceiver:
             self._thread.join(timeout=2.0)
         for reader in list(self._readers):
             reader.join(timeout=2.0)
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        text = "\n".join(self.records)
-        self.path.write_text(text + ("\n" if text else ""), encoding="utf-8")
+        with self._condition:
+            if self._sink is not None:
+                self._sink.close()
+                self._sink = None

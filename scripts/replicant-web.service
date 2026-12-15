@@ -114,9 +114,8 @@ SystemCallErrorNumber=EPERM
 RemoveIPC=yes
 
 # -- Resource ceilings -----------------------------------------------------------
-# One validation peaks at about 830 MB (REP-004 high) and the server admits one at
-# a time, never beside a run, so 1.5G leaves room for the process itself and a
-# terminal session. Past it the kernel kills this unit, not the host.
+# One validation at a time, exclusive of runs. Account for the full cgroup,
+# including file cache and terminal processes, when sizing this unit.
 MemoryMax=1536M
 # Threads (the server pool, run workers) and up to four terminal children.
 TasksMax=256

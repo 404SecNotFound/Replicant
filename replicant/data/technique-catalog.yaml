@@ -696,7 +696,7 @@ techniques:
     ndr_rule: "NDR-C2-019"
     ndr_uc: "UC-019"
     objective: >-
-      Prove an organisation-wide novelty rule fires on first contact with a newly registered domain, which per-host novelty (REP-008) cannot see.
+      Test organisation-wide first contact with a fully qualified DNS name against known names. Domain registration age requires independent enrichment.
     attack:
       tactics: ["TA0011 Command and Control", "TA0042 Resource Development"]
       techniques: ["T1583.001", "T1071"]
@@ -714,7 +714,7 @@ techniques:
     distributions:
       baseline: "a stable set of synthetic domains under the documentation and .invalid parent pool, each queried once by one host, establishing organizational normal"
       novel: "domains never queried before by any host, low query count, contacted by few hosts. Drawn under the same parent pool with the same label-length envelope as the baseline, so absence from the history is the only mark of novelty"
-    benign_baseline: "the baseline_domains phase IS the baseline. Novelty is organization-wide, unlike REP-008 which is novel per host"
+    benign_baseline: "Each new FQDN is paired with a known name from the organization-wide history, queried at the same time by the same host."
     transferability: "parser-only"
     transferability_note: >-
       The organisation-wide first-contact novelty (a domain never queried before) transfers, but the cited PREDATOR-class detector scores domain registration age from WHOIS. The emitted domains sit under IANA documentation parents or the reserved .invalid TLD and carry no registration metadata, and Replicant performs no WHOIS, so the registration-age scoring the shipped rule depends on is not exercised.

@@ -560,7 +560,7 @@ export function RunPanel({
 
   // Price the run before it starts, using the same body the run itself will use
   // so the two cannot describe different runs. Debounced because the server has
-  // to build the plan to answer, and REP-004 at high intensity is 180,000 events.
+  // to build the plan to answer, which can be expensive for large presets.
   useEffect(() => {
     const body = buildBody();
     if (!body) {

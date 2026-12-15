@@ -30,8 +30,8 @@ from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.contract import load_contracts
 from replicant.validation.evaluator import evaluate_ingest, evaluate_plan
+from replicant.validation.receipt import Receipt
 from replicant.validation.receiver import LocalSyslogReceiver
-from replicant.validation.sources.base import Observation
 from replicant.validation.verdict import Verdict, exit_code
 
 CATALOG = load_catalog(TECHNIQUE_CATALOG)
@@ -143,7 +143,7 @@ def test_a_failed_axis_is_fail_contract_not_fail_no_events() -> None:
     result = evaluate_plan(CONTRACTS.by_id("REP-001"), plan, seed=7)
 
     failed = {check.id for check in result.checks if check.status == "fail"}
-    assert failed == {"axis:cadence"}
+    assert failed == {"axis:cadence", "control-separated"}
     assert result.verdict == Verdict.FAIL_CONTRACT
     assert result.dimensions["plan"] == "fail_contract"
     assert exit_code(result) == 1
@@ -176,7 +176,7 @@ def test_ingest_keeps_the_plan_verdict_and_names_delivery_loss_separately() -> N
     )
     plan.events.reverse()
     plan_result = evaluate_plan(CONTRACTS.by_id("REP-006"), plan, seed=1337)
-    empty = Observation(source="fixture", run_id="RUN-X", window=(0, 0))
-    ingest = evaluate_ingest(plan_result, empty, [])
+    empty = Receipt(run_id="RUN-X")
+    ingest = evaluate_ingest(plan_result, empty)
     assert ingest.verdict == Verdict.FAIL_CONTRACT
     assert ingest.dimensions["delivery"] == "fail_no_events"

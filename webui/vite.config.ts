@@ -26,7 +26,7 @@ export default defineConfig({
   // autoprefixer any more (Lightning CSS inside Tailwind handles prefixes).
   plugins: [react(), tailwindcss()],
   resolve: {
-    alias: { "@": path.resolve(__dirname, "src") },
+    alias: { "@": path.resolve(import.meta.dirname, "src") },
   },
   build: {
     // Build INTO the Python package, not beside it. Anything outside
@@ -39,7 +39,7 @@ export default defineConfig({
   server: {
     // Vite 8 refuses to serve a file outside the project root unless it is
     // allowed here. TechniqueDiagram.test.tsx imports the real technique
-    // catalog with `?raw` so its coverage check reads the shipped 24 entries
+    // catalog with `?raw` so its coverage check reads the shipped entries
     // rather than a fixture that could drift from them, and the catalog lives
     // in the Python package one level up. Without this the suite fails with
     // "Denied ID .../technique-catalog.yaml?raw".
@@ -47,7 +47,7 @@ export default defineConfig({
     // Scoped to the repository root rather than disabling `fs.strict`: the dev
     // server is a developer tool, but it is still a server, and the difference
     // between "this tree" and "any path on the machine" is worth keeping.
-    fs: { allow: [path.resolve(__dirname, "..")] },
+    fs: { allow: [path.resolve(import.meta.dirname, "..")] },
     proxy: {
       // Preserve the browser-facing Host. Cookie-authenticated writes and the
       // terminal compare Origin with Host; rewriting only Host to the backend

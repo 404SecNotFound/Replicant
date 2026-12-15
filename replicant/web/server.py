@@ -982,15 +982,16 @@ def create_app(
             detail={"code": "validation_in_progress", "authoritative": True, "message": str(exc)},
         )
 
+    # The old mixed evidence/ tree can contain irreplaceable CLI and legacy packs.
+    web_evidence = Path(settings.manifest_dir) / "web-evidence"
+
     @app.post("/api/validate", dependencies=[Depends(require_token)])
     def validate_technique(body: ValidationBody) -> dict[str, Any]:
         """One validation at a time, and never beside a run.
 
-        A REP-004 high validation peaks at about 830 MB for about ten seconds, and
-        nothing bounded how many ran at once: twelve concurrent calls had the
-        server OOM-killed. A run is excluded too, because the two share the host
-        and a run of the same technique holds about 400 MB of plan while it
-        emits. Both conflicts are a 409 in the shape the run lock already uses.
+        Plan allocation and loopback validation both use the same host memory
+        budget. Keep the slot until the completed pack has been published and
+        retention has finished, so an in-progress validation cannot be pruned.
         """
 
         try:
@@ -1005,16 +1006,16 @@ def create_app(
         except ValidationInProgressError as exc:
             raise _validation_conflict(exc) from exc
         try:
-            return _validate(orch, body)
-        finally:
-            manager.end_validation()
-            # Every validation writes a directory and a ZIP of about 1.1 MB and
-            # nothing removed them. Keep the newest N; see prune_evidence for
-            # what is and is not a candidate.
+            if web_evidence.is_symlink():
+                raise HTTPException(status_code=400, detail="invalid web evidence directory")
+            payload = _validate(orch, body)
             try:
-                prune_evidence(Path(settings.manifest_dir) / "evidence", evidence_keep)
+                prune_evidence(web_evidence, evidence_keep, newest=payload["run_id"])
             except OSError as exc:  # pragma: no cover - reported, never fatal
                 obs_log.get_logger("web").warning("evidence retention failed: %s", exc)
+            return payload
+        finally:
+            manager.end_validation()
 
     def _validate(orch: Orchestrator, body: ValidationBody) -> dict[str, Any]:
         request = RunRequest(
@@ -1032,6 +1033,7 @@ def create_app(
                     request,
                     tier=body.tier,
                     ingest_transport=body.transport,
+                    evidence_root=web_evidence,
                 )
         except (RuntimeError, ValueError, OSError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -1043,8 +1045,8 @@ def create_app(
     def download_evidence(run_id: str) -> FileResponse:
         if Path(run_id).name != run_id or not run_id.startswith("RUN-"):
             raise HTTPException(status_code=404, detail="evidence pack not found")
-        archive = Path(settings.manifest_dir) / "evidence" / f"{run_id}.zip"
-        if not archive.is_file():
+        archive = web_evidence / f"{run_id}.zip"
+        if web_evidence.is_symlink() or archive.is_symlink() or not archive.is_file():
             raise HTTPException(status_code=404, detail="evidence pack not found")
         return FileResponse(
             archive,
@@ -1052,27 +1054,14 @@ def create_app(
             filename=f"replicant-{run_id}-evidence.zip",
         )
 
-    # Sample lines, cached by what determines them.
-    #
-    # The endpoint returns three lines and used to build the entire plan to get
-    # them, every time the operator selected a technique: REP-004 at high
-    # intensity is 180,000 events and about 1.6 seconds of pure CPU, discarded
-    # immediately. It cannot simply build three and stop, because the sample is
-    # deliberately the first, middle and last event, and the middle of three is
-    # not the middle of the run.
-    #
-    # Caching is exact rather than approximate: the request is built from a fixed
-    # seed and a fixed intensity, so (technique, intensity, vendor) determines the
-    # output completely. Bounded because a server is long-lived and the catalog
-    # times intensities times vendors is 26 * 3 * 3, which fits comfortably.
-    sample_cache: dict[tuple[str, str, str], list[str]] = {}
-    SAMPLE_CACHE_MAX = 256
-
-    def _sample_lines(orch: Orchestrator, request: RunRequest, vendor_id: str) -> list[str]:
-        key = (request.technique_id, request.intensity, vendor_id)
-        cached = sample_cache.get(key)
-        if cached is not None:
-            return cached
+    # The seed and anchor are fixed for this app. Evict one cold sample at
+    # capacity instead of discarding the entire working set on a catalog sweep.
+    @functools.lru_cache(maxsize=256)
+    def _sample_lines(technique_id: str, intensity: str, vendor_id: str) -> list[str]:
+        orch = _orchestrator_for(vendor_id)
+        request = RunRequest(
+            technique_id=technique_id, intensity=intensity, seed=settings.default_seed, no_send=True
+        )
         with _plan_slot():
             events = list(orch.build_plan(request).events)
         if events:
@@ -1080,9 +1069,6 @@ def create_app(
             lines = [orch.render_line(events[i]) for i in idxs]
         else:
             lines = []
-        if len(sample_cache) >= SAMPLE_CACHE_MAX:  # pragma: no cover - 216 possible keys
-            sample_cache.clear()
-        sample_cache[key] = lines
         return lines
 
     @app.get("/api/catalog/{technique_id}/sample", dependencies=[Depends(require_token)])
@@ -1096,13 +1082,8 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         orch = _orchestrator_for(vendor)
-        request = RunRequest(
-            technique_id=technique_id,
-            intensity=intensity if intensity in technique.params else settings.default_intensity,
-            seed=settings.default_seed,
-            no_send=True,
-        )
-        lines = _sample_lines(orch, request, _resolve_vendor(vendor))
+        intensity = intensity if intensity in technique.params else settings.default_intensity
+        lines = _sample_lines(technique_id, intensity, _resolve_vendor(vendor))
         binding = technique.fortigate
         metadata = orch.profile.detection_metadata(
             binding.log_type,
@@ -1114,7 +1095,7 @@ def create_app(
         return {
             "technique_id": technique.id,
             "vendor": _resolve_vendor(vendor),
-            "intensity": request.intensity,
+            "intensity": intensity,
             "logical_log_type": binding.log_type,
             "logical_subtype": binding.subtype,
             "logical_families": [
@@ -1322,7 +1303,8 @@ def create_app(
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         _resolve_vendor(body.vendor)  # 400 on an unknown vendor before starting
         try:
-            anchor = _resolve_anchor(body.anchor)
+            live = body.collector is not None and not body.no_send
+            anchor = _resolve_anchor("now" if live and body.anchor is None else body.anchor)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=f"bad anchor: {exc}") from exc
         collector = None
@@ -1499,9 +1481,7 @@ def create_app(
             handle = manager.start(
                 request,
                 settings=_settings_for(vendor),
-                # The preview just built this plan; REP-004 high is 180,000 events
-                # and 1.6 seconds, so the worker emits it rather than building it
-                # again.
+                # Emit the plan priced by the preview without building it twice.
                 total=preview.event_count,
                 admission=admission,
                 plan=plan,

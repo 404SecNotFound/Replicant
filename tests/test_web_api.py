@@ -651,3 +651,36 @@ def test_start_run_while_one_active_returns_409(client: TestClient, monkeypatch)
     assert "in progress" in detail["message"]
     assert detail["run_id"] == "run-abc"
     assert detail["technique_id"] == "REP-007"
+
+
+def test_frequently_used_sample_survives_catalog_sweep(client, monkeypatch):
+    from collections import Counter
+    from types import SimpleNamespace
+
+    from replicant.config.settings import VENDORS
+    from replicant.core.orchestrator import Orchestrator
+
+    builds = Counter()
+
+    def priced_sample(self, request):
+        builds[request.technique_id, request.intensity, self.settings.vendor] += 1
+        return SimpleNamespace(events=[])
+
+    def fetch(tid, intensity, vendor):
+        response = client.get(
+            f"/api/catalog/{tid}/sample",
+            headers=HEADERS,
+            params={"intensity": intensity, "vendor": vendor},
+        )
+        assert response.status_code == 200
+
+    monkeypatch.setattr(Orchestrator, "build_plan", priced_sample)
+    hot = ("REP-001", "low", "fortigate")
+    for technique in CATALOG.techniques:
+        fetch(*hot)
+        for intensity in technique.params:
+            for vendor in VENDORS:
+                fetch(technique.id, intensity, vendor)
+    fetch(*hot)
+    assert len(builds) > 256
+    assert builds[hot] == 1

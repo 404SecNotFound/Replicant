@@ -23,7 +23,7 @@ from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.contract import load_contracts
 from replicant.validation.evaluator import evaluate_detection, evaluate_plan
-from replicant.validation.sources.base import Alert
+from replicant.validation.sources.base import Alert, DetectionScope
 from replicant.validation.verdict import ValidationResult, Verdict, exit_code
 
 CATALOG = load_catalog(TECHNIQUE_CATALOG)
@@ -106,6 +106,90 @@ def test_no_alert_is_only_a_detection_failure_after_ingest_passed() -> None:
             "dimensions": {"plan": "pass", "delivery": "pass", "detection": "not_run"},
         }
     )
-    assert evaluate_detection(ingest, []).verdict == Verdict.FAIL_NO_ALERT
-    alert = Alert(source="fixture", run_id="RUN-X", rule_id="NDR-C2-001")
-    assert evaluate_detection(ingest, [alert]).verdict == Verdict.PASS
+    ingest = ingest.model_copy(update={"run_id": "RUN-X"})
+    scope = DetectionScope(
+        source="fixture",
+        run_id="RUN-X",
+        rule_id="NDR-C2-001",
+        rule_version="r1",
+        window=(100, 200),
+        observed_through=200,
+        complete=True,
+        positive={"src": "192.0.2.1"},
+        benign={"src": "192.0.2.2"},
+    )
+    alert = Alert(
+        source=scope.source,
+        run_id=scope.run_id,
+        rule_id=scope.rule_id,
+        rule_version=scope.rule_version,
+        eventtime=110,
+        fields=scope.positive,
+    )
+    assert evaluate_detection(ingest, [alert]).verdict == Verdict.INCONCLUSIVE
+    assert evaluate_detection(ingest, [], scope=scope).verdict == Verdict.FAIL_NO_ALERT
+    assert evaluate_detection(ingest, [alert], scope=scope).verdict == Verdict.PASS
+    benign = alert.model_copy(update={"fields": scope.benign})
+    assert evaluate_detection(ingest, [alert, benign], scope=scope).verdict == Verdict.FAIL_CONTRACT
+    for update in [
+        {"source": "other"},
+        {"rule_id": "other"},
+        {"rule_version": "v2"},
+        {"eventtime": 99},
+        {"run_id": "other"},
+        {"fields": {}},
+    ]:
+        other = alert.model_copy(update=update)
+        assert evaluate_detection(ingest, [other], scope=scope).verdict == Verdict.INCONCLUSIVE
+    for update in [{"run_id": "other"}, {"observed_through": 199}, {"complete": False}]:
+        partial = scope.model_copy(update=update)
+        assert evaluate_detection(ingest, [alert], scope=partial).verdict == Verdict.INCONCLUSIVE
+    plan = ingest.model_copy(update={"tier": "plan"})
+    assert evaluate_detection(plan, [alert], scope=scope).verdict == Verdict.INCONCLUSIVE
+
+
+@pytest.mark.parametrize(
+    "contract",
+    [c for c in CONTRACTS.contracts if c.negative_control.present],
+    ids=lambda c: c.technique_id,
+)
+def test_copied_positives_never_pass_as_benign(contract):
+    plan = ORCHESTRATOR.build_plan(RunRequest(technique_id=contract.technique_id, intensity="low"))
+    positive = [event for event in plan.events if event.control == "positive"]
+    plan.events = [
+        row
+        for event in positive
+        for row in (event, event.model_copy(update={"control": "negative"}))
+    ]
+    result = evaluate_plan(contract, plan, seed=1337)
+    assert result.verdict == Verdict.FAIL_CONTRACT
+    assert result.dimensions["control_present"] == "pass"
+    assert result.dimensions["control_separated"] == "fail_contract"
+    assert result.dimensions["negative_control"] == "fail_contract"
+
+
+@pytest.mark.parametrize("tid", ["REP-002", "REP-016", "REP-052", "REP-053", "REP-054"])
+def test_typed_contract_mutations(tid):
+    plan = ORCHESTRATOR.build_plan(RunRequest(technique_id=tid, intensity="low"))
+    for event in plan.events:
+        if tid == "REP-002":
+            event.eventtime = plan.anchor_epoch + (event.eventtime - plan.anchor_epoch) * 100
+        elif event.control == "positive":
+            if tid == "REP-016":
+                event.extra["rcode"] = "NOERROR"
+            elif tid == "REP-052":
+                event.dst = "192.0.2.1"
+            elif tid == "REP-053":
+                event.in_bytes = event.out_bytes
+            elif tid == "REP-054":
+                event.src = "192.0.2.1"
+    result = evaluate_plan(CONTRACTS.by_id(tid), plan, seed=1337)
+    assert result.verdict == Verdict.FAIL_CONTRACT
+
+
+def test_missing_context_is_not_measured_separation():
+    plan = ORCHESTRATOR.build_plan(RunRequest(technique_id="REP-052", intensity="low"))
+    result = evaluate_plan(CONTRACTS.by_id("REP-052"), plan, seed=1337)
+    assert result.dimensions["control_present"] == "pass"
+    assert result.dimensions["control_separated"] == "not_run"
+    assert result.dimensions["negative_control"] == "not_run"

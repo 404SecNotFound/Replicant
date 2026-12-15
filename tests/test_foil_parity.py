@@ -750,7 +750,9 @@ def _rep020_names(intensity: str, seed: int) -> tuple[list[str], list[str], dict
     plan = ENGINE.plan(technique, intensity, ENTITIES, seed)
     names = [str(e.extra["qname"]) for e in plan.events]
     baseline_events = int(plan.effective_params["baseline_domains"])
-    return names[:baseline_events], names[baseline_events:], plan.effective_params
+    known = set(names[:baseline_events])
+    novel = [name for name in names[baseline_events:] if name not in known]
+    return names[:baseline_events], novel, plan.effective_params
 
 
 def _parent(qname: str) -> str:

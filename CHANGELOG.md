@@ -6,6 +6,23 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Validation and evidence integrity (2026-12-14)
+
+- Tier 1 compares individual CEF payloads with multiplicity and reports ordering.
+  Its JSON samples now contain parsed receiver fields and separate plan links.
+  Capture and hashing are streamed. Replay checks the unpacked artifacts separately.
+- Web downloads and automatic cleanup use `web-evidence/`. Legacy mixed archives
+  remain on disk. Web results reset on selection change and retry.
+- Validation distinguishes benign control presence from measured separation.
+  The CLI supports `validate --json` and consistently uses exit 3 for usage errors.
+- Single-technique manifests now record control selection and progress per stream.
+  Cards show the full emission window and the pivot subset. Compressed REP-001
+  runs report gap variation. Live CLI and web sends default to current event time.
+- REP-020 now pairs known and novel FQDNs after a learning pause. Its seeded
+  output and counts change. Registration age remains untested.
+- The web installer checks the locked Node engine range. The sample cache evicts
+  one least recently used entry at capacity.
+
 ### Fixed (catalog review, 2026-11-10): five foils a rule could separate for free
 
 Review record with seeds, presets and measured values: `tasks/catalog-review-2026-11.md`.

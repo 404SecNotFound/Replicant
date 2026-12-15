@@ -36,6 +36,7 @@ AxisMetric = Literal[
     "event_count",
     "field_presence",
     "ordered_families",
+    "nxdomain_ratio",
     "sum",
     "temporal_span",
 ]

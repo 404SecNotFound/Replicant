@@ -1,8 +1,8 @@
 # Lab test runbook: Replicant into a live LogRhythm
 
-**Purpose.** Turn the oldest open item in the project into evidence. Replicant has
-never sent one event to a real SIEM; every timing and delivery claim is
-loopback-only. This runbook is the copy-pasteable sequence to change that.
+**Purpose.** Verify source identification, parsing, event time and rule behavior.
+Project notes report raw CEF received by LogRhythm on 3 August 2026 as an
+unidentified source. The paired rule outcome remains unconfirmed.
 
 **Relationship to the UAT plan.** This does not replace `tasks/uat-plan.md`
 Suites H and I; it operationalises them. Each phase below names the SIEM-nn /
@@ -311,35 +311,27 @@ artifact Replicant generates or tunes.
 ### 4.1 The attack fires the rule  (SIEM-08)
 
 ```bash
-replicant run REP-001 --intensity medium --duration 15m --anchor now --controls positive \
+replicant run REP-001 --intensity medium --seed 1337 --duration 15m --anchor now --pace plan --controls positive \
   --host "$COLLECTOR" --port "$PORT" --transport udp
 ```
 
-`--duration 15m` keeps REP-001's real 60 s cadence and emits about 16 callbacks
-(measured: 16), above the reference spec's `min_callbacks = 8`; the spec states
-that a run shorter than the full window still fires. Search on the `(src, dst,
-dpt)` pivot and the emitted window the run's validation card prints.
+The medium preset uses a nominal 60-second interval. A 15-minute run with
+seed 1337 produces 16 positive callbacks. Use the run ID, event-time window
+and `(src, dst, dpt)` pivot on the card. Record the parser and rule revisions,
+matching alert, alert latency and observation deadline. Allow the query window
+to complete and isolate rule state before testing the benign case.
 
-> [Inference] The reference spec's own example uses `--pace plan --speed 60` at
-> medium, which divides the 60 s interval to about 1 s. Event times are whole
-> seconds, so at that compression the cadence is quantised and an inter-arrival
-> CV rule may not behave as it does at the real interval. `--duration` avoids the
-> question. Whether to change the spec's example is the spec author's call.
-
-`--controls positive` sends the attack pattern **without** its benign foil, so a
-rule that fires here is firing on the signal and not on the foil. Record the
-technique, rule, intensity, and time to alarm.
+Use the original cadence. Compression rounds timestamps to whole seconds and
+can change gap variation enough to invalidate this pilot.
 
 ### 4.2 The benign foil does NOT fire it  (SIEM-09)
 
 ```bash
-replicant run REP-001 --intensity medium --duration 15m --anchor now --controls negative \
+replicant run REP-001 --intensity medium --seed 1337 --duration 15m --anchor now --pace plan --controls negative \
   --host "$COLLECTOR" --port "$PORT" --transport udp
 ```
 
-`--controls negative` sends **only** the benign foil. The rule must stay quiet. A
-rule that fires on both 4.1 and 4.2 has a false-positive problem the lab should
-know about; that is a finding about the rule, not about Replicant.
+`--controls negative` sends **only** the benign foil. The rule must stay quiet. Verify the benign events arrived, parsed and were in scope before crediting silence. Missing observations remain inconclusive. A matching benign alert is a false positive for this test.
 
 > 26 of the 31 techniques emit a negative stream, REP-001 included (a
 > same-count, same-window irregular callback foil). The five without one are

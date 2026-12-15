@@ -14,9 +14,8 @@ path. Live collector and detection validation remain manual, lab-gated work.
 
 ## Contract registry
 
-`replicant/data/detection-contracts.yaml` contains one entry for each of the 26
-catalog techniques. It declares validation semantics that are not already owned
-by the technique catalog:
+The catalog has 31 techniques, including 26 standalone controls. Each technique
+has one entry in `replicant/data/detection-contracts.yaml` covering
 
 - observation-window derivation;
 - deterministic measurable axes;
@@ -44,59 +43,50 @@ so Replicant does not emit a weak foil.
 
 ## Tier 0 evaluation
 
-The plan evaluator is deterministic and performs no file, clock, or network
-I/O. It checks the positive stream, declared event families, signal-field
-presence, preset completeness, event-time order, standalone-control presence,
-and the contract's measurable axes. The negative-control suite separately checks
-matched irrelevant distributions and intended discriminators across all
-intensities and multiple seeds.
+Tier 0 checks positive events, expected families, signal-field presence, plan
+completeness, chronological order and the measured axes. It checks time bounds
+for single-interval presets and session spans for REP-014. Some contracts also
+describe context or historical dependencies outside these measurements.
 
-The `event-order` check applies to every technique: a plan is emitted in list
-order, so its event times must never step backwards. A backward step writes a
-non-monotonic `--to-file` log and, under plan pacing, sends the later records
-late. It was added on 2026-09-26 after REP-006 and REP-007 were found appending
-their foil after the attack without merging it into time order. It is a generic
-plan check rather than a per-technique contract axis, because ordering is a
-property every plan owes, not a signal a particular detection keys on.
+- `control_present` checks for a required standalone benign stream.
+- `control_separated` rejects positive copies and evaluates implemented
+  discriminators such as cadence, grouped cardinality, login recovery and DNS
+  outcomes. A different stream alone is insufficient. Unimplemented comparisons
+  show `not_run` even when the measured plan checks pass.
+- `negative_control` summarizes these results for older clients. A missing
+  required stream fails. An unmeasured comparison receives no credit.
 
-Examples:
+For automation, `--json` emits the resolved contract or the full result, including
+dimension statuses, check details and evidence paths. A job requiring measured
+separation should explicitly require `dimensions.control_separated == "pass"`.
 
 ```bash
-replicant validate show REP-005
-replicant validate REP-005 --tier plan --intensity high
+replicant validate show REP-005 --json
+replicant validate REP-005 --tier plan --intensity high --json
 ```
-
-A Tier 0 `pass` means only that the plan satisfied this packaged generator
-contract. It is not an observed delivery or alert result.
 
 ## Tier 1 ingestion
 
-Tier 1 starts a minimal loopback UDP or TCP syslog receiver, emits the same plan
-through `SyslogEmitter`, reads the captured file through `FileLogSource`, and
-compares:
+The emitter sends marked CEF to a private local receiver. The receiver streams
+the capture to a temporary file. The validator removes syslog framing and
+matches SHA-256 fingerprints of complete received CEF payloads against the sender
+with multiplicity. Reordering is reported separately. Missing, unexpected,
+excess duplicate or invalid records fail delivery. A successful comparison also
+requires the mapped fields for each matched event family. Unsupported mappings
+remain profile limitations.
 
-- the exact expected and observed run-tagged record counts;
-- the synthetic run marker;
-- required selected-profile native fields that can be mapped from the contract.
+File and fixture filters use inclusive event-time windows. FortiGate supplies
+`FTNTFGTeventtime` in seconds, PAN-OS supplies `rt` in seconds and Check Point
+supplies `rt` in milliseconds. Missing or invalid times are reported separately.
 
 ```bash
 replicant validate REP-003 --tier ingest --transport udp
 replicant validate REP-003 --tier ingest --transport tcp
 ```
 
-The receiver keeps every record it is sent. A datagram or line that is not
-valid UTF-8 is stored with replacement characters rather than dropped. Any
-failure inside the receive thread is re-raised to the validation run, so it
-cannot surface as missing telemetry. In TCP mode it accepts successive and
-concurrent connections (up to 16 at once) until the run closes it. Before
-2026-09-26 one non-UTF-8 datagram ended reception silently, which then read as
-`fail_no_events`, and TCP mode accepted exactly one connection.
-
-`TelemetrySource` and `DetectionSource` are separate protocols. This prevents a
-delivery failure from being reported as a missing alert. `FixtureSource` and
-`FileLogSource` provide deterministic offline telemetry inputs. There is no
-LogRhythm adapter in this track because no live LogRhythm behavior has been
-observed.
+The receiver replaces malformed UTF-8 and reports reader errors. It accepts TCP
+reconnections with up to 16 concurrent readers. Delivery and detection use
+separate source protocols. No live alert adapter is enabled.
 
 `docs/rsyslog-receiver.conf` is a minimal operator reference for writing received
 messages to a file. It is not used by the in-process loopback receiver and is not
@@ -120,9 +110,9 @@ without failure, and `3` for usage or configuration errors.
 
 ## Evidence directory
 
-Every validation writes exactly these eight files under
-`<manifest-dir>/evidence/<run-id>/`, or the directory selected with
-`--evidence-dir`:
+CLI validation writes to `<manifest-dir>/evidence/<run-id>/` by default. Use
+`--evidence-dir` to select a different CLI root. Reserve
+`<manifest-dir>/web-evidence/` for the web service. Each pack contains eight files.
 
 ```text
 manifest.json
@@ -135,19 +125,18 @@ REPORT.md
 replay.json
 ```
 
-The report is derived from the observed run. Its opening paragraph says when no
-collector was configured. Tier 1 reports only the local receiver path it
-observed. `mapping.md` contains catalog-to-renderer mappings only; it never
-invents SIEM fields.
+All received records are checked. The archive retains up to 10,000 rows using a
+first, middle and last sample. In `telemetry.json`, `source=plan` contains logical
+events. For `source=received_cef`, each event is parsed directly from its matching
+line of `telemetry.cef`. The separate `links` array records zero-based observation
+and plan indices and the expected control. Unmatched or ambiguous payloads
+receive no plan index or control. Ground truth stays out of the transmitted CEF.
 
-Telemetry is capped at 10,000 records. Larger observations use a deterministic
-first, middle, and last sample. `telemetry.json` records the original count,
-sample count, strategy, and truncation flag. A ZIP containing the same eight
-files is available from the authenticated web UI.
-
-The web server keeps only the newest `--evidence-keep` packs (default 20) and prunes
-older ones after each web validation; only run-id-named entries are touched and
-symlinks are never followed. CLI validations are never pruned.
+Web downloads and retention use the dedicated web directory only. The ZIP is
+published last. Cleanup retains the newest completed web packs
+(`--evidence-keep`, default 20), skipping symlinks and unfinished work. CLI
+defaults and legacy mixed archives stay on disk outside this directory. Access
+legacy ZIPs through the filesystem.
 
 ## Deterministic replay
 
@@ -160,10 +149,15 @@ replicant replay manifests/evidence/RUN-.../
 replicant replay manifests/evidence/RUN-.../replay.json
 ```
 
-Replay reconstructs the plan without sending or opening a collector. A matching
-event count and digest prove byte-identical canonical event records for the
-stored recipe. A version mismatch is reported as a warning and replay continues;
-the digest remains the deciding comparison.
+Replay regenerates the plan without opening a collector. It compares parameters,
+event count and canonical event digest. Recipe 1.1 also checks each of the other
+seven files against its SHA-256 digest. Run replay on the unpacked directory.
+The recipe also fingerprints the resolved technique, contract and available
+engine, renderer, serializer, parser and evaluator source files. A changed
+component or a changed or missing artifact returns exit code 1 even if plan
+reproduction passes. A source change can be cosmetic, so review the diff. Older recipes report artifact integrity as unknown. These hashes detect
+changes relative to the stored recipe. The recipe is unsigned, so retain a trusted
+copy separately. Replay makes no fresh delivery or detection claim.
 
 ## Web API and UI
 
@@ -175,6 +169,10 @@ The authenticated API mirrors the Orchestrator path:
 
 `POST /api/validate` answers 409 while another validation or a run is active
 (added 2026-09-26: twelve concurrent validations had exhausted server memory).
+
+The technique detail buttons validate a medium preset with the configured
+default seed, both streams where available and local UDP for ingestion. They
+ignore edits in the run panel. Changing the technique or vendor clears the result.
 
 The technique detail view shows the contract, logical fields and families,
 selected-profile native fields, control mode, observation window, measurable

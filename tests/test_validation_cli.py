@@ -60,3 +60,61 @@ def test_validation_usage_and_configuration_errors_exit_three(capsys) -> None:
     assert main(["validate", "REP-999"]) == 3
     assert main(["validate", "REP-001", "--tier", "unknown"]) == 3
     assert "validation" in capsys.readouterr().err.lower()
+
+
+def test_validation_cli_json_and_usage_codes(tmp_path):
+    import json
+    import subprocess
+    import sys
+
+    base = [sys.executable, "-m", "replicant.cli.app", "validate", "REP-011"]
+    for args in [("--vendor", "unknown"), ("--seed", "abc"), ("--tier", "unknown")]:
+        assert subprocess.run([*base, *args], cwd=tmp_path, capture_output=True).returncode == 3
+    run = subprocess.run([*base, "--json"], cwd=tmp_path, capture_output=True, check=True)
+    result = json.loads(run.stdout)
+    assert result["technique_id"] == "REP-011"
+    assert result["verdict"] == "pass"
+
+
+def test_live_cli_anchor_defaults_to_now_and_preserves_explicit_history(tmp_path, monkeypatch):
+    import json
+    import time
+
+    from replicant.core.orchestrator import Orchestrator
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("REPLICANT_CONFIG_DIR", str(tmp_path / "config"))
+    # Stop at transport dispatch. The real CLI resolves the saved profile and writes
+    # preflight and terminal manifests without contacting any collector.
+    seen = []
+
+    def fake_emit(self, events, **kwargs):
+        seen.append(kwargs["collector"])
+        return 0, True
+
+    monkeypatch.setattr(Orchestrator, "_emit", fake_emit)
+    assert (
+        main(
+            [
+                "connect",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "6514",
+                "--transport",
+                "tls",
+                "--tls-cafile",
+                "./ca.pem",
+                "--save",
+                "lab-tls",
+            ]
+        )
+        == 0
+    )
+    for extra, expected in [([], int(time.time())), (["--anchor", "1752586800"], 1752586800)]:
+        before = set((tmp_path / "manifests").glob("*.json"))
+        assert main(["run", "REP-001", "--profile", "lab-tls", *extra]) == 0
+        new = set((tmp_path / "manifests").glob("*.json")) - before
+        manifest = json.loads(new.pop().read_text())
+        assert abs(manifest["anchor_epoch"] - expected) <= 5
+        assert seen[-1].tls_cafile == "./ca.pem"
