@@ -79,11 +79,68 @@ Exit 0 means every expectation passed, 1 means a measured failure, 2 means
 a case could not run and 3 indicates a suite or output error. Failures take
 precedence over case errors. Argument parser errors use exit 2.
 
-The workflow runs smoke cases for relevant pull requests and includes the
-catalog matrix every Monday at 04:17 UTC and on manual dispatch. GitHub
-retains synthetic reports for seven days. Keep any real lab evidence out of
-the checkout and CI. The catalog rule ID is a reference and the rule revision
-is null. A separate owner-reviewed export is required to claim a detection.
+## Enforce the offline CI policy
+
+The offline regression workflow now runs the smoke suite and the entire
+low-preset catalog for pull requests touching `tools/`, `tests/`,
+`replicant/`, `pyproject.toml` or the workflow itself. It also runs on
+Monday at 04:17 UTC and on manual dispatch. The job retains available
+synthetic reports for seven days even after a failure. Keep private
+exports out of this checkout and CI.
+
+To reproduce the policy check in a new directory, generate all inputs
+from one checkout. The smoke suite uses local TCP. The other two commands
+generate files locally.
+
+```sh
+dir=$(mktemp -d)
+python -m tools.regression --suite tools/regression.yaml --out "$dir/smoke"
+python -m tools.regression --catalog --out "$dir/catalog"
+python -m tools.specificity "$dir/cadence" --seed 1337 --exercise
+python -m tools.quality_gate "$dir"
+```
+
+The gate reads the two complete passing `results.json` files and checks
+the cases against the current suites. The [reviewed policy](quality_policy.json)
+records the smoke suite digest, native field counts and one canonical
+plan per technique across all profiles. A plan has its low-preset event
+count, typed event SHA-256 and explicit list of unmeasured controls.
+Every other control must pass. Ingestion results must include emitter,
+receiver and receipt fingerprints. Use [baseline comparison](#compare-with-a-reviewed-run)
+when you also need exact source component identity.
+
+Generate and check the inputs with the same Python interpreter. The report
+records its major and minor version. Python 3.12 changed how `sum` adds
+floats. On 3.11 the last control event for REP-023 low at seed 1337 lands
+one second earlier, changing the sorted plan. The policy selects the
+reviewed `plan_sha256_py311` for this case on Python 3.11 only. It still
+requires exactly one digest across all three profiles for a given runtime.
+When reviewing that plan, compare both versions with the same preset.
+Evidence replay and baseline checks continue to compare the original hash.
+
+The gate independently scores `reference.json` and `unchanged.json`
+from the [REP-001 exercise](specificity.md#try-the-comparison-without-lab-data).
+The numeric fixture permits zero missed positives and at most six benign
+alerts, the six known scheduled services. A per-entity regression still
+blocks the check. These limits apply only to this synthetic example.
+Neither an offline pass nor a catalog rule ID establishes live detection.
+
+Read `out/quality.json` in the workflow artifact if the gate ran. Exit 0
+means the policy matched. Exit 1 lists measured differences. Exit 2 means
+the policy or its inputs could not support a decision. Both nonzero
+results fail the job. Earlier workflow failures can stop the job before
+this file is created. Inspect the individual suite JSON and JUnit reports
+first in that case.
+
+For an intentional change, compare the old and new cases and inspect
+their validation reports. Review the actual changed events before updating
+`plan_sha256`. Confirm that each profile agrees and that `unmeasured`
+only includes controls with a justified `not_run` status. Review selector
+counts in `field_coverage` and any smoke suite change before updating
+`field_counts` or `smoke_sha256` from `suite_sha256`. Commit only the
+reviewed expectations with the change and explain the difference in the
+PR. The gate never rewrites its policy. These checks rely on freshly
+generated CI inputs and review of changes to the policy itself.
 
 ## Compare with a reviewed run
 

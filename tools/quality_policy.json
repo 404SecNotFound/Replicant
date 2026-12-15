@@ -1,0 +1,217 @@
+{
+  "smoke_sha256": "b0bf48ea0fe4cca8b39d24862695851a1920a3a5fecf42785080161150ee9699",
+  "field_counts": {
+    "cadence": {
+      "src": 98,
+      "dst": 98,
+      "dpt": 98,
+      "proto": 98,
+      "FTNTFGTeventtime": 98,
+      "out": 98
+    },
+    "pan-session": {
+      "src": 98,
+      "dst": 98,
+      "dpt": 98,
+      "proto": 98,
+      "rt": 98,
+      "out": 98
+    },
+    "cp-session": {
+      "src": 98,
+      "dst": 98,
+      "dpt": 98,
+      "proto": 98,
+      "rt": 98,
+      "out": 98
+    },
+    "login-path-fields": {
+      "src": 10,
+      "event:vpn/FTNTFGTtunnelip": 2,
+      "event:system/duser": 4,
+      "traffic:forward/dst": 4,
+      "traffic:forward/dpt": 4
+    }
+  },
+  "plans": {
+    "REP-001": {
+      "events": 98,
+      "plan_sha256": "b9ab1c46105df7325ef0597f21187c0bab8e0a552f20159f12772c5799219f28",
+      "unmeasured": []
+    },
+    "REP-002": {
+      "events": 400,
+      "plan_sha256": "91f8376df8057e72daaac619898ff3ef1f68386846ee82150db8af94cbf17f85",
+      "unmeasured": []
+    },
+    "REP-003": {
+      "events": 512,
+      "plan_sha256": "c2f9048f3452452c330c6de8317fe1af7b5dc70502841e55d85fc1fc7b855f00",
+      "unmeasured": []
+    },
+    "REP-004": {
+      "events": 72000,
+      "plan_sha256": "e831b6f688393028370bef9a5b134f64eaa56429c3e3cb0acfc1309f7ae90150",
+      "unmeasured": []
+    },
+    "REP-005": {
+      "events": 160,
+      "plan_sha256": "128b51cf6f5a49a622001d13bc5a4a4f809a6cec8e6b3b09d2c6a3e28ec3f8a6",
+      "unmeasured": []
+    },
+    "REP-006": {
+      "events": 75,
+      "plan_sha256": "1db595b21681e9af2b122aba7927767b773941332cba0f9192cec383c50c41a7",
+      "unmeasured": []
+    },
+    "REP-007": {
+      "events": 166,
+      "plan_sha256": "50041687b58487d26d038246f8ac63cb63530ef7766ebd4d9f7256b586d4fa17",
+      "unmeasured": []
+    },
+    "REP-008": {
+      "events": 36,
+      "plan_sha256": "e81dc93ab40fa56a917082109a644bbd79734df7eeb6472229fc8015ad30b3d2",
+      "unmeasured": [
+        "control_present",
+        "control_separated",
+        "negative_control"
+      ]
+    },
+    "REP-009": {
+      "events": 40,
+      "plan_sha256": "4ca5e8218ba907efb1d2fc900fd7c5b9598c36a504efb33e65acf973b2159198",
+      "unmeasured": []
+    },
+    "REP-010": {
+      "events": 100,
+      "plan_sha256": "4c038e0293d519051df06f97ad30a60a4a0455933affb0eca84144a8b4036d98",
+      "unmeasured": []
+    },
+    "REP-011": {
+      "events": 2,
+      "plan_sha256": "ecd8d93f2f64978e9866776358b0a8caf7e01fd6d6ded0352aa2a46d16f0d367",
+      "unmeasured": [
+        "control_present",
+        "control_separated",
+        "negative_control"
+      ]
+    },
+    "REP-012": {
+      "events": 99,
+      "plan_sha256": "a1d9d68b747380c0d82e2ca3e5a82b2cb49eb6ce0bfec1923954e3ad74d13ccf",
+      "unmeasured": [
+        "control_separated",
+        "negative_control"
+      ]
+    },
+    "REP-013": {
+      "events": 128,
+      "plan_sha256": "4654eab762324d2a0daa720aca6672598aee2917f36ebdb7c49abada7abdcea2",
+      "unmeasured": []
+    },
+    "REP-014": {
+      "events": 240,
+      "plan_sha256": "f9a285acadfd9361fad7e9a2e8e4b5a571376783ca1f42b72bf5447164645465",
+      "unmeasured": []
+    },
+    "REP-015": {
+      "events": 288,
+      "plan_sha256": "1095e60eaf0b62865810d38e451fea7cde0f0c802cc86c904f7ffd73295d87cc",
+      "unmeasured": []
+    },
+    "REP-016": {
+      "events": 400,
+      "plan_sha256": "4b53637f31f3029ce03958ab5dddf69517b039d25540d50ccaa77dce35986eda",
+      "unmeasured": []
+    },
+    "REP-017": {
+      "events": 380,
+      "plan_sha256": "2179af7838b8f66e0d8db4c4da66aa3ced8a0343117e0493dda43d889d9c7bc0",
+      "unmeasured": [
+        "control_present",
+        "control_separated",
+        "negative_control"
+      ]
+    },
+    "REP-018": {
+      "events": 10,
+      "plan_sha256": "52b7b050f0f78719f865927de0f83498347b99b42586d9cc78f1ec48fb3d5125",
+      "unmeasured": []
+    },
+    "REP-019": {
+      "events": 400,
+      "plan_sha256": "18fc23197ff7973aecfb1a0e773e057ea77df1dacb9267a7f5ed7d03126b52ae",
+      "unmeasured": []
+    },
+    "REP-020": {
+      "events": 202,
+      "plan_sha256": "3b4b8854d7eb90199106bababe1d78f7d736443ee2fe35241436dcacb3a7a571",
+      "unmeasured": [
+        "control_present",
+        "control_separated",
+        "negative_control"
+      ]
+    },
+    "REP-021": {
+      "events": 256,
+      "plan_sha256": "cf839db8bd49337139181a0968e0ded938bfedad27f0b38067ab3376e42e97ca",
+      "unmeasured": [
+        "control_present",
+        "control_separated",
+        "negative_control"
+      ]
+    },
+    "REP-022": {
+      "events": 38,
+      "plan_sha256": "d530e621e8646d21d9eba279726f28c3fce9d2821d60cf92ff7c55341d809d5f",
+      "unmeasured": []
+    },
+    "REP-023": {
+      "events": 80,
+      "plan_sha256": "e3c9152213112a2516c0d98feddff3e2d1f41828ac0098c7ff5eb6588de5bbbb",
+      "plan_sha256_py311": "f77191fde37c447f917bbb6983387616824cd8e23fccdc2f2dc4f8ab929eeb8e",
+      "unmeasured": []
+    },
+    "REP-024": {
+      "events": 120,
+      "plan_sha256": "b6d88c82c09827b4c6c2a7aaa3caa678237ec7848e5faa278452bceb5f779da4",
+      "unmeasured": []
+    },
+    "REP-030": {
+      "events": 180,
+      "plan_sha256": "f5778791463228589ed0114defc0d1c98cff00f71d6ad572b4467e024d67c045",
+      "unmeasured": []
+    },
+    "REP-043": {
+      "events": 26,
+      "plan_sha256": "9ce6b678f767856b6fb73cf35ccfefa64f6779e9f7ac9e9b5d48b206a63c2f5c",
+      "unmeasured": []
+    },
+    "REP-028": {
+      "events": 14,
+      "plan_sha256": "02a1ecb99b9b84d26b5e67c6d7063f502aca2f80d8d8ab1c811693525214e4ea",
+      "unmeasured": []
+    },
+    "REP-052": {
+      "events": 28,
+      "plan_sha256": "1030e064f868257783d018b2027c2b58dd9d1eb77c83fb2037c8ba282169dbbd",
+      "unmeasured": []
+    },
+    "REP-053": {
+      "events": 121,
+      "plan_sha256": "fd1e8b2e8d3ade76bcea29c612539b41f41b20e5282448122413c2cc14745452",
+      "unmeasured": []
+    },
+    "REP-054": {
+      "events": 24,
+      "plan_sha256": "9cf5d8d6d88143d1d3ed0301d9bd227eab6a19f80ad33c7b8c18bc0be2e603e7",
+      "unmeasured": []
+    },
+    "REP-046": {
+      "events": 137,
+      "plan_sha256": "04cfb7707d21b0bc2f85bc05b7a26c824dffe65bbf9191d24b135a15fa3fc823",
+      "unmeasured": []
+    }
+  }
+}

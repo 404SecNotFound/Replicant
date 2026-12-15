@@ -16,17 +16,9 @@ name: Offline regression
 on:
   pull_request:
     paths:
-      - "tools/scenario_check.py"
-      - "tests/test_scenario_check.py"
+      - "tools/**"
+      - "tests/**"
       - "replicant/**"
-      - "tools/regression*"
-      - "tools/evidence_json.py"
-      - "tools/specificity.py"
-      - "tests/test_specificity.py"
-      - "tests/test_regression*.py"
-      - "tools/parser_check.py"
-      - "tests/test_parser_check.py"
-      - "tests/test_parser_full.py"
       - "pyproject.toml"
       - ".github/workflows/offline-regression.yml"
   schedule:
@@ -83,8 +75,12 @@ jobs:
             python -m tools.parser_check "$dir"/RUN-*/ --local --full-cef "$full" > "$dir/fields.json"
           done
       - name: All low presets across profiles
-        if: github.event_name != 'pull_request'
         run: python -m tools.regression --catalog --out out/catalog
+      - name: Enforce reviewed plans, field counts, controls and alert limits
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m tools.quality_gate out | tee out/quality.json
       - name: Retain reports and synthetic evidence
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

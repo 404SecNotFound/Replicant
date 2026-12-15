@@ -687,6 +687,10 @@ dependencies installed. The suites report their current totals on completion.
 
 The loopback transport test stands up an in-process UDP, TCP, and TLS receiver, so continuous integration needs no external collector.
 
+The [offline CI policy](tools/regression.md#enforce-the-offline-ci-policy)
+checks every low-preset plan, smoke field counts and synthetic REP-001
+alert limits on relevant pull requests.
+
 ## Roadmap
 
 The next milestone is a paired [REP-001 lab test](tasks/lab-test-runbook.md) against an owner-approved LogRhythm rule. Record the source type, parser and rule revisions, event-time mapping, received counts, positive alert, alert latency and a completed benign observation window. Missing evidence stays inconclusive.
