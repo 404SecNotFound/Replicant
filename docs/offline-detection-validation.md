@@ -174,6 +174,15 @@ replicant replay manifests/evidence/RUN-.../replay.json
 Replay regenerates the plan without opening a collector. It compares parameters,
 event count and canonical event digest. Recipe 1.1 also checks each of the other
 seven files against its SHA-256 digest. Run replay on the unpacked directory.
+Recipe 1.1 requires the full run request, including an explicit duration
+(null for the preset), overrides and effective parameters. Replay rejects
+duplicate JSON keys, invalid field types and legacy versions carrying 1.1
+digest maps. When the manifest hash matches, replay checks the technique,
+vendor, preset, seed, controls, duration, anchor, count and version against it.
+Conflicting identity or malformed input returns exit 3. Effective parameters
+must agree with both the regenerated plan and the intact manifest, preserving
+JSON types. A mismatch fails the plan check with exit 1.
+
 The recipe also fingerprints the resolved technique, contract and available
 engine, renderer, serializer, parser and evaluator source files, including the
 relationship checks. A changed

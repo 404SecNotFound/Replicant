@@ -35,7 +35,11 @@ smaller directories. No upload or server-side evidence listing is involved.
   to inspect the original result or repeat the validation for new evidence.
 - The board rejects duplicate run IDs, an ID that is both listed and
   excluded, and a run newer than the snapshot without an age warning.
-- Invalid run identities are excluded and counted. Exit 1 means review
+- Invalid run identities and malformed replay recipes are excluded and
+  counted. A complete 1.1 recipe must agree with the intact manifest on
+  the run request, even when another control produces identical events.
+  See [replay checks](../docs/offline-detection-validation.md#deterministic-replay).
+  Exit 1 means review
   the `invalid` IDs. Exit 2 means the snapshot could not be built. Exit
   0 means the inventory was read, even when evidence failed or was stale.
 - Gaps list declared fields the profile lacks for each logical family.

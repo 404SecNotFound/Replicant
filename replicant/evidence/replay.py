@@ -17,14 +17,82 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from replicant import __version__
-from replicant.config.settings import Settings
-from replicant.core.models import Catalog, RunRequest
+from replicant.config.settings import VENDORS, Settings
+from replicant.core.models import Catalog, Intensity, RunManifest, RunRequest
 from replicant.core.orchestrator import Orchestrator
 from replicant.evidence.pack import component_digests, file_digest, plan_digest
+
+
+class _Recipe(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    schema_version: Literal["1.0", "1.1"] = "1.0"
+    replicant_version: str
+    technique_id: str
+    intensity: Intensity
+    seed: int
+    controls: Literal["both", "positive", "negative"]
+    anchor_epoch: int
+    vendor: str
+    event_count: int = Field(ge=0)
+    plan_sha256: str
+    duration: str | None = None
+    param_overrides: dict[str, Any] = Field(default_factory=dict)
+    effective_params: dict[str, Any] | None = None
+    artifact_sha256: dict[str, str] | None = None
+    component_sha256: dict[str, str] | None = None
+
+
+def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("duplicate key in replay recipe")
+    return fields
+
+
+def read_recipe(path: Path) -> _Recipe:
+    """Validate the entire recipe before selecting a profile or generating a plan."""
+    data = json.loads(path.read_bytes(), object_pairs_hook=_unique)
+    if not isinstance(data, dict) or data.get("schema_version", "1.0") not in ("1.0", "1.1"):
+        raise ValueError("unsupported replay recipe version")
+    try:
+        recipe = _Recipe.model_validate(data)
+    except ValidationError as exc:
+        raise ValueError("invalid replay recipe fields") from exc
+    if recipe.vendor not in VENDORS:
+        raise ValueError("unknown replay vendor")
+    if recipe.schema_version == "1.1":
+        if recipe.artifact_sha256 is None or recipe.component_sha256 is None:
+            raise ValueError("recipe 1.1 requires artifact and component digests")
+        if recipe.effective_params is None or not {"duration", "param_overrides"} <= data.keys():
+            raise ValueError("recipe 1.1 requires duration, overrides and effective parameters")
+    elif "artifact_sha256" in data or "component_sha256" in data:
+        raise ValueError("recipe digests require schema version 1.1")
+    return recipe
+
+
+def _check_identity(recipe: _Recipe, path: Path) -> RunManifest:
+    """Equal plan hashes can conceal a different control selection or run request."""
+    manifest = RunManifest.model_validate_json(path.read_bytes(), strict=True)
+    for field in (
+        "technique_id",
+        "vendor",
+        "intensity",
+        "seed",
+        "controls",
+        "duration",
+        "anchor_epoch",
+        "replicant_version",
+        "event_count",
+    ):
+        if getattr(recipe, field) != getattr(manifest, field):
+            raise ValueError(f"replay recipe disagrees with manifest on {field}")
+    return manifest
 
 
 class ReplayResult(BaseModel):
@@ -44,59 +112,22 @@ class ReplayResult(BaseModel):
 def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> ReplayResult:
     supplied = Path(path)
     replay_path = supplied / "replay.json" if supplied.is_dir() else supplied
-    data = json.loads(replay_path.read_text(encoding="utf-8"))
-    vendor = str(data["vendor"])
-    replay_settings = settings.model_copy(update={"vendor": vendor})
+    recipe = read_recipe(replay_path)
+    replay_settings = settings.model_copy(update={"vendor": recipe.vendor})
     request = RunRequest(
-        technique_id=str(data["technique_id"]),
-        intensity=str(data["intensity"]),
-        seed=int(data["seed"]),
-        duration=data.get("duration"),
+        technique_id=recipe.technique_id,
+        intensity=recipe.intensity,
+        seed=recipe.seed,
+        duration=recipe.duration,
         no_send=True,
-        controls=str(data["controls"]),
-        anchor_epoch=int(data["anchor_epoch"]),
-        param_overrides=dict(data.get("param_overrides") or {}),
+        controls=recipe.controls,
+        anchor_epoch=recipe.anchor_epoch,
+        param_overrides=recipe.param_overrides,
         pace="burst",
     )
-    orchestrator = Orchestrator(catalog, replay_settings)
-    plan = orchestrator.build_plan(request)
-    observed_hash = plan_digest(plan.events)
-    expected_hash = str(data["plan_sha256"])
-    expected_count = int(data["event_count"])
-    recorded_params = data.get("effective_params")
-    parameters_match = recorded_params is None or plan.effective_params == dict(recorded_params)
-    recorded_version = str(data["replicant_version"])
-    warning = None
-    if recorded_version != __version__:
-        warning = (
-            f"evidence was generated by Replicant {recorded_version}; replay used {__version__}"
-        )
-    hashes = data.get("artifact_sha256")
-    components = data.get("component_sha256")
-    if data.get("schema_version", "1.0") not in {"1.0", "1.1"}:
-        raise ValueError("unsupported replay recipe version")
-    if (hashes is not None and not isinstance(hashes, dict)) or (
-        components is not None and not isinstance(components, dict)
-    ):
-        raise ValueError("invalid recipe digests")
-    if data.get("schema_version") == "1.1" and (
-        not isinstance(hashes, dict) or not isinstance(components, dict)
-    ):
-        raise ValueError("recipe 1.1 requires artifact and component digests")
-    changed_components: list[str] | None = None
-    if components is not None:
-        current = component_digests(
-            catalog.by_id(request.technique_id),
-            orchestrator.validation_contract(request.technique_id),
-            orchestrator.profile,
-            orchestrator.entities,
-        )
-        changed_components = sorted(
-            key
-            for key in current.keys() | components.keys()
-            if current.get(key) != components.get(key)
-        )
-
+    hashes = recipe.artifact_sha256
+    components = recipe.component_sha256
+    manifest = None
     changed: list[str] = []
     if hashes is not None:
         required = {
@@ -116,6 +147,40 @@ def replay_evidence(path: str | Path, catalog: Catalog, settings: Settings) -> R
                 or file_digest(artifact) != hashes.get(name)
             ):
                 changed.append(name)
+        if "manifest.json" not in changed:
+            manifest = _check_identity(recipe, replay_path.parent / "manifest.json")
+
+    orchestrator = Orchestrator(catalog, replay_settings)
+    plan = orchestrator.build_plan(request)
+    observed_hash = plan_digest(plan.events)
+    expected_hash = recipe.plan_sha256
+    expected_count = recipe.event_count
+    # Python considers True, 1 and 1.0 equal. Preserve the types in the evidence.
+    expected_params = json.dumps(recipe.effective_params, sort_keys=True)
+    parameters_match = recipe.effective_params is None or (
+        json.dumps(plan.effective_params, sort_keys=True) == expected_params
+        and (manifest is None or json.dumps(manifest.params, sort_keys=True) == expected_params)
+    )
+    recorded_version = recipe.replicant_version
+    warning = None
+    if recorded_version != __version__:
+        warning = (
+            f"evidence was generated by Replicant {recorded_version}; replay used {__version__}"
+        )
+    changed_components: list[str] | None = None
+    if components is not None:
+        current = component_digests(
+            catalog.by_id(request.technique_id),
+            orchestrator.validation_contract(request.technique_id),
+            orchestrator.profile,
+            orchestrator.entities,
+        )
+        changed_components = sorted(
+            key
+            for key in current.keys() | components.keys()
+            if current.get(key) != components.get(key)
+        )
+
     return ReplayResult(
         artifacts_match=not changed if hashes is not None else None,
         changed_artifacts=changed,

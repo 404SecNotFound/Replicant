@@ -32,7 +32,7 @@ from replicant.cef import serializer
 from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import Catalog, RunManifest, load_catalog, load_scenario_catalog
 from replicant.core.orchestrator import Orchestrator
-from replicant.evidence.replay import replay_evidence
+from replicant.evidence.replay import read_recipe, replay_evidence
 from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
 from replicant.scenario import engine
 from replicant.scenario.composer import ComposedPlan, compose
@@ -84,13 +84,13 @@ def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict
         raise ValueError("linked evidence")
     result = ValidationResult.model_validate_json((pack / "result.json").read_bytes())
     manifest = RunManifest.model_validate_json((pack / "manifest.json").read_bytes())
-    recipe = json.loads((pack / "replay.json").read_bytes())
-    if not isinstance(recipe, dict) or not (
+    recipe = read_recipe(pack / "replay.json")
+    if not (
         manifest.run_id == result.run_id == pack.name
-        and manifest.technique_id == result.technique_id == recipe["technique_id"]
-        and manifest.vendor == recipe["vendor"]
-        and manifest.seed == result.seed == recipe["seed"]
-        and manifest.intensity == result.intensity == recipe["intensity"]
+        and manifest.technique_id == result.technique_id == recipe.technique_id
+        and manifest.vendor == recipe.vendor
+        and manifest.seed == result.seed == recipe.seed
+        and manifest.intensity == result.intensity == recipe.intensity
         and manifest.ended_at
         and not manifest.partial
         and manifest.status == "done"
@@ -108,7 +108,7 @@ def _run(pack: Path, catalog: Catalog, vendor: str, now: int, days: int) -> dict
     reasons: list[str] = []
     if ended > now or now - ended > days * 86400:
         reasons.append("age")
-    if recipe.get("schema_version") != "1.1":
+    if recipe.schema_version != "1.1":
         reasons.append("unverifiable recipe")
     else:
         replay = replay_evidence(pack, catalog, Settings(vendor=vendor)).model_dump()
