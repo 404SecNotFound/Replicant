@@ -79,6 +79,14 @@ Exit 0 means every expectation passed, 1 means a measured failure, 2 means
 a case could not run and 3 indicates a suite or output error. Failures take
 precedence over case errors. Argument parser errors use exit 2.
 
+## Review rendered field changes
+
+The workflow also [checks CEF schema drift](schema_drift.md) on every
+low-preset record across profiles. Inspect `schema-drift.json` in the
+artifact for field changes by family and action. This check runs before
+the catalog suite. A failure can stop the workflow before the catalog
+summary is generated.
+
 ## Enforce the offline CI policy
 
 The offline regression workflow now runs the smoke suite and the entire

@@ -375,6 +375,9 @@ and checks the seven files listed in the recipe separately. CLI packs default to
 `manifests/evidence`. Web packs live in `manifests/web-evidence`, with the latest
 20 completed web packs retained by default. Existing mixed archives remain on disk.
 
+The [CEF schema check](tools/schema_drift.md) compares every low-preset
+record with reviewed layouts and identifies changed fields by family and action.
+
 See the [offline validation contract and evidence reference](docs/offline-detection-validation.md).
 
 <img src="docs/images/webui-validation.jpg" alt="A technique validation contract with expected event family and fields, Tier 0 and Tier 1 actions, a Tier 0 pass, and delivery and detection dimensions clearly marked NOT RUN" width="900" />
