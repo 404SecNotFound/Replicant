@@ -58,3 +58,53 @@ Exit 0 means the inventory was built, including any gaps. Exit 1 flags
 invalid packs that could not be trusted or assigned to a vendor. Exit 2
 means an input or configuration error prevented a reliable inventory.
 Keep the JSON private because it includes local run IDs.
+
+## Export the next checks
+
+Add `--write-suite FILE` to generate a [regression suite](regression.md)
+for one profile. The inventory still covers all entries. Export takes
+one next step per eligible entry, in report order. Missing plans produce
+`plan` cases. A passing plan with no matching receipt produces an `ingest`
+case. Failed and stale measurements need investigation first. Current
+entries are omitted. The exporter never runs the cases.
+
+For a small rehearsal, start with an empty directory and select Collection.
+
+```bash
+work=$(mktemp -d)
+mkdir "$work/packs"
+python -m tools.attack_gaps "$work/packs" --focus TA0009 --only-focus \
+  --limit 1 --write-suite "$work/plan.yaml" > "$work/before.json"
+cat "$work/plan.yaml"
+```
+
+After reviewing the YAML, run the plan. Scan its unpacked evidence to
+propose the local TCP check. The last scan reads the ingest pack, which
+includes a plan measurement too.
+
+```bash
+python -m tools.regression --suite "$work/plan.yaml" --out "$work/plan"
+python -m tools.attack_gaps "$work/plan/evidence" --focus TA0009 --only-focus \
+  --write-suite "$work/receipt.yaml" > "$work/next.json"
+cat "$work/receipt.yaml"
+python -m tools.regression --suite "$work/receipt.yaml" --out "$work/receipt"
+python -m tools.attack_gaps "$work/receipt/evidence" --focus TA0009 --only-focus \
+  --write-suite "$work/rest.yaml" > "$work/after.json"
+```
+
+The sample ends with `suite.status` equal to `empty` and no rest file.
+For a real review, preserve earlier packs and include all relevant runs in
+the directory you rescan. Use a new output name outside any run directory.
+The YAML contains case definitions only. Rebuild after changing evidence.
+
+- `--focus` prioritizes entries. Add `--only-focus` to restrict export
+  to matching entries. Every requested ID must then have a mapping.
+  `--limit N` caps the export at a positive number of cases. Both export
+  options require `--write-suite`. The runner uses TCP for loopback, so
+  UDP inventories cannot export suites.
+- Run a suite only after exit 0 and status `written`. Check `cases` and
+  `remaining` for the selected scope. An empty queue can coexist with
+  failures or stale packs. Review the inventory even when no file is written.
+- Invalid packs withhold the entire suite and return 1. Incompatible
+  options or a destination error return 2. Discard any incomplete output
+  after an I/O error. Existing files are never replaced.
