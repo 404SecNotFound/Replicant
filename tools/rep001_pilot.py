@@ -101,6 +101,33 @@ def _epoch(value: str) -> int:
     return int(stamp.timestamp())
 
 
+def _mapping_diff(expected: list[Event], observed: list[Event]) -> dict[str, Any] | None:
+    """Compare complete rows first. Per-field counts cannot prove row associations."""
+    planned, parsed = Counter(expected), Counter(observed)
+    if planned == parsed:
+        return None
+
+    differences = {}
+    for name in Event.model_fields:
+        wanted = Counter(getattr(row, name) for row in expected)
+        actual = Counter(getattr(row, name) for row in observed)
+        if wanted != actual:
+            differences[name] = {
+                "missing": (wanted - actual).total(),
+                "unexpected": (actual - wanted).total(),
+            }
+    # An unknown row is unexpected on its first occurrence. Only later copies
+    # are duplicates. Respect legitimately repeated rows in the plan.
+    duplicates = sum(max(0, n - max(1, planned[row])) for row, n in parsed.items())
+    return dict(
+        exact_rows=(planned & parsed).total(),
+        missing=(planned - parsed).total(),
+        unexpected=(parsed - planned).total(),
+        duplicate_excess=duplicates,
+        field_differences=differences,
+    )
+
+
 def _review(
     control: Control, manifest: Manifest, export: Export, scope: Scope, now: int
 ) -> dict[str, Any]:
@@ -179,19 +206,29 @@ def _review(
         query_start=export.query_start,
         observed_through=export.observed_through,
     )
-    if not (
-        export.run_id == run
-        and export.revision == scope.revision
-        and export.complete
-        and export.query_start <= first
-        and last <= ended <= deadline <= export.observed_through <= now
-    ):
-        return report
+    issues = []
+    if export.run_id != run:
+        issues.append("run_mismatch")
+    if export.revision != scope.revision:
+        issues.append("revision_mismatch")
+    if not export.complete:
+        issues.append("incomplete_export")
+    if export.query_start > first:
+        issues.append("late_query_start")
+    if ended < last:
+        issues.append("early_run_end")
+    if export.observed_through < deadline:
+        issues.append("short_window")
+        report["shortfall_seconds"] = deadline - export.observed_through
+    if export.observed_through > now:
+        issues.append("future_observation")
+    if issues:
+        return dict(report, issues=issues)
     if export.raw_count != count:
-        return dict(report, stage="receipt", verdict="fail")
-    if Counter(export.events) != Counter(expected):
-        missing = Counter(expected) - Counter(export.events)
-        return dict(report, stage="mapping", verdict="fail", missing=sum(missing.values()))
+        return dict(report, stage="receipt", verdict="fail", receipt_delta=export.raw_count - count)
+    difference = _mapping_diff(expected, export.events)
+    if difference:
+        return dict(report, stage="mapping", verdict="fail", **difference)
     pivot = expected[0]
     seen: set[str] = set()
     for alert in export.alerts:
@@ -228,7 +265,11 @@ def review(directory: Path, now: int) -> dict[str, Any]:
         "input_sha256": {},
     }
 
+    reading: str | None = None
+
     def read(name: str) -> bytes:
+        nonlocal reading
+        reading = name
         data = (directory / name).read_bytes()
         result["input_sha256"][name] = hashlib.sha256(data).hexdigest()
         return data
@@ -242,6 +283,7 @@ def review(directory: Path, now: int) -> dict[str, Any]:
         negative = Manifest.model_validate_json(read("negative.manifest.json"), strict=True)
         first = Export.model_validate_json(read("positive.json"))
         second = Export.model_validate_json(read("negative.json"))
+        reading = None
         if (
             positive.run_id == negative.run_id
             or positive.target != negative.target
@@ -263,8 +305,19 @@ def review(directory: Path, now: int) -> dict[str, Any]:
     except (OSError, ValueError, OverflowError, ValidationError) as exc:
         # Avoid echoing raw lab data on schema errors.
         result.update(stage="inputs", error=type(exc).__name__)
+        if reading is not None:
+            result["file"] = reading
         if isinstance(exc, ValidationError):
-            result["field"] = list(exc.errors(include_input=False)[0]["loc"])
+            # Locations can contain untrusted extra keys even with include_input=False.
+            known = {
+                k
+                for model in (Manifest, Scope, Revision, Export, Event, Alert)
+                for k in model.model_fields
+            }
+            result["field"] = [
+                part if isinstance(part, int) or part in known else "<unknown>"
+                for part in exc.errors(include_input=False)[0]["loc"]
+            ]
     return result
 
 
