@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -38,7 +39,14 @@ class Plan(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     events: Count
     plan_sha256: regression.Digest
+    plan_sha256_py311: regression.Digest | None = None
     unmeasured: list[Literal["control_present", "control_separated", "negative_control"]]
+
+    def expected_digest(self) -> str:
+        # Python 3.12 changed float summation. REP-023 has one different timestamp.
+        if sys.version_info[:2] == (3, 11) and self.plan_sha256_py311 is not None:
+            return self.plan_sha256_py311
+        return self.plan_sha256
 
 
 class Policy(BaseModel):
@@ -76,7 +84,7 @@ def evaluate(root: Path) -> dict[str, Any]:
                 continue
             if row.events != reference.events:
                 differences.append(f"{key} event count changed")
-            if row.plan_sha256 != reference.plan_sha256:
+            if row.plan_sha256 != reference.expected_digest():
                 differences.append(f"{key} plan digest changed")
             for field in CONTROL:
                 expected = "not_run" if field in reference.unmeasured else "pass"
@@ -107,6 +115,7 @@ def evaluate(root: Path) -> dict[str, Any]:
         differences.append("REP-001 alert comparison or limit failed")
     return dict(
         schema="replicant-quality-gate-1",
+        python=f"{sys.version_info.major}.{sys.version_info.minor}",
         detection="not_run",
         verdict="blocked" if differences else "pass",
         cases=cases,

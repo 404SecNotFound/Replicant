@@ -73,13 +73,32 @@ def run(packet, monkeypatch, capsys):
 
 def test_gate_covers_catalog_smoke_and_alert_limits(packet, monkeypatch, capsys):
     code, d = run(packet, monkeypatch, capsys)
-    assert code == 0 and d["verdict"] == "pass" and d["differences"] == []
+    assert code == 0 and d["verdict"] == "pass" and d["differences"] == [], d
     assert d["cases"] == {
         "smoke": 7,
         "catalog": 3 * len(load_catalog(TECHNIQUE_CATALOG).techniques),
     }
     assert d["alerts"]["missed_positives"]["maximum"] == 0
     assert d["alerts"]["false_alerts"] == dict(observed=6, maximum=6, passed=True)
+
+
+def test_cross_runtime_plan_digest_is_not_a_fallback(packet, monkeypatch, capsys):
+    path = packet / "catalog/results.json"
+    data = json.loads(path.read_bytes())
+    other = (
+        "e3c9152213112a2516c0d98feddff3e2d1f41828ac0098c7ff5eb6588de5bbbb"
+        if sys.version_info[:2] == (3, 11)
+        else "f77191fde37c447f917bbb6983387616824cd8e23fccdc2f2dc4f8ab929eeb8e"
+    )
+    for row in data["results"]:
+        if row["case"]["technique"] == "REP-023":
+            assert row["plan_sha256"] != other
+            row["plan_sha256"] = other
+    path.write_text(json.dumps(data))
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 1
+    assert len(report["differences"]) == 3
+    assert all("REP-023" in message for message in report["differences"])
 
 
 @pytest.mark.parametrize(

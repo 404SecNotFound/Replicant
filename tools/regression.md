@@ -109,6 +109,15 @@ Every other control must pass. Ingestion results must include emitter,
 receiver and receipt fingerprints. Use [baseline comparison](#compare-with-a-reviewed-run)
 when you also need exact source component identity.
 
+Generate and check the inputs with the same Python interpreter. The report
+records its major and minor version. Python 3.12 changed how `sum` adds
+floats. On 3.11 the last control event for REP-023 low at seed 1337 lands
+one second earlier, changing the sorted plan. The policy selects the
+reviewed `plan_sha256_py311` for this case on Python 3.11 only. It still
+requires exactly one digest across all three profiles for a given runtime.
+When reviewing that plan, compare both versions with the same preset.
+Evidence replay and baseline checks continue to compare the original hash.
+
 The gate independently scores `reference.json` and `unchanged.json`
 from the [REP-001 exercise](specificity.md#try-the-comparison-without-lab-data).
 The numeric fixture permits zero missed positives and at most six benign

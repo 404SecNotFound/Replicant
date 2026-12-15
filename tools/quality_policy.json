@@ -170,6 +170,7 @@
     "REP-023": {
       "events": 80,
       "plan_sha256": "e3c9152213112a2516c0d98feddff3e2d1f41828ac0098c7ff5eb6588de5bbbb",
+      "plan_sha256_py311": "f77191fde37c447f917bbb6983387616824cd8e23fccdc2f2dc4f8ab929eeb8e",
       "unmeasured": []
     },
     "REP-024": {
