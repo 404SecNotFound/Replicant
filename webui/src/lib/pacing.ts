@@ -14,11 +14,8 @@
 
 // The delivery shape, as the run form sees it.
 //
-// A plan carries a per-event time. Replicant used to ignore it and send as fast
-// as the rate cap allowed, so a four hour beacon reached the collector as a three
-// second burst carrying four hours of timestamps. Measured against a live
-// LogRhythm collector: 49 events in 3 seconds, spread over 238 minutes. Nothing
-// keyed on the interval between events can work on that.
+// Burst can deliver hours of timestamps in seconds. A rule using the parsed
+// event clock can see a different interval from one using arrival time.
 //
 // "burst" and "plan" are implementation words, so the form does not rely on them.
 // Each option carries the consequence in plain words with the real numbers in it,
@@ -34,7 +31,7 @@ export interface PlanPreview {
   plan_span_s: number;
   /** The span the rendered timestamps will claim once a speed is applied. */
   compressed_span_s: number;
-  /** How long delivery actually takes at this pace, speed and rate cap. */
+  /** Scheduled collector delay, zero for renders without a collector. */
   projected_s: number;
   /**
    * The same figure for every pace, so each option can carry its own duration.
@@ -82,29 +79,26 @@ export function paceConsequence(
   pace: PaceChoice,
   speed: number,
   preview: PlanPreview | null,
+  sending = true,
 ): string {
+  if (!sending) {
+    const detail = preview
+      ? `Rendered timestamps span ${fmtSpan(preview.compressed_span_s)}.`
+      : "Plan speed changes the rendered timestamps.";
+    return `Offline render with no collector wait. ${detail}`;
+  }
   if (pace === "burst") {
-    const tail =
-      "so a rule keyed on the interval between events has nothing to match.";
-    if (!preview) {
-      return `Sends as fast as the rate cap allows, ignoring the gaps in the plan's timeline. The timestamps still carry those gaps, ${tail}`;
-    }
-    return `Sends ${preview.event_count} events as fast as the rate cap allows: about ${fmtSpan(preview.projected_by_pace.burst)}. The timestamps still span ${fmtSpan(preview.plan_span_s)}, ${tail}`;
+    const timing = preview
+      ? `Estimated send time is ${fmtSpan(preview.projected_by_pace.burst)}. Event timestamps span ${fmtSpan(preview.plan_span_s)}.`
+      : "Sends as fast as the rate cap allows.";
+    return `${timing} Burst preserves event timestamps. Arrival times can be much closer together.`;
   }
 
+  const estimate = preview
+    ? ` Estimated send time is ${fmtSpan(preview.projected_by_pace.plan)}.`
+    : "";
   if (speed === 1) {
-    if (!preview) {
-      return "Sends each event when the plan says it happens, so the collector sees the real intervals.";
-    }
-    return `Sends each event when the plan says it happens. This run takes ${fmtSpan(preview.projected_by_pace.plan)}, and event time matches send time throughout.`;
+    return `Sends follow the planned gaps, subject to the rate cap.${estimate}`;
   }
-
-  // Compression preserves relative timing and changes absolute intervals. That is
-  // the trade, and it belongs next to the time it saves rather than in a manual.
-  const caveat =
-    "Event times compress with the schedule, so a rule keyed on the real gaps will not match. Use 1x to validate a rule.";
-  if (!preview) {
-    return `Sends each event when the plan says it happens, compressed ${speed}x. ${caveat}`;
-  }
-  return `Sends each event when the plan says it happens, compressed ${speed}x: ${fmtSpan(preview.plan_span_s)} of activity delivered in ${fmtSpan(preview.projected_by_pace.plan)}. ${caveat}`;
+  return `Compresses event timestamps and the send schedule ${speed}x.${estimate} Rounding can change the gaps. Use 1x to validate a rule.`;
 }

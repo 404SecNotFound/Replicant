@@ -349,6 +349,7 @@ describe("RunPanel destination", () => {
 
 describe("RunPanel pacing", () => {
   beforeEach(() => {
+    vi.mocked(getActiveRun).mockResolvedValue(NO_ACTIVE_RUN);
     vi.mocked(getPlanPreview).mockResolvedValue({
       event_count: 49,
       plan_span_s: 14280,
@@ -399,6 +400,21 @@ describe("RunPanel pacing", () => {
     expect(await screen.findByRole("radio", { name: /burst/i })).toBeChecked();
   });
 
+  it("shows event time without a collector estimate for offline renders", async () => {
+    renderPanel();
+    fireEvent.click(screen.getByRole("switch", { name: /Collector/ }));
+    fireEvent.click(screen.getByRole("switch", { name: /File/ }));
+    fireEvent.click(screen.getByRole("radio", { name: /plan time/i }));
+    await waitFor(() =>
+      expect(screen.getByTestId("pace-consequence")).toHaveTextContent(/no collector wait/i),
+    );
+    expect(screen.getByRole("radio", { name: /plan time/i })).not.toHaveAccessibleName(/3h/);
+    expect(screen.getByText(/unpaced render/i)).toBeInTheDocument();
+    expect(screen.queryByText("Estimated send time")).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: /Collector/ }));
+    await waitFor(() => expect(screen.getByTestId("pace-consequence")).toHaveTextContent(/3h 58m/));
+  });
+
   it("warns that a burst leaves the timestamps spread out", async () => {
     vi.mocked(getPlanPreview).mockResolvedValue({
       event_count: 49,
@@ -416,7 +432,7 @@ describe("RunPanel pacing", () => {
     await waitFor(() =>
       expect(screen.getByTestId("pace-consequence")).toHaveTextContent(/3h 58m/),
     );
-    expect(screen.getByTestId("pace-consequence")).toHaveTextContent(/nothing to match/i);
+    expect(screen.getByTestId("pace-consequence")).toHaveTextContent(/arrival times/i);
   });
 
   it("hides the speed control when it could not do anything", () => {
@@ -445,7 +461,7 @@ describe("RunPanel pacing", () => {
     fireEvent.change(await screen.findByLabelText(/speed/i), { target: { value: "60" } });
 
     await waitFor(() =>
-      expect(screen.getByTestId("pace-consequence")).toHaveTextContent(/will not match/i),
+      expect(screen.getByTestId("pace-consequence")).toHaveTextContent(/use 1x/i),
     );
   });
 });

@@ -566,7 +566,9 @@ and the [initial experiment results](docs/typesafe-experiments-2026-09-16.md).
 
 ## Determinism and testing
 
-The Scenario Engine does no I/O and is seeded, so the same seed plus technique plus parameters yields the same event stream. Event times are computed from a fixed anchor plus a deterministic offset, so a run written to a file is byte-identical across runs. That property makes both the tool and the detections it exercises reproducible.
+To reproduce a CEF file, keep the generator version, seed, settings, vendor,
+parameters and event-time anchor fixed. Use file-only output with synthetic
+marking off for a byte comparison. Marking embeds a new run ID each time.
 
 ### Event times, and when to override the anchor
 
@@ -587,22 +589,29 @@ The web UI exposes the same choice as an **Anchor** control in the run form, def
 
 ### Pacing: when the events actually leave
 
-The anchor decides what time an event *claims*. Pacing decides when it *arrives*, and the two have to agree or an interval-keyed rule has nothing to work with.
+An event timestamp says when an event happened in the simulation. The
+collector sees a separate arrival time. Check which clock your rule uses
+before interpreting a missed alert.
 
-A plan carries a per-event time. REP-001 at low intensity is 49 callback events spread over 238 minutes plus 49 irregular control events in the same four-hour window. Replicant used to send a whole plan as fast as the rate cap allowed: a short burst carrying hours of timestamps. A beacon rule asking for N callbacks at a regular interval over M minutes sees every callback at once, so it never fires, or fires on the wrong shape.
+- **Plan** follows the gaps between events and is the default for a collector.
+  Replicant spreads events with the same timestamp across that second. A rate
+  limit, a slow sender or a delayed network can stretch the arrival gaps.
+- **Burst** preserves the timestamps and sends as quickly as the rate cap
+  allows. An event-time rule may still match. An arrival-time rule sees a
+  much shorter interval. Replicant warns if any timestamp is more than 60
+  seconds ahead of its scheduled send.
+- **Speed** scales both the event timestamps and the plan schedule. Use 1×
+  for cadence tests. Faster settings are useful for checking transport.
 
-```bash
-replicant run REP-001 --anchor now --pace plan --host 10.20.0.50   # 4h beacon takes 4h
-replicant run REP-001 --anchor now --pace plan --speed 60 --host 10.20.0.50   # 4h in 4m
-replicant run REP-001 --anchor now --pace burst --host 10.20.0.50  # all at once
-```
+The CLI and the web preview estimate the scheduled send time. The API fields
+`projected_s` and `projected_by_pace` are zero without a collector. Rendering
+and file I/O still take time. File-only runs default to burst. An explicit
+`--pace plan` lets you adjust timestamps with `--speed` without waiting for
+each event. Enabling both file and collector output keeps collector pacing.
 
-- **`plan`** reproduces the plan's own gaps. Event time equals send time throughout, and nothing is future-dated. This is the default whenever events go to a collector.
-- **`burst`** is the old behaviour: as fast as `--rate` allows, plan timeline ignored. The default for `--to-file`, where the wall clock means nothing.
-- Events that share one second of event time (`eventtime` is integer seconds) are spread evenly across that second rather than sent back to back, so a dense second arrives as a stream. Each still leaves inside its own second. With `--pace burst --anchor now`, events stamped more than 60 seconds ahead of their send time produce a warning on stderr and a manifest `notes` entry.
-- **`--speed N`** compresses both timestamps and pacing. Whole-second rounding can change the variation between gaps. REP-001 records the compressed gap coefficient of variation in the manifest. Use original cadence for rule testing and compression for transport checks.
-
-`--rate` is separate from pacing. It can lower the configured events-per-second flood guard for one run, but it cannot raise that collector-protection ceiling. The effective rate acts as a floor on how close two sends can ever be under either pace. Pacing sets the shape; rate sets the ceiling.
+Use `--rate` to lower the configured send ceiling for a run. The ceiling
+still applies under both modes. The [timing checks](tasks/lab-test-runbook.md#phase-6-timing-fidelity-suite-i)
+explain how to measure arrival spacing in an authorized lab.
 
 ### Syslog envelope and header time zone
 
@@ -617,38 +626,45 @@ replicant run REP-001 --anchor now --syslog-format rfc5424 --host 10.20.0.50  # 
 
 ### Duration: how much of the behaviour to emulate
 
-`--duration` says how long the simulated activity should last. It works on every one of the 31 techniques and on scenarios:
+Use `--duration` to shorten a REP-001 observation window while retaining
+the preset cadence. Use `--speed` to keep the callbacks and compress the
+gaps. Compare the rendered FortiGate timestamps offline in a fresh directory.
 
 ```bash
-replicant run REP-001 --duration 2h --anchor now --pace plan --host 10.20.0.50        # 2h of C2 beacon
-replicant scenario run SCEN-003 --duration 2h --anchor now --pace plan --host 10.20.0.50  # 2h kill chain
+replicant run REP-001 --vendor fortigate --seed 1337 --intensity medium --controls positive --pace plan --no-send --to-file ./original.log
+replicant run REP-001 --vendor fortigate --seed 1337 --intensity medium --controls positive --pace plan --duration 2h --no-send --to-file ./two-hours.log
+replicant run REP-001 --vendor fortigate --seed 1337 --intensity medium --controls positive --pace plan --speed 6 --no-send --to-file ./speed-6.log
+replicant run REP-001 --vendor fortigate --seed 1337 --intensity medium --controls positive --pace plan --speed 60 --no-send --to-file ./speed-60.log
 ```
 
-**Duration and `--speed` are not two ways of doing the same thing, and the difference decides whether a detection can fire.**
+| Output | Callbacks | First to last event (seconds) | Gaps (seconds) |
+| --- | ---: | ---: | ---: |
+| `original.log` | 243 | 14399 | 51 to 69 |
+| `two-hours.log` | 122 | 7169 | 51 to 68 |
+| `speed-6.log` | 243 | 2400 | 8 to 12 |
+| `speed-60.log` | 243 | 240 | 0 to 2 |
 
-| | event count | intervals | use it for |
-|---|---|---|---|
-| `--duration 2h` | falls | **preserved** | pointing a rule at a shorter but genuine window |
-| `--speed 6` | preserved | **divided by 6** | a fast smoke test, when interval fidelity does not matter |
+These values apply to the positive stream at this seed. The two-hour
+window ends just after the last callback. At 60×, whole-second rounding
+gives some callbacks the same timestamp. The [manifest](docs/run-manifest.md)
+reports variation in the compressed gaps for each selected stream.
 
-A 2-hour C2 beacon under `--duration` is 24 callbacks five minutes apart. The same thing under `--speed` is 240 callbacks fifty seconds apart, which is not a beacon any interval-keyed rule will recognise. Where the gap between events *is* the signal, duration is what you want.
+Scenario duration scales stage offsets and windows. A stage pinned to an
+absolute window can extend the result. For example, SCEN-001 may need to
+wait for the next 00:00–06:00 window for REP-005. Check the manifest for
+timing constraints.
 
-For a scenario, duration scales the stage offsets and each stage's own window together, so the kill chain keeps its order and its relative spacing while every technique inside it keeps its characteristic interval.
+### Run the checks
 
-One thing deliberately resists scaling. A stage pinned to an absolute window answers to the clock rather than to the scenario: REP-005 is off-hours bulk transfer and off-hours is 00:00-06:00, so SCEN-001 cannot be compressed below the gap to the next off-hours window after its stage anchor. The run says so in its manifest rather than quietly returning something longer than you asked for. Asking a single off-hours technique for more than six hours is capped at the window for the same reason.
-
-The run form carries the same choice as a **Pacing** control, with both options priced from your actual plan (`Plan time 3h 58m` beside `Burst 0.2s`) and the consequence written underneath, so the duration is visible before you commit rather than discovered by watching a prompt not come back.
-
-The suite covers CEF golden lines and render paths for all three vendor profiles,
-scenario determinism and distribution bounds, loopback UDP, TCP, and TLS
-transport, catalog validation, the orchestrator end-to-end, and the web API.
+Use a source checkout with the development dependencies and the web UI
+dependencies installed. The suites report their current totals on completion.
 
 ```bash
-./.venv/bin/pytest          # 1,244 tests
-(cd webui && npm test)      # 219 frontend tests
-./.venv/bin/black --check .
-./.venv/bin/ruff check .
-./.venv/bin/mypy replicant
+./.venv/bin/python -m pytest
+(cd webui && npm test)
+./.venv/bin/black --check replicant tests tools experiments/typesafe/run.py
+./.venv/bin/ruff check replicant tests tools experiments/typesafe/run.py
+./.venv/bin/mypy replicant tools experiments/typesafe/run.py
 ```
 
 The loopback transport test stands up an in-process UDP, TCP, and TLS receiver, so continuous integration needs no external collector.

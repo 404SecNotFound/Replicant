@@ -321,7 +321,7 @@ class _ManifestCheckpoint:
 
 @dataclass
 class PacingPreview:
-    """What a run will cost on the wall clock, worked out before it starts.
+    """Event-time span and scheduled delay before a collector send.
 
     Plan pacing turns a three second run into a four hour one. That is the whole
     point of it and it must never be a surprise, so the CLI prints this before the
@@ -334,10 +334,9 @@ class PacingPreview:
     #: The span the rendered timestamps will actually claim. Equal to
     #: ``plan_span_s`` unless a speed compressed them, and the two differ for a
     #: reason worth showing: under burst the timestamps still claim the full span
-    #: while delivery takes a fraction of a second, which is precisely why a burst
-    #: run cannot satisfy a rule keyed on the interval between events.
+    #: while arrival intervals can be much shorter.
     compressed_span_s: int
-    #: How long delivery actually takes at this pace, speed and rate cap.
+    #: Scheduled collector delay only. File rendering and I/O time are unknown.
     projected_s: float
     #: The same figure for every pace, not only the selected one. A form that
     #: could price only the current choice would either show a stale number for
@@ -350,17 +349,17 @@ class PacingPreview:
     #: than ``FUTURE_TOLERANCE_S`` ahead of their own send time (burst with
     #: ``--anchor now`` is the common case). None when sending nothing.
     future_warning: str | None = None
+    sending: bool = True
 
     def describe(self) -> str:
-        if self.pace == "plan":
-            shape = "plan timeline" + ("" if self.speed == 1.0 else f" compressed {self.speed:g}x")
-        else:
-            shape = "burst, plan timeline ignored"
-        return (
-            f"pacing: {shape}. {self.event_count} events spanning "
-            f"{format_span(self.plan_span_s)} of event time; this run will take "
-            f"{format_span(self.projected_s)}."
-        )
+        span = format_span(self.compressed_span_s)
+        events = f"{self.event_count} events spanning {span} of event time"
+        if not self.sending:
+            return f"Offline render with no collector wait. {events}."
+        shape = "Burst delivery" if self.pace == "burst" else "Plan pacing"
+        if self.speed != 1.0:
+            shape += f" compressed {self.speed:g}x"
+        return f"{shape}. Sending will take about {format_span(self.projected_s)}. {events}."
 
 
 @dataclass
@@ -1374,16 +1373,16 @@ class Orchestrator:
     ) -> PacingPreview:
         resolved = self._resolve_pace(pace, speed, sending=sending)
         eps_cap = self._effective_eps_cap(rate_override)
-        # The cap protects a collector and `_emit` waits only when an emitter is
-        # present. A file/dry preview must not price a limiter that the run will
-        # never apply.
-        interval = 1.0 / eps_cap if sending and eps_cap > 0 else 0.0
         compressed = compress_timeline(events, speed)
-        # Burst reads only the count, so compression cannot change its figure.
-        by_pace = {
-            "plan": projected_seconds(send_offsets(compressed, pace="plan", interval=interval)),
-            "burst": projected_seconds(send_offsets(events, pace="burst", interval=interval)),
-        }
+        # _emit only waits when it has an emitter. Speed still rewrites timestamps
+        # in files even though no wall-clock delay is applied there.
+        by_pace = {"plan": 0.0, "burst": 0.0}
+        if sending:
+            interval = 1.0 / eps_cap if eps_cap > 0 else 0.0
+            by_pace = {
+                "plan": projected_seconds(send_offsets(compressed, pace="plan", interval=interval)),
+                "burst": projected_seconds(send_offsets(events, pace="burst", interval=interval)),
+            }
         future = self._future_warning(
             events, pace=resolved, speed=speed, eps_cap=eps_cap, sending=sending
         )
@@ -1398,6 +1397,7 @@ class Orchestrator:
             pace=resolved,
             speed=speed,
             future_warning=future,
+            sending=sending,
         )
 
     def _resolve_pace(self, pace: Pace | None, speed: float, *, sending: bool) -> Pace:

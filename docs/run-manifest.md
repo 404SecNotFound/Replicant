@@ -82,11 +82,13 @@ the header was host local time and these fields did not exist. RFC 5424 always
 writes an explicit offset, so under `rfc5424` this field only says which offset
 was written.
 
-`notes` currently records one case: a send whose pacing would deliver events
-stamped more than 60 seconds ahead of their own send time, which is what
-`--pace burst --anchor now` does to any plan longer than a minute. The same text
-is printed to stderr before the run. The anchor-drift warning is not recorded
-here because it is a property of the request (`anchor_epoch` already holds it).
+`notes` includes a warning when a timestamp would be more than 60 seconds
+ahead of its scheduled send. For a single REP-001 run with `--speed` other
+than 1, it also records the event count and coefficient of variation of
+the rounded gaps for each selected stream, including file-only renders.
+An undefined coefficient means there is no usable mean gap. These are
+event-time calculations. Measure arrivals separately at the receiver.
+Use `anchor_epoch` to check the original event-time anchor.
 
 A run ended by SIGTERM (`systemd stop`, `docker stop`) finalizes exactly as a
 kill-switch stop: `status="stopped"`, `ended_at` set, and `partial` by count. The

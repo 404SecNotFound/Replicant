@@ -1458,7 +1458,7 @@ export function RunPanel({
           <span className="u-label">Pacing</span>
           <div role="radiogroup" aria-label="Pacing" className="flex flex-wrap gap-4">
             {(["plan", "burst"] as const).map((choice) => {
-              const projected = projectedFor(choice, preview);
+              const projected = sending ? projectedFor(choice, preview) : null;
               return (
                 <label
                   key={choice}
@@ -1504,7 +1504,7 @@ export function RunPanel({
           data-testid="pace-consequence"
           className="mt-2 text-body leading-relaxed text-muted-foreground"
         >
-          {paceConsequence(pace, speedNum, preview)}
+          {paceConsequence(pace, effectiveSpeed, preview, sending)}
         </p>
       </div>
 
@@ -1536,7 +1536,7 @@ export function RunPanel({
           </section>
         </div>
         <div className="min-w-0 space-y-4">
-          <TechniquePreview technique={technique} vendor={vendor} preview={preview} pending={previewPending} />
+          <TechniquePreview sending={sending} technique={technique} vendor={vendor} preview={preview} pending={previewPending} />
         </div>
       </div>
       <div className="mt-5"><TechniqueReference technique={technique} vendor={vendor} /></div>

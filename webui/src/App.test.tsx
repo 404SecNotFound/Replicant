@@ -1025,7 +1025,10 @@ describe("workspace drafts and run evidence", () => {
     expect(await screen.findByText("49")).toBeVisible();
     fireEvent.click(screen.getByRole("radio", { name: "high" }));
     expect(screen.queryByText("49")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Calculating…")).toHaveLength(3);
+    // Only the event count and timestamp span depend on the offline plan.
+    expect(screen.getAllByText("Calculating…")).toHaveLength(2);
+    expect(screen.getByText("Unpaced render")).toBeVisible();
+    expect(screen.queryByText("3h 58m")).not.toBeInTheDocument();
     await waitFor(() => expect(api.getPlanPreview).toHaveBeenLastCalledWith(expect.objectContaining({ intensity: "high" })));
     await act(async () => { pending.resolve({ ...initial, event_count: 91 }); });
     expect(screen.getByText("91")).toBeVisible();

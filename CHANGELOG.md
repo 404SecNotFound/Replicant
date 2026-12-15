@@ -23,6 +23,14 @@ Claims that have not been validated against a live vendor build or a real host a
 - The web installer checks the locked Node engine range. The sample cache evicts
   one least recently used entry at capacity.
 
+### Correct timing previews for offline renders
+
+- File-only and dry runs now show the rendered event-time span without a
+  collector wait. The CLI, menu and web preview distinguish scheduled sends
+  from event timestamps. Offline API projections are zero under both paces.
+- The README compares rendered REP-001 callback gaps for duration and
+  compression with reproducible file-only examples.
+
 ### Fixed (catalog review, 2026-11-10): five foils a rule could separate for free
 
 Review record with seeds, presets and measured values: `tasks/catalog-review-2026-11.md`.

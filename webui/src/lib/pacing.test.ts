@@ -63,7 +63,7 @@ describe("paceConsequence", () => {
     const text = paceConsequence("plan", 1, BEACON);
 
     expect(text).toContain("3h 58m");
-    expect(text).toMatch(/when the plan says/i);
+    expect(text).toMatch(/planned gaps/i);
   });
 
   it("warns that burst leaves the timestamps spread but delivers them at once", () => {
@@ -75,7 +75,7 @@ describe("paceConsequence", () => {
     // claim four hours, which is what an interval-keyed rule reads.
     expect(text).toContain("0.2s");
     expect(text).toContain("3h 58m");
-    expect(text).toMatch(/will not match|nothing to match/i);
+    expect(text).toMatch(/arrival times/i);
   });
 
   it("states the cost of compression next to the time it saves", () => {
@@ -93,7 +93,7 @@ describe("paceConsequence", () => {
     // The tradeoff is the point. Compression preserves relative timing and
     // changes absolute intervals, so a rule keyed on real gaps stops matching.
     expect(text).toMatch(/60/);
-    expect(text).toMatch(/will not match/i);
+    expect(text).toMatch(/use 1x/i);
   });
 
   it("says something useful before the preview has arrived", () => {
