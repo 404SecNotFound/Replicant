@@ -26,6 +26,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Field review](tools/field_review.md) checks required and optional logical
   fields on one shared plan across all profiles. It distinguishes unmapped
   keys from missing values and reports affected actions by family.
+- [Scope a requirement to one action](tools/field_review.md#require-fields-for-specific-actions)
+  with `family@action/field`. Reports list action counts for each family.
+  A required action with no matching rows leaves the result inconclusive.
 
 ### Check native CEF fields by record family
 

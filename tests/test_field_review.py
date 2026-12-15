@@ -177,3 +177,75 @@ def test_configuration_path_gap_is_limited_to_login_actions(monkeypatch, capsys)
         field = profile["fields"][key]
         assert (field["rows"], field["present"]) == (14, 12)
         assert field["missing_by_action"] == {"login": 2}
+
+
+def test_select_actions_independently_and_keep_family_totals(monkeypatch, capsys):
+    path = "FTNTFGTcfgpath"
+    actions = {"Edit": 8, "Add": 3, "Delete": 1}
+    required = [f"event:system@{a}/{path}" for a in actions]
+    family = f"event:system/{path}"
+    data = review(
+        monkeypatch,
+        capsys,
+        "REP-028",
+        "--intensity",
+        "low",
+        "--seed",
+        "1337",
+        *[arg for key in required for arg in ("--require", key)],
+        "--require",
+        "event:system@login/duser",
+        "--optional",
+        family,
+    )
+    assert data["actions_by_family"] == {"event:system": {**actions, "login": 2}}
+    for profile in data["profiles"].values():
+        fields = profile["fields"]
+        for key, n in zip(required, actions.values(), strict=True):
+            assert fields[key]["rows"] == fields[key]["present"] == n
+        assert fields["event:system@login/duser"]["present"] == 2
+        assert fields[family]["rows"] == 14
+        assert fields[family]["missing_by_action"] == {"login": 2}
+
+
+@pytest.mark.parametrize("flag,code", [("--optional", 0), ("--require", 2)])
+def test_action_absent_from_family_is_never_complete(monkeypatch, capsys, flag, code):
+    key = "event:system@edit/FTNTFGTcfgpath"
+    data = review(
+        monkeypatch, capsys, "REP-028", "--require", "event:system/duser", flag, key, expected=code
+    )
+    for profile in data["profiles"].values():
+        assert profile["fields"][key]["status"] == "no_rows"
+    assert "Edit" in data["actions_by_family"]["event:system"]
+
+
+def test_scoped_missing_line_is_relative_to_full_plan(monkeypatch, capsys):
+    render = Orchestrator.render_line
+
+    def drop(self, event):
+        line = render(self, event)
+        if self.profile.name == "fortigate" and event.action == "Delete":
+            return line.replace(" FTNTFGTcfgpath=", " omitted=")
+        return line
+
+    monkeypatch.setattr(Orchestrator, "render_line", drop)
+    key = "event:system@Delete/FTNTFGTcfgpath"
+    data = review(monkeypatch, capsys, "REP-028", "--require", key, expected=1)
+    row = data["profiles"]["fortigate"]["fields"][key]
+    assert row["first_missing_line"] == 4 and row["missing_by_action"] == {"Delete": 1}
+    assert data["profiles"]["checkpoint"]["verdict"] == "pass"
+
+
+@pytest.mark.parametrize("suffix", ["@", "@Edit@login", "@ Edit", "@*", "@login,Edit"])
+def test_malformed_action_does_not_weaken_an_optional_check(monkeypatch, capsys, suffix):
+    data = review(
+        monkeypatch,
+        capsys,
+        "REP-028",
+        "--require",
+        "event:system/duser",
+        "--optional",
+        f"event:system{suffix}/src",
+        expected=2,
+    )
+    assert "profiles" not in data
