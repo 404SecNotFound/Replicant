@@ -468,6 +468,10 @@ python -m tools.regression --suite tools/regression.yaml --out out/smoke
 [Track synthetic rule quality over time](tools/specificity.md#track-changes-across-revisions)
 to compare each revision with its predecessor and the first observation.
 
+[Track plan and receipt regressions](tools/scorecard.md#review-regressions-and-recoveries)
+with `--history-days 30` on retained evidence packs. The timeline keeps
+short failures visible even after a successful rerun.
+
 ## Three ways to run it
 
 All three call the same Orchestrator. Anything the menu can do, `replicant run` can do headless.

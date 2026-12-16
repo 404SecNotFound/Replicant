@@ -226,8 +226,11 @@ python -m tools.quality_gate "$dir" --require-receipts
 After the receipt gate succeeds, the scheduled and manual runs replay
 the receipt packs for [evidence scorecards](scorecard.md). Each profile
 must have current plan and receipt evidence for every catalog entry.
-Find the per-profile reports in `scorecards/` in the artifact. The
-workflow uses no private pilot files.
+The job requests a seven-day warning and a
+[30-day history](scorecard.md#review-regressions-and-recoveries).
+Find the per-profile reports in `scorecards/` in the artifact. Each job
+reads only the packs it created. It downloads no prior evidence and
+uses no private pilot files.
 
 Use fresh, trusted summaries. The gate does not authenticate them or
 reopen raw captures. A loopback pass leaves live detection unmeasured.

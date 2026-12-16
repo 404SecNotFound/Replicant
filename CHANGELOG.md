@@ -6,6 +6,12 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Track local evidence regressions and recoveries
+
+- [Scorecard history](tools/scorecard.md#review-regressions-and-recoveries)
+  reports plan and receipt changes from retained evidence. Scheduled
+  and manual jobs include a 30-day window and seven-day warnings.
+
 ### Keep REP-014 sessions stable and rank mapping gaps
 
 - REP-014 now reuses one source port throughout each TCP session on

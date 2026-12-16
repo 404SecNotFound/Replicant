@@ -636,9 +636,10 @@ describe("vendor-specific detection metadata", () => {
 
     const panOs = await screen.findByRole("radio", { name: "PAN-OS" });
     const fortiGate = screen.getByRole("radio", { name: "FortiGate" });
-    await waitFor(() => expect(api.getActiveRun).toHaveBeenCalledTimes(2));
+    // Starting the second probe precedes the render that releases the vendor lock.
+    await waitFor(() => expect(panOs).toBeEnabled());
+    expect(api.getActiveRun).toHaveBeenCalledTimes(2);
     expect(panOs).toBeChecked();
-    expect(panOs).toBeEnabled();
 
     fireEvent.click(screen.getByRole("button", { name: "Run without sending" }));
     await waitFor(() => expect(api.startRun).toHaveBeenCalledTimes(1));

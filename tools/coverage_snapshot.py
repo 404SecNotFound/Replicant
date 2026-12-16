@@ -143,7 +143,14 @@ def _check_result(manifest: RunManifest, result: ValidationResult) -> None:
 
 
 def _run(
-    pack: Path, catalog: Catalog, vendor: str, now: int, days: int, *, details: bool = False
+    pack: Path,
+    catalog: Catalog,
+    vendor: str,
+    now: int,
+    days: int,
+    *,
+    details: bool = False,
+    recheck_since: int | None = None,
 ) -> dict[str, Any] | None:
     if pack.is_symlink() or any(p.is_symlink() for p in pack.iterdir()):
         raise ValueError("linked evidence")
@@ -190,7 +197,14 @@ def _run(
             reasons.append("components")
             components = replay["changed_components"] or []
         # Old evaluators may use different checks. Retain their stale history.
-        if not reasons:
+        # A history can expose verdicts from age-only packs, including the
+        # final valid second just before an expiry at the window boundary.
+        if not reasons or (
+            reasons == ["age"]
+            and recheck_since is not None
+            and ended <= now
+            and ended + days * 86400 + 1 >= recheck_since
+        ):
             started = datetime.fromisoformat(manifest.started_at)
             if started.utcoffset() is None or started > date:
                 raise ValueError("invalid run interval")
@@ -296,7 +310,14 @@ def pilot_status(
 
 
 def inventory(
-    root: Path, catalog: Catalog, vendor: str, now: int, days: int, *, details: bool = False
+    root: Path,
+    catalog: Catalog,
+    vendor: str,
+    now: int,
+    days: int,
+    *,
+    details: bool = False,
+    recheck_since: int | None = None,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Read the same local packs for Coverage and offline refresh planning."""
     if vendor not in VENDORS:
@@ -309,7 +330,9 @@ def inventory(
         if not RUN.fullmatch(pack.name):
             continue
         try:
-            row = _run(pack, catalog, vendor, now, days, details=details)
+            row = _run(
+                pack, catalog, vendor, now, days, details=details, recheck_since=recheck_since
+            )
             if row:
                 records.append(row)
         except (OSError, ValueError, TypeError, KeyError, OverflowError):
@@ -326,9 +349,12 @@ def snapshot(
     current_scope: Path | None = None,
     *,
     details: bool = False,
+    recheck_since: int | None = None,
 ) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
-    records, invalid = inventory(root, catalog, vendor, now, days, details=details)
+    records, invalid = inventory(
+        root, catalog, vendor, now, days, details=details, recheck_since=recheck_since
+    )
     orch = Orchestrator(catalog, Settings(vendor=vendor))
     scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id("SCEN-005")
     plan = compose(

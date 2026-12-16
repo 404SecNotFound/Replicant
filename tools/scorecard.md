@@ -59,6 +59,51 @@ uses the full receipt matrix. It saves one JSON file per profile under
 To monitor a retained collection, run the command again against the
 original packs with the same Python version and the checkout under review.
 
+## Review regressions and recoveries
+
+Keep successive original evidence packs in one trusted directory. Add
+`--history-days` with a value from 1 through 90. Omit it to keep the
+original scorecard format.
+
+```bash
+python -m tools.scorecard manifests/evidence --vendor fortigate \
+  --seed 1337 --intensity low --transport tcp --technique REP-011 \
+  --max-days 30 --warn-days 7 --history-days 30
+```
+
+Read the current verdict first. Then inspect `history` for the same
+selection. It tracks the plan and receipt independently and excludes
+the optional pilot.
+
+- `opening` gives each check's status one second before `since`.
+  `changes` includes every status change from `since` through `as_of`,
+  both inclusive. Tied runs use the scorecard precedence above.
+  Replacement evidence takes effect before a deadline in the same
+  second. An unchanged status adds no event.
+- `totals` counts changes by kind. The first observation is `initial`.
+  A measured failure after a passing or expiring check is a
+  `regression`. Other changes to failed results are `failure`.
+  A return from failed or stale evidence to a passing check is a
+  `recovery`. A plan run alone cannot clear a receipt failure.
+- `warning` marks a pass entering the warning period. A fresh pass
+  that moves it out of that period is a `renewal`. A check becoming
+  stale at its deadline is an `expiry`. A new observation that
+  cannot be verified against this checkout can cause a `stale` change.
+
+A receipt that passes, fails and recovers in one day shows both the
+regression and the recovery even if the current exit code is 0.
+Historical changes alone do not fail the job. Invalid evidence, an
+inconclusive pilot review or a future completion in the selection
+withholds history and returns exit 2.
+
+The tool replays retained packs against the **current checkout**.
+It rechecks the results of age-expired packs before using an earlier
+verdict. Version, component, plan or artifact drift still blocks that
+verdict. Deleted packs leave gaps the tool cannot reconstruct. The
+scheduled and manual workflow requests 30 days with seven days of
+warning. A clean runner has only the new measurements. Use a retained
+collection to see changes across runs.
+
 ## Optional independent REP-001 pilot
 
 Only include the FortiGate pilot with REP-001 in the selection. Follow
