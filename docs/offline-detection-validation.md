@@ -81,7 +81,7 @@ The following comparisons use both streams of the generated preset. Inspect the
 |---|---|---|
 | REP-005 | Bulk transfer after three low-volume buckets for this host | Matching current transfer after three high-volume buckets |
 | REP-013 | Each generation starts from accepted destinations in the preceding generation | Stable source set on the same port |
-| REP-014 | Small symmetric exchanges within distinct sessions | Matching share cadence with more variable outbound bytes |
+| REP-014 | Small symmetric exchanges within distinct TCP sessions, each with stable endpoints and ports | Stable TCP flows and matching share cadence with more variable outbound bytes |
 | REP-016 | Distinct failing names at the preset NXDOMAIN ratio | Up to five recurring failed names on the same source |
 | REP-018 | VPN address joins successive logins and flows, with the preset identity switch | One administrator and one source |
 | REP-019 | More than two destination and port combinations per source | At most two per source, with the same gap bounds |
@@ -109,6 +109,8 @@ equal the planned session ID. PAN-OS uses `cn1` with `cn1Label=SessionID`
 on traffic, DNS and IPS. A tunnel ID or configuration sequence in that
 slot cannot satisfy a session requirement. Check Point's traffic `cn1`
 measures elapsed time and remains unavailable for session joins.
+For a separate check of grouping by endpoints, ports and protocol,
+see [mapping gaps](../tools/mapping_gaps.md).
 The [session identifier reference](paloalto-cef-reference.md#session-identifiers)
 lists the family boundaries. Review component drift and repeat earlier
 PAN-OS validations and local receipt checks after this update.

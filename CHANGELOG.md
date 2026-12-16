@@ -6,6 +6,15 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Keep REP-014 sessions stable and rank mapping gaps
+
+- REP-014 now reuses one source port throughout each TCP session on
+  both streams. Tier 0 rejects broken flow continuity. Review the
+  changed plan digest before refreshing affected evidence.
+- [Mapping gaps](tools/mapping_gaps.md) ranks missing native signals
+  by measurement dependencies and reach. A Check Point flow check
+  exposes split and reused tuples without promoting them to session IDs.
+
 ### Verify rendered signal values across profiles
 
 - [Value review](tools/value_review.md) compares each planned catalog

@@ -153,3 +153,28 @@ def test_dns_cannot_resume_after_https_starts():
     plan.events[1].eventtime = plan.events[-1].eventtime
     plan.events.sort(key=lambda e: e.eventtime)
     assert evaluate(plan).verdict == "fail_contract"
+
+
+@pytest.mark.parametrize("control", ["positive", "negative"])
+def test_rep014_source_port_is_stable_within_each_session(control):
+    plan = build(14, "medium", 1337)
+    rows = [e for e in plan.events if e.control == control]
+    ports = defaultdict(set)
+    for event in rows:
+        ports[event.session_id].add(event.spt)
+    assert len(ports) == 3
+    assert all(len(values) == 1 for values in ports.values())
+
+
+@pytest.mark.parametrize("control", ["positive", "negative"])
+@pytest.mark.parametrize("fault", ["split", "missing", "protocol"])
+def test_session_relationship_rejects_a_changing_flow(control, fault):
+    plan = build(14, seed=1337)
+    event = next(e for e in plan.events if e.control == control)
+    if fault == "split":
+        event.spt = 1024 if event.spt != 1024 else 1025
+    elif fault == "protocol":
+        event.proto = 17
+    else:
+        event.spt = None
+    assert evaluate(plan, seed=1337).verdict == "fail_contract"

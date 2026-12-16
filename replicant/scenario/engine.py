@@ -2582,6 +2582,13 @@ class ScenarioEngine:
                     )
                 )
             foil_session += 1
+
+        # Each share describes the same TCP connection until its session ends.
+        # Keep the first port on both streams without moving the seeded draws
+        # that determine byte counts, timing and the control destination.
+        ports: dict[int | None, int | None] = {}
+        for event in events:
+            event.spt = ports.setdefault(event.session_id, event.spt)
         self._mark_negative(events, foil_start)
         events.sort(key=lambda e: e.eventtime)
         note = (
