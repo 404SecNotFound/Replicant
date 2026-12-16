@@ -35,8 +35,9 @@ python -m tools.rule_report REP-028 --group-by event:system@Edit/FTNTFGTcfgpath
 Both commands deliberately exit 1 at low intensity and seed 1337.
 
 - REP-022 has 38 IPS records. PAN-OS and Check Point match the expected
-  action translation on every record. Each still collapses two logical
-  groups into one. A filter on that action cannot distinguish them.
+  action translation on every record. PAN-OS distinguishes 28 resets
+  from ten blocks. Check Point still collapses the two groups into one.
+  A filter on `Prevent` cannot distinguish them.
 - REP-028 has eight edits. The configuration path check covers those
   eight records. The action check covers all 14 system rows, since another
   action might match the same native filter. If the grouping audit provides

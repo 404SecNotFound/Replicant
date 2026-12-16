@@ -14,7 +14,7 @@
 """Palo Alto Networks (PAN-OS) vendor profile.
 
 Source of truth for field names, ordering, and severity mapping is
-docs/paloalto-cef-reference.md; the seven constructed golden lines there are the
+docs/paloalto-cef-reference.md; the eight constructed golden lines there are the
 oracle (the golden test reproduces them byte for byte). The profile consumes the
 same vendor-neutral EventRecord the FortiGate profile does: techniques emit neutral
 ``(log_type, subtype)`` categories and this profile maps each to the PAN-OS layout.
@@ -50,6 +50,17 @@ _LEVEL_TO_SEVERITY: dict[str, int] = {
 }
 
 _PROTO: dict[int, str] = {6: "tcp", 17: "udp", 1: "icmp"}
+
+
+def _ips_action(action: str) -> str:
+    # A generic block in this synthetic plan models a packet drop. PAN-OS
+    # reserves the literal "block" for a different THREAT subtype.
+    if action == "block":
+        return "drop"
+    if action == "reset":
+        return "reset-both"
+    raise ValueError("unsupported PAN-OS IPS action")
+
 
 # Exhaustive mapping for the catalog's signal vocabulary.
 # ``None`` records a real loss in the PAN-OS templates; absence from this dict is
@@ -251,7 +262,7 @@ class PaloAltoProfile(VendorProfile):
                 "THREAT",
                 "vulnerability",
                 "vulnerability",
-                "reset-both",
+                _ips_action(action) if action is not None else None,
                 "Primary PAN-OS CEF name and signature ID",
             )
         if key == ("event", "vpn"):
@@ -435,7 +446,7 @@ class PaloAltoProfile(VendorProfile):
         ext["spt"] = require(event.spt, "spt")
         ext["dpt"] = require(event.dpt, "dpt")
         ext["proto"] = _proto(event.proto)
-        ext["act"] = "reset-both"
+        ext["act"] = _ips_action(event.action)
         ext["app"] = e["service"]
         ext["cs1Label"] = "Rule"
         ext["cs1"] = f"policy-{e['policyid']}"

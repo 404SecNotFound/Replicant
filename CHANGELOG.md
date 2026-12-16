@@ -99,6 +99,13 @@ Claims that have not been validated against a live vendor build or a real host a
   detected by both revisions. Optional limits can fail a comparison.
   Single-export scoring now rejects alerts before an entity's first event.
 
+### Preserve distinct PAN-OS IPS actions
+
+- The [constructed PAN-OS profile](docs/paloalto-cef-reference.md#ips-actions)
+  emits `drop` for a logical IPS block and keeps `reset-both` for resets.
+  The reviewed schema now checks both on REP-022. Prior PAN-OS evidence
+  can be stale after this renderer change.
+
 ### Assess detection grouping across vendor profiles
 
 - [Rule portability](tools/portability.md) checks whether required logical

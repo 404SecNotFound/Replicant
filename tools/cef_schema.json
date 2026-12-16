@@ -1081,6 +1081,49 @@
       "fields": {
         "PanOSThreatID": "uint",
         "PanOSThreatName": "text",
+        "act": "literal:drop",
+        "app": "text",
+        "cef_version": "literal:0",
+        "cn1": "uint",
+        "cn1Label": "label:SessionID",
+        "cn2": "uint",
+        "cn2Label": "label:Direction",
+        "cnt": "uint",
+        "cs1": "text",
+        "cs1Label": "label:Rule",
+        "cs2": "text",
+        "cs2Label": "label:Severity",
+        "cs3": "text",
+        "cs3Label": "label:Virtual System",
+        "cs4": "text",
+        "cs4Label": "label:Source Zone",
+        "cs5": "text",
+        "cs5Label": "label:Destination Zone",
+        "cs6": "text",
+        "cs6Label": "label:Profile",
+        "deviceExternalId": "uint",
+        "device_product": "literal:PAN-OS",
+        "device_vendor": "literal:Palo Alto Networks",
+        "device_version": "literal:11.1.2",
+        "dpt": "uint",
+        "dst": "ipv4",
+        "name": "text",
+        "proto": "text",
+        "request": "text",
+        "rt": "seconds",
+        "severity": "uint",
+        "signature_id": "literal:vulnerability",
+        "spt": "uint",
+        "src": "ipv4"
+      },
+      "groups": {
+        "paloalto/REP-022/utm:ips@block": 10
+      }
+    },
+    {
+      "fields": {
+        "PanOSThreatID": "uint",
+        "PanOSThreatName": "text",
         "act": "literal:reset-both",
         "app": "text",
         "cef_version": "literal:0",
@@ -1118,7 +1161,6 @@
       },
       "groups": {
         "paloalto/REP-009/utm:ips@reset": 40,
-        "paloalto/REP-022/utm:ips@block": 10,
         "paloalto/REP-022/utm:ips@reset": 28,
         "paloalto/REP-043/utm:ips@reset": 17
       }

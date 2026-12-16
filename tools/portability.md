@@ -17,8 +17,14 @@ Both examples deliberately exit 1. At low intensity and seed 1337, the
 first plan contains login, edit, addition and deletion events. FortiGate
 renames the action field. PAN-OS changes some spellings. Both keep four
 groups. Check Point emits one action across all four. In the second plan,
-two logical IPS actions map to a single action on PAN-OS and Check Point.
-Review other fields in the target parser before porting either rule.
+Check Point merges both logical IPS actions into `Prevent`. The
+[constructed PAN-OS template](../docs/paloalto-cef-reference.md#ips-actions)
+keeps both groups with `reset-both` and `drop`. To check the block filter
+alone, use the exact logical action in a scoped selector.
+
+```bash
+python -m tools.portability REP-022 --vendor paloalto --group-by utm:ips@block/FTNTFGTattackid
+```
 
 ## Identify required adaptations
 
@@ -70,7 +76,7 @@ for a successful login, add, edit or delete. The tool checks both grouping
 directions and requires at least two distinct actions. See
 `checked_action_rows` and `checked_actions` for the sample size.
 A missing required action remains inconclusive. At seed 42 low there
-are no deletions. Neither IPS collapse in REP-022 has a reviewed substitute.
+are no deletions. The Check Point IPS collapse has no reviewed substitute.
 
 ## Read the report
 
