@@ -18,7 +18,8 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter, defaultdict
-from typing import Any
+from itertools import product
+from typing import Any, TypeVar
 
 from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import EventRecord, RunRequest, load_catalog
@@ -101,20 +102,17 @@ def _target(technique: str, events: list[EventRecord], expected: int) -> Key:
     return positive.pop()
 
 
-def _profile(
+def _parse(
     orch: Orchestrator,
     technique: str,
     events: list[EventRecord],
-    target: Key,
-    seconds: int,
-    threshold: int,
-) -> dict[str, Any]:
+) -> tuple[dict[Key, list[Hit]], dict[str, Any] | None]:
     profile = orch.profile
     keys = {}
     for logical in ("src", "dst", "dpt", "rt", "act"):
         native = profile.detection_field_name(logical, log_type="traffic", subtype="forward")
         if native is None:
-            return dict(verdict="blocked", reason="unmapped", field=logical)
+            return {}, dict(verdict="blocked", reason="unmapped", field=logical)
         keys[logical] = native
 
     groups: dict[Key, list[Hit]] = defaultdict(list)
@@ -129,13 +127,21 @@ def _profile(
             except (KeyError, ValueError):
                 ok = False
             if not ok:
-                return dict(verdict="blocked", reason="field", field=logical, first_fault_line=line)
+                return {}, dict(
+                    verdict="blocked", reason="field", field=logical, first_fault_line=line
+                )
         # Every action was checked above. Only the deny-only case counts rows.
         key, value = _group(
             technique, record[keys["src"]], record[keys["dst"]], int(record[keys["dpt"]]), line
         )
         groups[key].append((event_epoch(record), line, value))
 
+    return groups, None
+
+
+def _score(
+    groups: dict[Key, list[Hit]], target: Key, seconds: int, threshold: int
+) -> dict[str, Any]:
     peaks = {k: measure(rows, seconds, threshold) for k, rows in groups.items()}
     positive, first = peaks.pop(target)
     benign = max(peak for peak, _ in peaks.values())
@@ -153,59 +159,137 @@ def _profile(
     )
 
 
+def _window(seconds: int, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Intersect ranges across plans without ever pooling their events."""
+    result: dict[str, Any] = dict(
+        window_seconds=seconds, results=rows, verdict="blocked", threshold_range=None
+    )
+    if any("reason" in r for r in rows):
+        return dict(result, reason="field_blocker")
+    lower = max(rows, key=lambda r: r["benign_peak"])
+    upper = min(rows, key=lambda r: r["positive_peak"])
+    low, high = lower["benign_peak"] + 1, upper["positive_peak"]
+
+    def source(row: dict[str, Any]) -> dict[str, Any]:
+        return {k: row[k] for k in ("seed", "intensity", "vendor")}
+
+    result.update(
+        lower_bound=dict(source(lower), minimum=low),
+        upper_bound=dict(source(upper), maximum=high),
+        missed_samples=sum(r["missed"] for r in rows),
+        noisy_samples=sum(r["false_groups"] > 0 for r in rows),
+    )
+    if low > high:
+        result["reason"] = "no_common_threshold"
+    else:
+        result["threshold_range"] = dict(minimum=low, maximum=high)
+        if not (result["missed_samples"] or result["noisy_samples"]):
+            result["verdict"] = "pass"
+        else:
+            result["reason"] = "threshold_outside_range"
+    return result
+
+
+_T = TypeVar("_T", str, int)
+
+
+def _values(value: _T | list[_T] | None, default: _T) -> list[_T]:
+    """Accept scalar selections from earlier replay scripts and repeatable CLI options."""
+    if value is None:
+        return [default]
+    return value if isinstance(value, list) else [value]
+
+
 def review(args: argparse.Namespace) -> dict[str, Any]:
     axis, default = _CASES[args.technique]
-    threshold = default if args.threshold is None else args.threshold
-    if args.seed < 0 or threshold < 1 or args.window_seconds < 1:
+    seeds = _values(args.seed, 1337)
+    levels = _values(args.intensity, "low")
+    windows = _values(args.window_seconds, 60)
+    vendors = args.vendor or VENDORS
+    thresholds = _values(args.threshold, default)
+    if (
+        min(seeds) < 0
+        or len(thresholds) != 1
+        or thresholds[0] < 1
+        or min(windows) < 1
+        or any(len(set(items)) != len(items) for items in (seeds, levels, windows, vendors))
+    ):
         raise ValueError("invalid request")
+    count = thresholds[0]
     catalog = load_catalog(TECHNIQUE_CATALOG)
-    plan = Orchestrator(catalog, Settings()).build_plan(
-        RunRequest(
-            technique_id=args.technique,
-            seed=args.seed,
-            intensity=args.intensity,
-            controls="both",
-            no_send=True,
+    planner = Orchestrator(catalog, Settings())
+    renderers = {v: Orchestrator(catalog, Settings(vendor=v)) for v in vendors}
+    results: dict[int, list[dict[str, Any]]] = {seconds: [] for seconds in windows}
+    plans = []
+    single = len(seeds) == len(levels) == len(windows) == 1
+    profiles = {}
+    for seed, intensity in product(seeds, levels):
+        plan = planner.build_plan(
+            RunRequest(
+                technique_id=args.technique,
+                seed=seed,
+                intensity=intensity,
+                controls="both",
+                no_send=True,
+            )
         )
-    )
-    if plan.truncated:
-        raise ValueError("truncated plan")
-    target = _target(args.technique, plan.events, int(plan.effective_params[axis]))
-    profiles = {
-        v: _profile(
-            Orchestrator(catalog, Settings(vendor=v)),
-            args.technique,
-            plan.events,
-            target,
-            args.window_seconds,
-            threshold,
+        if plan.truncated:
+            raise ValueError("truncated plan")
+        target = _target(args.technique, plan.events, int(plan.effective_params[axis]))
+        plans.append(
+            dict(
+                seed=seed,
+                intensity=intensity,
+                events=len(plan.events),
+                plan_sha256=plan_digest(plan.events),
+            )
         )
-        for v in (args.vendor or VENDORS)
-    }
-    return dict(
-        schema="replicant-count-windows-1",
+        for vendor, renderer in renderers.items():
+            groups, fault = _parse(renderer, args.technique, plan.events)
+            for seconds in windows:
+                score = fault or _score(groups, target, seconds, count)
+                if single:
+                    profiles[vendor] = score
+                else:
+                    results[seconds].append(
+                        dict(seed=seed, intensity=intensity, vendor=vendor, **score)
+                    )
+
+    common = dict(
         scope="Synthetic count conditions only",
         technique=args.technique,
-        seed=args.seed,
-        intensity=args.intensity,
         axis=axis,
-        window_seconds=args.window_seconds,
-        threshold=threshold,
-        events=len(plan.events),
-        plan_sha256=plan_digest(plan.events),
-        profiles=profiles,
-        verdict="pass" if all(r["verdict"] == "pass" for r in profiles.values()) else "blocked",
+        threshold=count,
+    )
+    if single:
+        return dict(
+            common,
+            schema="replicant-count-windows-1",
+            **plans[0],
+            window_seconds=windows[0],
+            profiles=profiles,
+            verdict="pass" if all(r["verdict"] == "pass" for r in profiles.values()) else "blocked",
+        )
+    comparisons = [_window(seconds, rows) for seconds, rows in results.items()]
+    return dict(
+        common,
+        schema="replicant-count-review-1",
+        plans=plans,
+        windows=comparisons,
+        verdict="pass" if all(w["verdict"] == "pass" for w in comparisons) else "blocked",
     )
 
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("technique", choices=_CASES)
-    cli.add_argument("--seed", type=int, default=1337)
-    cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
+    cli.add_argument("--seed", type=int, action="append", help="Repeat for additional plans")
+    cli.add_argument("--intensity", choices=("low", "medium", "high"), action="append")
     cli.add_argument("--vendor", action="append", choices=VENDORS)
-    cli.add_argument("--threshold", type=int, help="Match at this count or higher")
-    cli.add_argument("--window-seconds", type=int, default=60)
+    cli.add_argument("--threshold", type=int, action="append", help="Match at this count or higher")
+    cli.add_argument(
+        "--window-seconds", type=int, action="append", help="Repeat to compare windows"
+    )
     try:
         report = review(cli.parse_args())
     except (KeyError, ValueError, OSError, OverflowError):

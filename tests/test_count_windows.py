@@ -15,6 +15,7 @@
 
 import json
 import sys
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -141,3 +142,125 @@ def test_changed_denial_control_cannot_justify_a_threshold(monkeypatch, capsys):
 
     monkeypatch.setattr(Orchestrator, "build_plan", change)
     assert "profiles" not in run(monkeypatch, capsys, "REP-010", code=2)
+
+
+def test_compare_windows_once_per_profile(monkeypatch, capsys):
+    from tools import count_windows
+
+    parsed = 0
+    parse = count_windows.parse_cef_line
+
+    def observe(line):
+        nonlocal parsed
+        parsed += 1
+        return parse(line)
+
+    monkeypatch.setattr(count_windows, "parse_cef_line", observe)
+    options = [
+        "--seed",
+        "42",
+        "--intensity",
+        "medium",
+        "--window-seconds",
+        "60",
+        "--window-seconds",
+        "300",
+    ]
+    data = run(monkeypatch, capsys, "REP-003", "--window-seconds", "1", *options, code=1)
+    assert data["schema"] == "replicant-count-review-1"
+    assert len({p["plan_sha256"] for p in data["plans"]}) == 4
+    assert parsed == 3 * sum(p["events"] for p in data["plans"])
+    short, minute, long = data["windows"]
+    assert short["reason"] == "no_common_threshold" and short["threshold_range"] is None
+    assert short["missed_samples"] == 12 and short["noisy_samples"] == 0
+    assert minute["verdict"] == "pass"
+    assert minute["threshold_range"] == {"minimum": 10, "maximum": 52}
+    assert minute["upper_bound"] == dict(seed=1337, intensity="low", vendor="fortigate", maximum=52)
+    assert long["threshold_range"] == {"minimum": 44, "maximum": 256}
+    assert long["noisy_samples"] == 12 and long["missed_samples"] == 0
+    assert long["reason"] == "threshold_outside_range"
+    assert all(r["first_false_line"] for r in long["results"])
+    for threshold in (44, 52):
+        passed = run(
+            monkeypatch,
+            capsys,
+            "REP-003",
+            *options,
+            "--threshold",
+            str(threshold),
+            "--vendor",
+            "checkpoint",
+        )
+        assert all(len(w["results"]) == 4 for w in passed["windows"])
+
+
+def test_incompatible_samples_without_individual_conflicts():
+    from tools.count_windows import _window
+
+    common = dict(intensity="low", vendor="fortigate")
+    result = _window(
+        60,
+        [
+            dict(common, seed=1, benign_peak=1, positive_peak=4, missed=True, false_groups=0),
+            dict(common, seed=2, benign_peak=4, positive_peak=8, missed=False, false_groups=0),
+        ],
+    )
+    assert result["reason"] == "no_common_threshold"
+    assert result["lower_bound"]["seed"] == 2 and result["upper_bound"]["seed"] == 1
+    assert result["threshold_range"] is None
+
+
+def test_one_invalid_profile_prevents_common_range(monkeypatch, capsys):
+    from tools import count_windows
+
+    parse = count_windows.parse_cef_line
+
+    def corrupt(line):
+        fields = parse(line)
+        if fields["device_vendor"] == "Check Point":
+            fields.pop("src")
+        return fields
+
+    monkeypatch.setattr(count_windows, "parse_cef_line", corrupt)
+    data = run(monkeypatch, capsys, "REP-010", "--seed", "0", code=1)
+    [window] = data["windows"]
+    assert window["reason"] == "field_blocker" and window["threshold_range"] is None
+    assert "lower_bound" not in window and "missed_samples" not in window
+    assert [r["vendor"] for r in window["results"] if "reason" in r] == ["checkpoint"] * 2
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ("--seed", "1337"),
+        ("--seed", "-1"),
+        ("--intensity", "low"),
+        ("--window-seconds", "60", "--window-seconds", "60"),
+        ("--vendor", "fortigate", "--vendor", "fortigate"),
+        ("--threshold", "11", "--threshold", "12"),
+    ],
+)
+def test_no_silently_overwritten_values(monkeypatch, capsys, flags):
+    assert run(monkeypatch, capsys, "REP-003", *flags, code=2)["verdict"] == "inconclusive"
+
+
+def test_previous_replay_namespace_matches_cli(monkeypatch, capsys):
+    from tools.count_windows import review
+
+    args = Namespace(
+        technique="REP-003",
+        intensity="low",
+        seed=1337,
+        vendor=None,
+        window_seconds=60,
+        threshold=None,
+    )
+    expected = run(monkeypatch, capsys, "REP-003")
+    assert dict(review(args), delivery="not_run", detection="not_run") == expected
+    args.seed = 0
+    args.threshold = 53
+    result = review(args)
+    assert result["seed"] == 0 and result["threshold"] == 53 and result["verdict"] == "blocked"
+    args.threshold = 0
+    with pytest.raises(ValueError):
+        review(args)
