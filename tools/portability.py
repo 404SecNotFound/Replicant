@@ -124,10 +124,25 @@ class Group:
         )
 
 
+# Reviewed synthetic management operations only. The outcome in act is a
+# separate signal. Never infer a replacement from coincident group counts.
+_OPERATIONS = {
+    "login": "Log In",
+    "Edit": "Edit Object",
+    "Add": "Add Object",
+    "Delete": "Delete Object",
+}
+
+
 def _measure(
-    orch: Orchestrator, events: list[EventRecord], selectors: dict[str, bool]
+    orch: Orchestrator,
+    events: list[EventRecord],
+    selectors: dict[str, bool],
+    use_action_alternatives: bool = False,
 ) -> dict[str, Any]:
     groups = {}
+    alternatives: dict[str, Group] = {}
+    operations = Group(False, "act", "operation", "", None)
     families: dict[str, list[Group]] = defaultdict(list)
     for key, required in selectors.items():
         scope, logical = key.split("/")
@@ -142,13 +157,52 @@ def _measure(
         group = Group(required, logical, native, action, action_key)
         groups[key] = group
         families[family].append(group)
+        if (
+            orch.profile.name == "checkpoint"
+            and family == "event:system"
+            and (logical == "act" or action)
+        ):
+            alternatives[key] = Group(
+                required,
+                logical,
+                "operation" if logical == "act" else native,
+                action,
+                "operation" if action else None,
+            )
+            families[family].append(alternatives[key])
     for line, event in enumerate(events, 1):
         selected = families.get(f"{event.log_type}:{event.subtype}")
         if selected:
             record = parse_cef_line(orch.render_line(event))
+            if alternatives and (event.log_type, event.subtype) == ("event", "system"):
+                operations.observe(line, event, record)
+                if (
+                    record["device_vendor"] != "Check Point"
+                    or record.get("act") != "Accept"
+                    or (event.action == "login" and event.extra.get("status") != "success")
+                    or event.action not in _OPERATIONS
+                    or record.get("operation") != _OPERATIONS[event.action]
+                ):
+                    operations.fail("unexpected_operation", line)
             for group in selected:
                 group.observe(line, event, record)
     fields = {k: g.result() for k, g in groups.items()}
+    if not operations.fault and len(operations.forward) > 1:
+        for key, candidate in alternatives.items():
+            primary = fields[key]
+            alternate = candidate.result()
+            if (
+                primary["status"] not in ("collapsed", "ambiguous_action")
+                or alternate["status"] != "adapt"
+            ):
+                continue
+            alternate.update(
+                checked_action_rows=operations.rows, checked_actions=len(operations.forward)
+            )
+            if use_action_alternatives:
+                fields[key] = dict(alternate, primary=primary)
+            else:
+                primary["alternative"] = alternate
     required_states = {f["status"] for f in fields.values() if f["required"]}
     if "no_rows" in required_states:
         verdict = "inconclusive"
@@ -187,7 +241,12 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     if plan.truncated or not plan.events:
         raise ValueError("incomplete plan")
     profiles = {
-        v: _measure(Orchestrator(catalog, Settings(vendor=v)), plan.events, selectors)
+        v: _measure(
+            Orchestrator(catalog, Settings(vendor=v)),
+            plan.events,
+            selectors,
+            getattr(args, "use_action_alternatives", False),
+        )
         for v in (args.vendor or VENDORS)
     }
     priority = ("inconclusive", "blocked", "adapt", "direct")
@@ -211,6 +270,11 @@ def main() -> int:
     cli.add_argument("technique")
     cli.add_argument("--group-by", action="append", required=True, metavar="FAMILY[@ACTION]/FIELD")
     cli.add_argument("--optional", action="append", default=[], metavar="FAMILY[@ACTION]/FIELD")
+    cli.add_argument(
+        "--use-action-alternatives",
+        action="store_true",
+        help="Evaluate reviewed action alternatives when they preserve the full family",
+    )
     cli.add_argument("--vendor", choices=VENDORS, action="append")
     cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
     cli.add_argument("--seed", type=int, default=1337)

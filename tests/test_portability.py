@@ -213,3 +213,109 @@ def test_missing_action_outside_selection_does_not_prove_filter(monkeypatch, cap
     key = "event:system@Edit/FTNTFGTcfgpath"
     data = run(monkeypatch, capsys, "REP-028", key, "--vendor", "paloalto", code=1)
     assert data["profiles"]["paloalto"]["fields"][key]["status"] == "ambiguous_action"
+
+
+def test_reviewed_action_alternative_keeps_primary_visible(monkeypatch, capsys):
+    key = "event:system/act"
+    edit = "event:system@Edit/FTNTFGTcfgpath"
+    scoped = "event:system@Delete/act"
+    args = ("REP-028", key, "--group-by", edit, "--group-by", scoped)
+    baseline = run(monkeypatch, capsys, *args, code=1)["profiles"]
+    assert baseline["checkpoint"]["fields"][key]["alternative"]["native_groups"] == 4
+    data = run(monkeypatch, capsys, *args, "--use-action-alternatives")
+    assert data["verdict"] == "adapt"
+    for vendor in ("fortigate", "paloalto"):
+        assert baseline[vendor] == data["profiles"][vendor]
+    fields = data["profiles"]["checkpoint"]["fields"]
+    assert fields[key]["native"] == "operation"
+    assert fields[key]["primary"]["status"] == "collapsed"
+    assert fields[key]["primary"]["native_groups"] == 1
+    assert fields[edit]["native"] == "object_name" and fields[edit]["rows"] == 8
+    assert fields[edit]["action_key"] == "operation"
+    assert fields[edit]["primary"]["status"] == "ambiguous_action"
+    assert fields[scoped]["native"] == fields[scoped]["action_key"] == "operation"
+    for selector, field in fields.items():
+        assert field["status"] == "adapt"
+        assert field["checked_action_rows"] == 14
+        assert field["checked_actions"] == 4
+        alternative = baseline["checkpoint"]["fields"][selector]["alternative"]
+        assert alternative == {k: v for k, v in field.items() if k != "primary"}
+
+
+@pytest.mark.parametrize("fault", ["omit", "split", "collapse", "swap", "verdict", "vendor"])
+def test_action_alternative_requires_whole_family_semantics(monkeypatch, capsys, fault):
+    render = Orchestrator.render_line
+    changed = False
+
+    def corrupt(self, event):
+        nonlocal changed
+        line = render(self, event)
+        if fault == "swap":
+            return (
+                line.replace("Add Object", "tmp")
+                .replace("Delete Object", "Add Object")
+                .replace("tmp", "Delete Object")
+            )
+        if event.action != "login" or changed:
+            return line
+        changed = True
+        old, new = {
+            "omit": ("operation=", "removed="),
+            "split": ("Log In", "private-value"),
+            "collapse": ("Log In", "Add Object"),
+            "verdict": ("act=Accept", "act=Reject"),
+            "vendor": ("|Check Point|", "|Other|"),
+        }[fault]
+        assert old in line
+        return line.replace(old, new)
+
+    monkeypatch.setattr(Orchestrator, "render_line", corrupt)
+    key = "event:system@Edit/FTNTFGTcfgpath"
+    data = run(
+        monkeypatch,
+        capsys,
+        "REP-028",
+        key,
+        "--vendor",
+        "checkpoint",
+        "--use-action-alternatives",
+        code=1,
+    )
+    row = data["profiles"]["checkpoint"]["fields"][key]
+    assert "alternative" not in row and "primary" not in row
+    assert row["status"] == "ambiguous_action"
+
+
+def test_alternative_never_hides_unrelated_fault_or_ips_loss(monkeypatch, capsys):
+    option = "--use-action-alternatives"
+    path = "event:system/FTNTFGTcfgpath"
+    data = run(
+        monkeypatch, capsys, "REP-028", path, "--optional", "event:system/act", option, code=1
+    )
+    rows = data["profiles"]["checkpoint"]["fields"]
+    assert rows[path]["status"] == "missing"
+    assert rows["event:system/act"]["status"] == "adapt"
+    key = "utm:ips/act"
+    data = run(monkeypatch, capsys, "REP-022", key, option, code=1)
+    for vendor in ("paloalto", "checkpoint"):
+        field = data["profiles"][vendor]["fields"][key]
+        assert field["status"] == "collapsed" and "alternative" not in field
+
+
+def test_alternative_cannot_infer_an_unseen_action(monkeypatch, capsys):
+    key = "event:system@Delete/act"
+    data = run(
+        monkeypatch,
+        capsys,
+        "REP-028",
+        key,
+        "--seed",
+        "42",
+        "--optional",
+        "event:system/act",
+        "--use-action-alternatives",
+        code=2,
+    )
+    fields = data["profiles"]["checkpoint"]["fields"]
+    assert fields[key]["status"] == "no_rows"
+    assert fields["event:system/act"]["checked_actions"] == 3
