@@ -344,6 +344,12 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 0.07 bits under its 3.5 limit; it now covers every preset with the boundary at 4.0 (foil
 3.05 to 3.43, cluster 4.98 to 5.00, 24 seeds).
 
+### Show deadlines in printed evidence reviews
+
+- [Validation reports](tools/validation_report.md#plan-the-next-review)
+  list the first expiry by evidence type and warn seven days ahead by
+  default. The analyst view also dates each current local run.
+
 ### Prepare two private validation reports
 
 - [Generate a printable executive brief and an analyst review](tools/validation_report.md)

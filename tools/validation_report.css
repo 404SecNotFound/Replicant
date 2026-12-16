@@ -41,7 +41,9 @@ th {background: #eff6f4}
 td:first-child {font-weight: 600}
 @media screen and (max-width: 650px) {
   main, section, header {padding: 14px}
-  table:has(th:nth-child(6)) {min-width: 720px}
+  .deadlines :is(th, td) {padding: 8px 2px; font-size: 12px}
+  .deadlines td:last-child {min-width: 77px}
+  table:has(th:nth-child(7)) {min-width: 840px}
 }
 @media print {
   body, header, section, small {background: white; color: black}

@@ -16,6 +16,7 @@
 import json
 import sys
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -192,4 +193,108 @@ def test_numeric_fixture_never_promotes_lab_status(
 def test_unpaired_inputs_do_not_write_a_partial_report(tmp_path, monkeypatch, capsys):
     out = tmp_path / "reports"
     run(tmp_path, out, monkeypatch, capsys, "--pilot", tmp_path / "private-value", expected=2)
+    assert not out.exists()
+
+
+def utc(epoch):
+    return datetime.fromtimestamp(epoch, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+
+
+@pytest.mark.parametrize(("age", "due"), [(23 * 86400, 0), (23 * 86400 + 1, 1), (30 * 86400, 1)])
+def test_exact_first_stale_second(tmp_path, monkeypatch, capsys, age, due):
+    pack = generate(tmp_path)
+    ended = int(
+        datetime.fromisoformat(
+            json.loads((pack / "manifest.json").read_bytes())["ended_at"]
+        ).timestamp()
+    )
+    now = ended + age
+    monkeypatch.setattr(time, "time", lambda: now)
+    brief, detail = run(tmp_path, tmp_path / "review", monkeypatch, capsys, "--warn-days", 7)
+    expiry = utc(ended + 30 * 86400 + 1)
+    for page in (brief, detail):
+        assert f"<td>Plan only</td><td>1</td><td>{due}</td><td>{expiry}</td>" in page
+        assert ("Refresh due evidence" in page) == bool(due)
+    assert detail.count(expiry) > brief.count(expiry)
+    assert pack.name in detail
+
+
+def test_exclude_stale_receipt_and_keep_failure_deadline(tmp_path, monkeypatch, capsys):
+    start = 1800000000
+
+    def capture(at, drop=False):
+        with monkeypatch.context() as ctx:
+            ctx.setattr(
+                "replicant.core.orchestrator.now_dubai_iso",
+                lambda: datetime.fromtimestamp(at, UTC).isoformat(),
+            )
+            return generate(tmp_path, True, drop)
+
+    capture(start - 100)
+    capture(start, True)
+    capture(start + 50)
+    broken = capture(start + 5)
+    (broken / "REPORT.md").write_text("private-value")
+    monkeypatch.setattr(time, "time", lambda: start + 30 * 86400)
+    brief, detail = run(tmp_path, tmp_path / "review", monkeypatch, capsys, "--warn-days", 1)
+    for page in (brief, detail):
+        assert f"<td>Ingest</td><td>2</td><td>2</td><td>{utc(start+30*86400+1)}</td>" in page
+        assert "2 stale" in page and "Investigate" in page
+        assert utc(start + 30 * 86400 + 6) not in page
+    assert utc(start + 30 * 86400 + 51) in detail
+
+
+def test_benchmark_and_pair_have_separate_clocks(tmp_path, examples, monkeypatch, capsys):
+    root = tmp_path / "packs"
+    root.mkdir()
+    pilot = tmp_path / "private-value"
+    pilot.mkdir()
+    make_pair(pilot)
+    (pilot / "baseline.json").write_text(json.dumps(snapshot(root, "fortigate", NOW - 4100, 30)))
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    observed = NOW - 30 * 86400
+    pages = run(
+        root,
+        tmp_path / "review",
+        monkeypatch,
+        capsys,
+        "--pilot",
+        pilot,
+        "--current-scope",
+        pilot / "scope.json",
+        "--rules",
+        examples / "reference.json",
+        examples / "missed.json",
+        "--observed-at",
+        observed,
+        "--warn-days",
+        7,
+    )
+    for page in pages:
+        assert f"<td>Synthetic comparison</td><td>1</td><td>1</td><td>{utc(NOW+1)}</td>" in page
+        assert f"<td>Lab pair</td><td>1</td><td>0</td><td>{utc(NOW-3100+30*86400+1)}</td>" in page
+        assert "6 newly missed cases" in page
+
+
+def test_no_deadline_for_expired_or_unmeasured_inputs(tmp_path, examples, monkeypatch, capsys):
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    pages = run(
+        tmp_path,
+        tmp_path / "review",
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / "missed.json",
+        "--observed-at",
+        NOW - 30 * 86400 - 1,
+    )
+    for page in pages:
+        assert "No current evidence has a deadline" in page
+        assert "Refresh due evidence" not in page and "6 newly missed" not in page
+
+
+def test_negative_warning_does_not_write(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "review"
+    run(tmp_path, out, monkeypatch, capsys, "--warn-days", -1, expected=2)
     assert not out.exists()
