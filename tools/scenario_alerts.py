@@ -1,0 +1,272 @@
+# Copyright 2026 Imran Hafeez (RZA)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Compare line evidence from two revisions of a synthetic scenario correlation rule."""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+from pathlib import Path
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from replicant.config.settings import VENDORS, Settings
+from replicant.core.models import load_catalog, load_scenario_catalog
+from replicant.core.orchestrator import Orchestrator
+from replicant.evidence.pack import plan_digest
+from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
+from replicant.scenario.composer import ComposedPlan, compose
+from replicant.scenario.engine import DEFAULT_ANCHOR_EPOCH
+from tools import scenario_check
+from tools.evidence_json import load_evidence
+from tools.scenario_check import Name
+
+
+class Alert(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    alert_id: Name
+    fired_at: int
+    lines: list[Annotated[int, Field(gt=0)]] = Field(min_length=1)
+
+
+class Revision(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    rule: Name
+    rule_revision: Name
+    parsed_sha256: str
+    observed_from: int = Field(ge=0)
+    observed_through: int
+    complete: bool
+    alerts: list[Alert]
+
+
+def _plan(scenario: str, seed: int) -> ComposedPlan:
+    catalog = load_catalog(TECHNIQUE_CATALOG)
+    orch = Orchestrator(catalog, Settings())
+    plan = compose(
+        load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id(scenario),
+        catalog.by_id,
+        orch.engine,
+        seed,
+        DEFAULT_ANCHOR_EPOCH,
+        orch.entities,
+        controls="both",
+        track_stages=True,
+    )
+    if any(s.truncated or not s.event_count or not s.negative_count for s in plan.stages):
+        raise ValueError("incomplete control coverage")
+    return plan
+
+
+def _streams(plan: ComposedPlan) -> tuple[list[list[int]], dict[str, list[int]]]:
+    if plan.stage_indices is None:
+        raise ValueError("stage membership required")
+    positive: list[list[int]] = [[] for s in plan.stages]
+    negative: dict[str, list[int]] = {s.technique_id: [] for s in plan.stages}
+    for n, (index, event) in enumerate(zip(plan.stage_indices, plan.events, strict=True), 1):
+        if event.control == "positive":
+            positive[index].append(n)
+        else:
+            negative[plan.stages[index].technique_id].append(n)
+    if plan.scenario_id == "SCEN-004":
+        # Three historical buckets precede the 60 current transfers in this preset.
+        positive[1] = positive[1][-60:]
+    return positive, negative
+
+
+def _score(plan: ComposedPlan, revision: Revision, digest: str) -> dict[str, Any]:
+    if not (
+        revision.complete
+        and revision.parsed_sha256 == digest
+        and revision.observed_from <= plan.events[0].eventtime
+        and revision.observed_through >= plan.events[-1].eventtime
+    ):
+        raise ValueError("incomplete observation")
+    positive, negative = _streams(plan)
+    false_by_stage = dict.fromkeys(negative, 0)
+    chain = false = mixed = partial = 0
+    ids = set()
+    for alert in revision.alerts:
+        lines = set(alert.lines)
+        if (
+            alert.alert_id in ids
+            or len(lines) != len(alert.lines)
+            or max(lines) > len(plan.events)
+            or alert.fired_at > revision.observed_through
+            or any(plan.events[n - 1].eventtime > alert.fired_at for n in lines)
+        ):
+            raise ValueError("invalid attribution")
+        ids.add(alert.alert_id)
+        touched = [tid for tid, rows in negative.items() if not lines.isdisjoint(rows)]
+        if touched:
+            if any(plan.events[n - 1].control == "positive" for n in lines):
+                mixed += 1
+            else:
+                false += 1
+                for tid in touched:
+                    false_by_stage[tid] += 1
+        elif all(not lines.isdisjoint(group) for group in positive) and (
+            plan.scenario_id != "SCEN-005" or lines.issuperset(positive[1])
+        ):
+            chain += 1
+        else:
+            partial += 1
+    return dict(
+        chain_alerts=chain,
+        missed=not chain,
+        repeats=max(0, chain - 1),
+        false_alerts=false,
+        false_by_stage=false_by_stage,
+        mixed=mixed,
+        partial=partial,
+        clean=chain == 1 and not (false or mixed or partial),
+    )
+
+
+def _compare(plan: ComposedPlan, digest: str, paths: list[Path], strict: bool) -> dict[str, Any]:
+    raw = [p.read_bytes() for p in paths]
+    a, b = [Revision.model_validate(load_evidence(r)) for r in raw]
+    if (
+        a.rule != b.rule
+        or a.rule_revision == b.rule_revision
+        or (a.observed_from, a.observed_through) != (b.observed_from, b.observed_through)
+    ):
+        raise ValueError("incompatible revisions")
+    before, after = (_score(plan, rev, digest) for rev in (a, b))
+    regressions = [
+        k for k in ("missed", "repeats", "mixed", "partial", "false_alerts") if after[k] > before[k]
+    ]
+    regressions.extend(
+        f"false_alerts/{tid}"
+        for tid, count in after["false_by_stage"].items()
+        if count > before["false_by_stage"][tid]
+    )
+    if strict and not after["clean"]:
+        regressions.append("require_clean")
+    return dict(
+        baseline=before,
+        candidate=after,
+        regressions=regressions,
+        observed_from=a.observed_from,
+        observed_through=a.observed_through,
+        export_sha256={
+            key: hashlib.sha256(data).hexdigest()
+            for key, data in zip(("baseline", "candidate"), raw, strict=True)
+        },
+        verdict="regression" if regressions else "no_regression",
+    )
+
+
+def _exercise(root: Path, plan: ComposedPlan, digest: str) -> dict[str, Any]:
+    """Deliberately fabricate support lists to test attribution, never measure a rule."""
+    positive, negative = _streams(plan)
+    support = [group[-1] for group in positive]
+    if plan.scenario_id == "SCEN-005":
+        support = [support[0], *positive[1], support[-1]]
+    foil = [next(iter(negative.values()))[0]]
+
+    def write(name: str, groups: list[list[int]]) -> Path:
+        end = plan.events[-1].eventtime
+        export = Revision(
+            rule="scorer exercise",
+            rule_revision=name,
+            parsed_sha256=digest,
+            observed_from=plan.events[0].eventtime,
+            observed_through=end,
+            complete=name != "incomplete",
+            alerts=[
+                Alert(alert_id=str(i), fired_at=end, lines=lines) for i, lines in enumerate(groups)
+            ],
+        )
+        path = root / f"{name}.json"
+        with path.open("x", encoding="utf-8") as out:
+            out.write(export.model_dump_json(indent=2) + "\n")
+        return path
+
+    baseline = write("baseline", [support])
+    cases = {}
+    passed = True
+    for name, groups, expected, metric in (
+        ("unchanged", [support], "no_regression", "chain_alerts"),
+        ("missed", [], "regression", "missed"),
+        ("noisy", [support, foil], "regression", "false_alerts"),
+        ("mixed", [support + foil], "regression", "mixed"),
+        ("partial", [support[:-1]], "regression", "partial"),
+        ("incomplete", [support], "inconclusive", None),
+    ):
+        candidate = write(name, groups)
+        try:
+            result = _compare(plan, digest, [baseline, candidate], False)
+        except ValueError:
+            if name != "incomplete":
+                raise
+            result = dict(verdict="inconclusive")
+        cases[name] = result["verdict"]
+        passed &= cases[name] == expected and (metric is None or result["candidate"][metric] == 1)
+        with (root / f"{name}.comparison.json").open("x", encoding="utf-8") as out:
+            out.write(json.dumps(result, indent=2) + "\n")
+    return dict(verdict="pass" if passed else "fail", cases=cases)
+
+
+def main() -> int:
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--scenario", choices=("SCEN-004", "SCEN-005"), required=True)
+    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
+    cli.add_argument("--seed", type=int, default=1337)
+    cli.add_argument("--parsed", type=Path)
+    cli.add_argument("--require-clean", action="store_true")
+    mode = cli.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--compare", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
+    mode.add_argument("--exercise", type=Path, help="new directory for synthetic examples")
+    args = cli.parse_args()
+    try:
+        if args.exercise and (args.parsed or args.require_clean):
+            raise ValueError("exercise scope")
+        report = scenario_check.check(
+            args.vendor, args.seed, args.exercise, args.parsed, args.scenario
+        )
+        plan = _plan(args.scenario, args.seed)
+        if report["verdict"] != "pass" or plan_digest(plan.events) != report["plan_sha256"]:
+            raise ValueError("invalid reference or parser")
+        digest = report["export_sha256"]
+        result = (
+            _exercise(args.exercise, plan, digest)
+            if args.exercise
+            else _compare(plan, digest, args.compare, args.require_clean)
+        )
+        result.update(
+            schema="replicant-scenario-alerts-1",
+            scenario=args.scenario,
+            vendor=args.vendor,
+            seed=args.seed,
+            parsed_sha256=digest,
+            plan_sha256=report["plan_sha256"],
+            telemetry_sha256=report["telemetry_sha256"],
+            mode="exercise" if args.exercise else "comparison",
+        )
+    except (KeyError, ValueError, OSError, OverflowError, RecursionError, TypeError):
+        result = dict(
+            verdict="inconclusive",
+            reason="Check parsed rows, observation bounds, revisions and alert evidence.",
+        )
+    print(json.dumps(dict(result, delivery="not_run", detection="not_run"), indent=2))
+    return {"pass": 0, "no_regression": 0, "regression": 1, "fail": 1, "inconclusive": 2}[
+        result["verdict"]
+    ]
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

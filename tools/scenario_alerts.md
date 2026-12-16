@@ -1,0 +1,72 @@
+# Compare alerts on a synthetic scenario
+
+Use this checkout tool to check the source lines behind alerts from two
+revisions of one correlation rule. Each fixture contains one positive
+chain and separate benign workloads. Counts measure that single fixture.
+They cannot estimate a production false-positive rate or establish a
+live detection.
+
+## Try a local exercise
+
+Choose a new folder. The exercise constructs example alert lists from the
+answer key to test the scorer. It never executes a rule.
+
+```sh
+python -m tools.scenario_alerts --scenario SCEN-004 --vendor fortigate \
+  --seed 1337 --exercise out/example
+python -m tools.scenario_alerts --scenario SCEN-004 --vendor fortigate \
+  --seed 1337 --parsed out/example/local.json \
+  --compare out/example/baseline.json out/example/noisy.json
+```
+
+The exercise exits 0 when all six outcomes match expectations. Inspect
+`*.comparison.json` to see unchanged, missed, noisy, mixed, partial and
+incomplete cases. The second command exits 1 for a new benign alert.
+Offline CI retains exercises for SCEN-004 and SCEN-005 under `alerts/`.
+
+## Review your own rule
+
+1. [Prepare the mixed fixture](scenario_check.md) for SCEN-004 or SCEN-005
+   and one of `fortigate`, `paloalto` or `checkpoint`. Give only
+   `telemetry.cef` to the parser. Keep its complete normalized export
+   and the source line numbers. The tool reruns the scenario parser check.
+2. Evaluate each rule revision on that same parsed input. Export **every**
+   alert for this rule and interval, including repeated alerts and quiet
+   results. Keep exports private. Never infer missing line references
+   from the plan. When the evaluator cannot attribute alerts to original
+   source lines, this comparison is unavailable.
+3. Supply `--parsed PATH --compare BASELINE CANDIDATE` with the same
+   scenario, vendor and seed. Add `--require-clean` for a strict check.
+
+Use the example `baseline.json` as the format reference. Each file
+requires a nonempty `rule` and `rule_revision`, the SHA-256 of the exact
+normalized export bytes as `parsed_sha256`, inclusive Unix seconds
+`observed_from` and `observed_through`, Boolean `complete` and an
+`alerts` list. Query bounds must agree and cover the whole fixture.
+Set complete only after verifying query completeness. Revisions must
+differ. Each alert needs a unique `alert_id`, integer `fired_at` on the
+synthetic event clock and a nonempty list of distinct one-based input
+`lines`. All must have occurred by the alert time. Accurate labels and
+attribution remain the reviewer's responsibility.
+
+## Read the results
+
+- A chain alert needs positive support in every stage of the same alert.
+  SCEN-004 requires a staging line and an egress line from the final
+  60 positive transfers. The preceding 180 form the history. SCEN-005
+  requires a VPN line, the complete positive login path and a share flow.
+  These are support requirements for this benchmark. They do not prove
+  a unique VPN identity or that the rule applied any particular threshold.
+- `false_alerts` counts alerts supported only by benign rows, once each.
+  `false_by_stage` counts each affected stage, so the breakdown can overlap.
+  Mixed alerts cite both streams. Partial alerts cite only positive records
+  with insufficient support. Neither earns credit. Extra chain alerts are
+  repeats. A miss means no alert cited the complete chain.
+- Exit 0 means no new miss, added repeats, extra mixed or partial alerts,
+  or increase in false alerts overall or on any stage. **Existing misses
+  and noise may remain.** With `--require-clean`, the candidate also needs
+  exactly one chain alert and no other alerts.
+- Exit 1 reports regression or an unmet strict requirement. Exit 2 withholds
+  metrics for incomplete or inconsistent evidence. Review the parser
+  export first. Reports omit raw lines, labels and alert identifiers.
+  Delivery and live detection remain unmeasured.

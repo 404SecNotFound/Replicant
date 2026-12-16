@@ -81,6 +81,13 @@ jobs:
         run: python -m tools.regression --suite tools/regression.yaml --out out/smoke
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes
         run: python -m tools.specificity out/cadence --seed 1337 --exercise
+      - name: Verify multi-stage alert scoring on deliberately constructed examples
+        run: |
+          mkdir -p out/alerts
+          for scenario in SCEN-004 SCEN-005; do
+            python -m tools.scenario_alerts --scenario "$scenario" --seed 1337 \
+              --exercise "out/alerts/$scenario" > "out/alerts/$scenario.json"
+          done
       - name: Check normalized fields for the four reference specs
         run: |
           for vendor in fortigate paloalto checkpoint; do
