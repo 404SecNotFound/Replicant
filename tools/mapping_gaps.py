@@ -213,7 +213,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
                     if vendor == "checkpoint" and key == "externalId" and tid not in flows:
                         flows[tid], idle[tid] = _flow_check(orch, plan.events)
 
-    priorities = []
+    priorities: list[dict[str, Any]] = []
     for (vendor, key), rows in affected.items():
         priorities.append(
             dict(
