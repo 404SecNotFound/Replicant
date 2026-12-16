@@ -53,6 +53,14 @@ Claims that have not been validated against a live vendor build or a real host a
   fixes by profile and field and flags comparisons where missing or
   repeated rows prevent a field check.
 
+### Check DNS conditions after parsing
+
+- [DNS review](tools/parser_check.md#review-dns-conditions) measures
+  REP-016 on positive, benign and mixed responses and REP-020 against
+  a primed name history. The report separates field faults from missed
+  conditions and false matches. Tests now verify the REP-016 draft’s
+  minimum mean entropy against seeds 1 through 20 at every preset.
+
 ### Check parsed values against the plan
 
 - [Parser checks](tools/parser_check.md) compare normalized fields by source

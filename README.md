@@ -376,6 +376,11 @@ A catalog objective describes a hypothesis that still needs a rule test.
 
 Each technique produces a statistically shaped stream rather than flat constants. REP-001 holds the source, destination, port, and protocol constant while varying byte sizes and session identifiers on a fixed interval with jitter. REP-003 holds one source and one port while sweeping many unique destination hosts, mostly denied. REP-004 emits high-entropy query names under one synthetic parent domain with query types weighted toward TXT and NULL.
 
+[Test the DNS draft conditions](tools/parser_check.md#review-dns-conditions)
+on parsed REP-016 and REP-020 records. Compare a mixed NXDOMAIN window
+with the isolated streams or measure false first contacts after reducing
+the history available to the test.
+
 [Assess rule portability](tools/portability.md) to find grouping keys that
 split or collapse and action filters that lose distinctions across profiles.
 [Check an alternative](tools/portability.md#recover-a-management-action)
