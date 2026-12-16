@@ -13,6 +13,12 @@ Scope: the composition engine, emit path, advisory output, and CLI + Rich menu s
 > contract is in [`run-manifest.md`](run-manifest.md) and supersedes the original
 > sequencing and abbreviated schema below where they differ.
 
+Implementation note (2026-12-16). The headless `scenario show` preview
+accepts the same planning inputs as a run and can report
+[planned controls by stage](run-manifest.md#preview-scenario-controls)
+as JSON. The manifest retains the same control summary in `coverage`.
+Only stages with planned positive events contribute to covered tactics.
+
 ## 1. Goal
 
 Blueprint Phase 4: *"a technique-selection and scenario-composition helper that assembles multi-step scenarios from ATT&CK. Keep any AI assist advisory; the human authors the detection design. AI must not write the LogRhythm rule design notes."*

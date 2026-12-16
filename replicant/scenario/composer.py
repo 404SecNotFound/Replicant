@@ -79,6 +79,8 @@ class StageResult:
     # two legs chain, so a scan or a fan-out (one source, many destinations) has
     # none. Read from the emitted events, never from the technique's parameters.
     path: tuple[str, ...] = ()
+    # Count only selected benign rows, before merging the timelines.
+    negative_count: int = 0
 
 
 def _lateral_path(events: list[EventRecord]) -> tuple[str, ...]:
@@ -258,6 +260,7 @@ def _compose_pass(
                 intensity=intensity,
                 start_offset=stage.start_offset,
                 event_count=len(stage_events),
+                negative_count=len(emitted) - len(stage_events),
                 tactics=list(technique.attack.tactics),
                 techniques=list(technique.attack.techniques),
                 start_epoch=min(times) if times else None,

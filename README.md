@@ -214,6 +214,7 @@ Compose several techniques into one ordered, multi-stage attack chain that share
 ```bash
 replicant scenario list
 replicant scenario show SCEN-001
+replicant scenario show SCEN-005 --controls both --seed 1337 --json
 replicant scenario run SCEN-001 --seed 1337 --to-file ./out/s1.log --no-send
 
 # ask the whole chain to fit a window, then deliver it over that window
@@ -252,9 +253,13 @@ A scenario run is the attack chain alone by default, which is what every scenari
 run emitted before 2026-10-07. `--controls both` composes the benign foil of each
 foil-emitting stage onto the same timeline, so a correlation rule is scored against
 look-alike traffic as well as the chain, and `--controls negative` emits the foils
-alone. The advisory and each stage's count describe the attack stream only; the
-manifest records `controls` and `negative_event_count` so the stream on the wire is
-auditable.
+alone. The stage event count and covered tactics refer to planned positive
+records. Benign-only runs report no covered tactics.
+
+Use [scenario preview](docs/run-manifest.md#preview-scenario-controls) before
+a paired test. It reports each stage's planned control counts and exits 1
+for missing streams or truncation. Add `--json` to compare the stage list
+and plan hash in CI. A preview writes no manifest and sends no events.
 
 ## What the output looks like
 

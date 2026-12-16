@@ -102,6 +102,14 @@ Claims that have not been validated against a live vendor build or a real host a
   comparisons, grouping and action filters on a shared synthetic plan.
   Markdown and JSON include suggested changes and optional gaps.
 
+### Preview scenario controls by stage
+
+- `scenario show` accepts the run's planning flags and `--json`. Review
+  [stage counts and gaps](docs/run-manifest.md#preview-scenario-controls)
+  before a paired test and in the scenario manifest. Benign-only plans
+  no longer report covered tactics. Scenario previews and runs honor
+  an explicit Unix epoch of zero.
+
 ### Review offline REP-001 release readiness
 
 - [Release readiness](tools/release_readiness.md) rechecks the plan and
