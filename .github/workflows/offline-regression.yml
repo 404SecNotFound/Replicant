@@ -134,6 +134,12 @@ jobs:
         run: |
           set -o pipefail
           python -m tools.schema_drift | tee out/schema-drift.json
+      - name: Check count thresholds on mixed controls for each profile
+        run: |
+          mkdir -p out/counts
+          for id in REP-002 REP-003 REP-010; do
+            python -m tools.count_windows "$id" --intensity low --seed 1337 > "out/counts/$id.json"
+          done
       - name: Check typed signal values and reviewed native mappings
         shell: bash
         run: |

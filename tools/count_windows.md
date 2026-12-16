@@ -1,0 +1,68 @@
+# Test a count threshold on synthetic CEF
+
+From an installed checkout, compare a count condition with the paired
+positive and benign groups in one complete plan. This helper renders and
+parses rows locally. It opens no sockets and runs no external rule.
+
+```sh
+python -m tools.count_windows REP-002 --intensity low --seed 1337
+python -m tools.count_windows REP-003 --window-seconds 60 --threshold 52
+python -m tools.count_windows REP-010 --vendor checkpoint --threshold 6
+```
+
+Repeat `--vendor` to select profiles. The default checks all three.
+The following results use seed 1337 at low intensity and a 60-second
+window. Each profile gave the same counts.
+
+| Fixture | Group by | Count | Positive peak | Highest benign peak | Default threshold |
+| --- | --- | --- | ---: | ---: | ---: |
+| REP-002 | Source and destination | Distinct destination ports | 100 | 9 | 11 |
+| REP-003 | Source and destination port | Distinct destinations | 52 | 9 | 11 |
+| REP-010 | Source | Denied records | 50 | 4 | 6 |
+
+## Read a threshold test
+
+A group matches at or above the chosen count. A window ending at second
+`t` contains records strictly after `t - window_seconds` through `t`.
+At the same timestamp the original one-based source line breaks ties.
+Repeated values stay in a distinct count until their last occurrence
+leaves the window. REP-002 and REP-003 include all actions. REP-010
+requires every record to be a denial and counts repeats individually.
+
+The default thresholds sit one above the catalog's per-minute benign
+ceilings. Changing the window leaves the chosen count unchanged. Compare
+these three deliberate failures with the examples above.
+
+```sh
+python -m tools.count_windows REP-002 --threshold 9
+python -m tools.count_windows REP-003 --threshold 53
+python -m tools.count_windows REP-003 --window-seconds 1 --threshold 1
+```
+
+- The first threshold also matches benign groups. Check `false_groups`
+  and `first_false_line` to locate the first crossing.
+- The second misses the positive group. Its busiest minute contains 52
+  destinations despite a total of 256 across the five-minute plan.
+- In the third example both peaks are one. No integer threshold separates
+  the two populations, so `threshold_range` is null.
+
+When present, `threshold_range` is inclusive from one above the largest
+benign peak through the positive peak for this sample. Check
+`first_match_line` against the original plan. Test additional intensities
+and seeds before interpreting a range. Synthetic separation establishes
+neither a production threshold nor behavior of a deployed parser.
+
+## Evidence and exits
+
+The helper verifies the control counts, paired values and disjoint
+group keys, then checks every local renderer's endpoints, destination
+port, native action and event time against the plan. The counting step
+uses parsed rows together. Control labels only identify the expected
+group and validate the fixture. Reports include a plan digest and omit
+addresses and raw CEF.
+
+Exit 0 means the positive group matched and every benign group stayed
+quiet on each selected profile. Exit 1 means a miss, a benign match or
+a field blocker. A field fault withholds the range for that profile.
+Exit 2 means an invalid request or incomplete comparison. The offline
+workflow retains the three low-preset examples under `out/counts/`.
