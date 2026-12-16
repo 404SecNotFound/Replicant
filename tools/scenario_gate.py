@@ -93,7 +93,7 @@ def _compare(reference: Chain, observed: dict[str, Any]) -> list[dict[str, Any]]
         if expected != observed[name]:
             differences.append(dict(field=name, expected=expected, observed=observed[name]))
     for i, (stage, row) in enumerate(zip_longest(reference.stages, observed["stages"])):
-        before = (
+        before: dict[str, Any] | None = (
             None
             if stage is None
             else dict(stage.model_dump(), index=i, issues=[], declares_negative=stage.negative > 0)
