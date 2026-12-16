@@ -15,6 +15,12 @@ Claims that have not been validated against a live vendor build or a real host a
   by measurement dependencies and reach. A Check Point flow check
   exposes split and reused tuples without promoting them to session IDs.
 
+### Check paired scenario plans in CI
+
+- [Scenario regression](tools/regression.md#check-paired-scenario-plans)
+  compares each catalog scenario with reviewed stage counts, control
+  declarations, tactics, joins and a digest of all planned events.
+
 ### Check catalog signal values in offline CI
 
 - The [signal gate](tools/signal_gate.md) checks parsed values on every

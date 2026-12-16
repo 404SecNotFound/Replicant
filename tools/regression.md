@@ -79,6 +79,33 @@ Exit 0 means every expectation passed, 1 means a measured failure, 2 means
 a case could not run and 3 indicates a suite or output error. Failures take
 precedence over case errors. Argument parser errors use exit 2.
 
+## Check paired scenario plans
+
+Run `python -m tools.scenario_gate` from a checkout. The offline workflow
+saves `scenario-gate.json` in the synthetic regression artifact. This check
+only builds plans, with both streams, seed 1337, anchor 1752586800,
+catalog intensities and natural durations. It never sends or grades alerts.
+
+- Exit 0 means the catalog matches the [reviewed policy](scenario_policy.json).
+  Each ordered stage needs a positive count and every declared benign stream.
+  A zero in the policy's negative column means the stage declares no foil.
+  REP-008 and REP-011 currently have this limitation.
+- Exit 1 means drift. Check `differences` for added or removed scenarios,
+  changed zero-based stages, missing controls, truncation, positive tactic
+  coverage and measured joins. The digest covers every typed event in
+  timeline order, even if total counts and joins stay the same.
+- Exit 2 means the policy or plans could not be checked. Check the input
+  shape, including duplicate keys. Use `--policy PATH` for a local copy.
+
+For example, inspect a changed stage with
+`replicant scenario show SCEN-004 --controls both --seed 1337 --anchor 1752586800 --json`.
+Compare both streams and the join indices with the intended change before
+editing the policy. Check both supported Python versions. At this preset
+the final benign SCEN-003 event differs by one second between Python 3.11
+and 3.12. Only 3.11 uses its separate digest. Never refresh the reference
+solely to clear a failed check. For parsed fields, use the separate
+[scenario checks](scenario_check.md).
+
 ## Review rendered field changes
 
 The workflow also [checks CEF schema drift](schema_drift.md) on every

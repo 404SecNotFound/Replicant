@@ -733,6 +733,10 @@ dependencies installed. The suites report their current totals on completion.
 
 The loopback transport test stands up an in-process UDP, TCP, and TLS receiver, so continuous integration needs no external collector.
 
+[Scenario regression](tools/regression.md#check-paired-scenario-plans) checks
+stage counts, benign controls, measured joins and plan digests for every
+scenario in the catalog.
+
 The [offline CI policy](tools/regression.md#enforce-the-offline-ci-policy)
 checks every low-preset plan, smoke field counts and synthetic REP-001
 alert limits on relevant pull requests. Weekly and manual runs also
