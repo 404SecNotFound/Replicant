@@ -117,6 +117,16 @@ jobs:
               python -m tools.parser_check "$dir"/RUN-*/ --local "${options[@]}" > "$dir/fields.json"
             done
           done
+      - name: Check repeated session membership in FortiGate and PAN-OS CEF
+        run: |
+          mkdir -p out/sessions
+          for vendor in fortigate paloalto; do
+            dir="$RUNNER_TEMP/sessions-$vendor"
+            python -m replicant.cli.app validate REP-014 --tier plan --vendor "$vendor" \
+              --intensity low --seed 1337 --evidence-dir "$dir" --json > /dev/null
+            python -m tools.parser_check "$dir"/RUN-*/ --local --session-review \
+              > "out/sessions/$vendor.json"
+          done
       - name: Check all REP-016 high rows beyond the evidence sample
         run: |
           for vendor in fortigate paloalto checkpoint; do

@@ -462,6 +462,7 @@ Use a new output directory for each run. Keep lab data outside the repository.
 | Can each profile supply my rule's required fields? | [Review logical fields across profiles](tools/field_review.md) | Native names, required and optional gaps by family or [specific action](tools/field_review.md#require-fields-for-specific-actions) |
 | Which fields broke or recovered between parser revisions? | [Compare parser output to the plan](tools/parser_check.md) | Use `--compare` for line-by-line changes and `--full-cef` for rows beyond the archive sample |
 | Do the rendered values match the plan on all profiles? | [Check catalog signal values](tools/value_review.md) | Missing, invalid and changed values by family, plus unmapped signals |
+| Did a parser split or merge sessions? | [Check session membership](tools/parser_check.md#check-session-membership) | First conflicting line pairs and any missing session IDs |
 | Which unmapped signals should we review first? | [Rank mapping gaps](tools/mapping_gaps.md) | Measurement dependencies, affected techniques and [Check Point idle timeout ranges](tools/mapping_gaps.md#test-idle-timeouts-on-check-point-flows) |
 | Did a plan, field or local receipt check regress? | [Run a regression suite](tools/regression.md) | Case differences, JSON, JUnit and evidence packs |
 | Did a scenario alert cite the full chain or benign records? | [Compare two rule revisions](tools/scenario_alerts.md) | Missed chains, false alerts by stage, mixed evidence and repeats |

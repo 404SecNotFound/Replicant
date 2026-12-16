@@ -259,3 +259,56 @@ python -m tools.parser_check out/dns/REP-020/RUN-*/ --local --dns-review --histo
 CI checks both low presets and the full high REP-016 input on all three
 profiles. These measurements exercise parser-only fixtures. They establish
 no registration age, reputation, delivery or deployed rule behavior.
+
+## Check session membership
+
+An unchanged session count can hide a record moving between groups.
+Use `--session-review` to check the membership of each session in a
+single complete REP-005, REP-014 or REP-017 preset. Request both controls
+without parameter or duration overrides. REP-017 supplies positive rows
+only. Use REP-014 to exercise repeated sessions across both populations.
+
+```sh
+dir=$(mktemp -d)
+replicant validate REP-014 --tier plan --vendor paloalto --intensity low \
+  --seed 1337 --evidence-dir "$dir" --json > "$dir/plan.json"
+python -m tools.parser_check "$dir"/RUN-*/ --local --session-review
+```
+
+The local example checks 240 records in two repeated sessions. For the
+high preset provide [the complete CEF render](#check-a-sampled-plan).
+The local parser reads FortiGate `externalId` or PAN-OS `cn1` with the
+`SessionID` label. The Check Point profile lacks a native mapping. Its
+local check exits 1 with missing identifiers. An [idle timeout](mapping_gaps.md#check-a-common-timeout-across-samples)
+can group some samples without establishing a native identifier.
+
+To check a parser's grouping, keep the original input lines in a
+[complete export](#check-a-parser-revision) and run the following command.
+
+```sh
+python -m tools.parser_check "$dir"/RUN-*/ --export parsed.json --session-review
+```
+
+Supply `src` and `dst` as strings, and `spt`, `dpt`, `proto` and
+`eventtime` as integers. Include `session_id` from the parser as
+a nonblank string or an integer. Use one type throughout. Labels can be
+opaque and differ from the plan. Preserve missing values. Never copy
+identifiers from the answer key. Keep parser and revision names
+non-sensitive. This mode accepts one parser at a time.
+
+- `network_verdict` and `matched` cover the tuple and whole-second
+  event time on each original line. Missing or duplicate rows and
+  incorrect fields stop the grouping review.
+- Under `session_review`, missing identifiers or inconsistent types
+  withhold group counts. Otherwise `split_sessions` counts planned
+  sessions assigned multiple parser labels. `merged_groups` counts
+  parser labels shared by several planned sessions. The first source
+  line pair for each fault helps locate the records without exposing
+  labels. Either fault fails the review even if totals agree.
+- `separation` checks distinct sessions. `continuity` checks repeated
+  observations within a session. With only singletons, continuity stays
+  `not_exercised` even on a passing separation check.
+
+The usual exit codes apply to the overall verdict. A pass establishes
+grouping only within the supplied plan. Native identifier provenance,
+cross-run joins, live receipt and detection remain unverified.
