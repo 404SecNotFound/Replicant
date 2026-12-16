@@ -89,7 +89,11 @@ jobs:
               mkdir -p "$dir"
               python -m replicant.cli.app validate "$technique" --tier plan --vendor "$vendor" \
                 --intensity low --seed 1337 --evidence-dir "$dir" --json > "$dir/plan.json"
-              python -m tools.parser_check "$dir"/RUN-*/ --local > "$dir/fields.json"
+              options=()
+              if [[ "$technique" == REP-016 || "$technique" == REP-020 ]]; then
+                options+=(--dns-review)
+              fi
+              python -m tools.parser_check "$dir"/RUN-*/ --local "${options[@]}" > "$dir/fields.json"
             done
           done
       - name: Check all REP-016 high rows beyond the evidence sample
@@ -102,7 +106,7 @@ jobs:
               --intensity high --seed 1337 --evidence-dir "$dir" --json > "$dir/plan.json"
             python -m replicant.cli.app run REP-016 --vendor "$vendor" --intensity high \
               --seed 1337 --controls both --no-send --to-file "$full"
-            python -m tools.parser_check "$dir"/RUN-*/ --local --full-cef "$full" > "$dir/fields.json"
+            python -m tools.parser_check "$dir"/RUN-*/ --local --full-cef "$full" --dns-review > "$dir/fields.json"
           done
       - name: Compare complete CEF schemas with the reviewed layouts
         shell: bash

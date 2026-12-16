@@ -192,3 +192,70 @@ row to `events` in that copy.
 Run `--compare dropped.json restored.json` to see one recovered row.
 Reverse the files to see one newly broken row and exit 1. Use actual
 observations for a parser review. The example only exercises the checker.
+
+## Review DNS conditions
+
+Use `--dns-review` with one complete REP-016 or REP-020 plan and either
+`--local` or `--export`. Choose an unmodified preset with both controls.
+For REP-016 high also give the [full render](#check-a-sampled-plan).
+The tool checks every parser row before evaluating the draft conditions.
+
+```sh
+mkdir -p out/dns
+for id in REP-016 REP-020; do
+  replicant validate "$id" --vendor fortigate --intensity low --seed 1337 \
+    --tier plan --evidence-dir "out/dns/$id" --json > "out/dns/$id.json"
+  python -m tools.parser_check "out/dns/$id"/RUN-*/ --local --dns-review
+done
+```
+
+Start with a new directory. Read `parser_verdict` first. A parser fault
+returns exit 1 and withholds `dns_review`. A complete parse with a missed
+condition or a benign match also returns 1, with the measurements in
+`dns_review`. Exit 0 requires both checks to pass. Incomplete evidence,
+unsupported options or `--compare` with this flag return 2.
+
+### REP-016 response clusters
+
+The [draft](../docs/detection-specs/REP-016.md) uses one hour from the
+plan anchor. The checker verifies one source and checks all responses
+together. It also measures each stream in isolation using the plan only
+to separate the two populations. A match requires at least 50 distinct
+failed labels, an NXDOMAIN share of at least 0.25 and mean label entropy
+of at least 2.8 bits per character. Each distinct failed label contributes
+once to the mean. This fixture varies the leftmost label under fixed
+synthetic suffixes. That convention does not generalize to public suffixes.
+
+The positive and mixed streams must match and the benign stream must
+remain quiet. To test the effect of a stricter share, run this deliberate
+failure. The low preset at seed 1337 has 188 failures in 200 positive
+responses and 201 failures in 400 mixed responses. Only the isolated
+positive stream clears 90%.
+
+```sh
+python -m tools.parser_check out/dns/REP-016/RUN-*/ --local --dns-review --min-nx-ratio 0.90
+```
+
+### REP-020 first contacts
+
+The [draft](../docs/detection-specs/REP-020.md) learns complete DNS
+names across all hosts. It ignores case and a final dot when grouping
+after the exact parser check. The last five minutes are scored separately
+after a five-minute pause. A contact requires an unseen name queried by
+at most two hosts. Each novel name has a known counterpart at the same
+time from the same host. `known_queries_from_other_hosts` counts queries
+for names seen in the primer only from another host.
+
+Change `--history-seconds` to test retention. The lookback includes its
+lower boundary and excludes the evaluation interval. The expected names
+always use the complete primer. The default is 30 days, limited to the
+available fixture. This example excludes the whole primer and incorrectly
+counts the paired known name. Inspect `first_false_line` in the source file.
+
+```sh
+python -m tools.parser_check out/dns/REP-020/RUN-*/ --local --dns-review --history-seconds 300
+```
+
+CI checks both low presets and the full high REP-016 input on all three
+profiles. These measurements exercise parser-only fixtures. They establish
+no registration age, reputation, delivery or deployed rule behavior.

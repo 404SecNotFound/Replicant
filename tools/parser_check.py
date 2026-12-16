@@ -34,6 +34,7 @@ from replicant.profiles.base import VendorProfile
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.sources.file import parse_cef_line
 from replicant.validation.verdict import ValidationResult, Verdict
+from tools import dns_review
 from tools.evidence_json import load_evidence
 
 # Each reference currently covers one logical family. Compare only its documented pivots.
@@ -257,10 +258,27 @@ def _read_export(path: Path, digest: str) -> tuple[Export, str]:
 
 
 def check(
-    pack: Path, export: Path | None, full_cef: Path | None = None, *, baseline: Path | None = None
+    pack: Path,
+    export: Path | None,
+    full_cef: Path | None = None,
+    *,
+    baseline: Path | None = None,
+    dns: dns_review.Options | None = None,
 ) -> dict[str, Any]:
     """Use the original typed plan as the oracle and hash the exact parser input."""
     recipe = read_recipe(pack / "replay.json")
+    if dns is not None:
+        if (
+            baseline is not None
+            or recipe.controls != "both"
+            or recipe.duration
+            or recipe.param_overrides
+        ):
+            raise Inconclusive("DNS review needs one complete default preset with both controls")
+        try:
+            dns.validate(recipe.technique_id)
+        except ValueError:
+            raise Inconclusive("check DNS technique and threshold options") from None
     keys = FIELDS.get(recipe.technique_id)
     if keys is None:
         raise Inconclusive("unsupported technique")
@@ -350,16 +368,22 @@ def check(
         telemetry_sha256=digest,
         plan_sha256=replay.observed_sha256,
     )
-    if export is None:
-        if baseline is not None:
-            raise Inconclusive("comparison requires a candidate export")
-        return {**report, **_compare(events, rows, keys)}
-
-    candidate, digest_after = _read_export(export, digest)
-    report["parser"] = candidate.parser
+    if export is not None:
+        candidate, digest_after = _read_export(export, digest)
+        report["parser"] = candidate.parser
+        rows = candidate.events
+    elif baseline is not None:
+        raise Inconclusive("comparison requires a candidate export")
     if baseline is None:
-        report.update(parser_revision=candidate.parser_revision, export_sha256=digest_after)
-        return {**report, **_compare(events, candidate.events, keys)}
+        if export is not None:
+            report.update(parser_revision=candidate.parser_revision, export_sha256=digest_after)
+        report.update(_compare(events, rows, keys))
+        if dns is not None:
+            report["parser_verdict"] = report["verdict"]
+            if report["parser_verdict"] == "pass":
+                report["dns_review"] = dns_review.evaluate(plan, rows, dns)
+                report["verdict"] = report["dns_review"]["verdict"]
+        return report
 
     original, digest_before = _read_export(baseline, digest)
     if original.parser != candidate.parser or original.parser_revision == candidate.parser_revision:
@@ -396,10 +420,26 @@ def main() -> int:
     cli.add_argument(
         "--full-cef", type=Path, help="complete file-only render, required for a sampled plan"
     )
+    cli.add_argument(
+        "--dns-review",
+        action="store_true",
+        help="Check draft DNS conditions on a passing REP-016 or REP-020 parse",
+    )
+    cli.add_argument(
+        "--min-nx-ratio", type=float, help="REP-016 minimum NXDOMAIN share (default 0.25)"
+    )
+    cli.add_argument(
+        "--history-seconds", type=int, help="REP-020 lookback in seconds (default 30 days)"
+    )
     args = cli.parse_args()
     try:
         baseline, export = args.compare or (None, args.export)
-        report = check(args.pack, export, args.full_cef, baseline=baseline)
+        dns = None
+        if args.dns_review:
+            dns = dns_review.Options(args.min_nx_ratio, args.history_seconds)
+        elif args.min_nx_ratio is not None or args.history_seconds is not None:
+            raise Inconclusive("threshold options require --dns-review")
+        report = check(args.pack, export, args.full_cef, baseline=baseline, dns=dns)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid or unreadable evidence"
         report = dict(verdict="inconclusive", reason=reason, detection="not_run")
