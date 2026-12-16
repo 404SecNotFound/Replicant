@@ -114,6 +114,21 @@ jobs:
         run: |
           set -o pipefail
           python -m tools.signal_gate | tee out/signal-gate.json
+      - name: Check common session timeouts and a conflicting pair
+        shell: bash
+        run: |
+          mkdir -p out
+          cases=(--idle-review --technique REP-014 --technique REP-017 --seed 1337)
+          python -m tools.mapping_gaps "${cases[@]}" --timeout-seconds 60 > out/idle.json
+          status=0
+          python -m tools.mapping_gaps "${cases[@]}" --seed 3 > out/idle-conflict.json || status=$?
+          test "$status" -eq 1
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("out/idle-conflict.json").read_bytes())
+          assert report["reason"] == "conflicting_bounds" and report["interval"] is None
+          PYTHON
       - name: All low presets across profiles
         run: python -m tools.regression --catalog --out out/catalog
       - name: Enforce reviewed plans, field counts, controls and alert limits

@@ -413,6 +413,10 @@ The [signal gate](tools/signal_gate.md) compares parsed values with the
 plan even when the CEF types stay the same. It flags lost mappings and
 obsolete exceptions across all three profiles.
 
+[Check a common idle timeout](tools/mapping_gaps.md#check-a-common-timeout-across-samples)
+across Check Point plans. If the bounds conflict, inspect the original
+line pairs and seeds that require different grouping decisions.
+
 See the [offline validation contract and evidence reference](docs/offline-detection-validation.md).
 
 <img src="docs/images/webui-validation.jpg" alt="A technique validation contract with expected event family and fields, Tier 0 and Tier 1 actions, a Tier 0 pass, and delivery and detection dimensions clearly marked NOT RUN" width="900" />
