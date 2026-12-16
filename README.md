@@ -433,6 +433,9 @@ See the [offline validation contract and evidence reference](docs/offline-detect
 [Prepare a rule compatibility report](tools/rule_report.md) in Markdown or
 JSON. Compare required grouping keys and action filters across profiles,
 with the first failing line and a next step for each field.
+[Review multiple seeds](tools/rule_report.md#check-several-seeds-together)
+to check that a key distinguishes enough values and flag plans that
+never exercised a required action.
 
 [Check IPS stage order](tools/ips_sequence.md) on the parsed REP-022 stream.
 Measure the shortest complete sequence on one pair and test a time window

@@ -40,6 +40,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e .
+      - name: Check source grouping across three different plans
+        run: |
+          mkdir -p out
+          python -m tools.rule_report REP-001 --intensity low --seed 1337 --seed 42 --seed 7 \
+            --group-by traffic:forward/src --min-groups 2 --json > out/rule-samples.json
       - name: Check reviewed scenario plans, controls and joins
         shell: bash
         run: |

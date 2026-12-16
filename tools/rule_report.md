@@ -2,7 +2,7 @@
 
 Use this checkout helper to prepare a field review for a rule author. It
 checks the exact keys and action filters you name. It builds one synthetic
-plan with both controls, uses the local CEF parser and writes Markdown to
+plan per seed with both controls, uses the local CEF parser and writes Markdown to
 standard output. Add `--json` for per-field evidence in CI. No settings,
 manifests, delivery or rule executions are required.
 
@@ -68,3 +68,49 @@ Keep the plan SHA-256, preset and limitations with the review. Single-value
 samples cannot exercise distinctions. Parser-only entries retain that
 limit. Reports omit raw CEF and observed values. Validate the independent
 parser and actual rule separately. Delivery and detection stay `not_run`.
+
+## Check several seeds together
+
+Repeat `--seed` to review independent plans for one preset. Use
+`--min-groups` to require a minimum number of distinct logical values
+per required key across the plans. The default is one. Do not add
+per-plan group counts together. The same source can occur on more
+than one seed.
+
+```sh
+python -m tools.rule_report REP-001 --intensity low \
+  --seed 1337 --seed 42 --seed 7 --group-by traffic:forward/src --min-groups 2
+```
+
+This example exercises three distinct sources across 292 rows per
+profile. Each individual plan has just one source. Replace the three
+seeds with `--seed 1337 --seed 442` to see an inconclusive result.
+Those two plans share one source. Offline CI saves the three-seed
+example in `rule-samples.json`.
+
+### Review missing actions
+
+A field scoped to an action must have observations on every selected
+seed. At low intensity, seed 1337 exercises a deletion while seed 42
+does not. This example returns exit 2.
+
+```sh
+python -m tools.rule_report REP-028 --vendor fortigate --intensity low \
+  --seed 1337 --seed 42 --group-by event:system@Delete/FTNTFGTcfgpath --json
+```
+
+Read the combined `profiles` first. Each field includes `untested_seeds`
+and `single_group_seeds`. A failed comparison can include `first_fault`
+with the seed and original one-based line. Follow that seed to its
+individual report in `samples` for typed faults and action details.
+The combined comparison checks both directions of each grouping across
+plans and includes actions outside the filter. It does not combine
+separate seeds into one event timeline or infer session continuity.
+
+Repeated seeds, a nonpositive minimum, an incomplete plan or a required
+action absent on any seed prevent a pass. A measured mapping failure
+blocks a required field even if it also lacks enough usable groups.
+Otherwise too few groups leave that field inconclusive. Optional fields
+have their own results and never decide the overall verdict. The
+combined JSON uses `replicant-rule-samples-1`. One seed without an
+explicit minimum keeps the original report format.
