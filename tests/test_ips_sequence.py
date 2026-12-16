@@ -161,3 +161,144 @@ def test_ci_checks_the_reversed_endpoint_and_retains_the_report():
     assert "set -o pipefail" in step["run"]
     assert "--intensity high --seed 1337" in step["run"]
     assert "tee out/ips-sequence.json" in step["run"]
+
+
+def test_repeated_selections_measure_each_plan_and_profile_once(monkeypatch, capsys):
+    from replicant.scenario.engine import _IPS_STAGES
+
+    build, render = Orchestrator.build_plan, Orchestrator.render_line
+    plans = {}
+    rendered = 0
+
+    def record(self, request):
+        key = request.seed, request.intensity
+        assert key not in plans
+        plans[key] = build(self, request)
+        return plans[key]
+
+    def count(self, event):
+        nonlocal rendered
+        rendered += 1
+        return render(self, event)
+
+    monkeypatch.setattr(Orchestrator, "build_plan", record)
+    monkeypatch.setattr(Orchestrator, "render_line", count)
+    data = run(
+        monkeypatch,
+        capsys,
+        "--seed",
+        "42",
+        "--intensity",
+        "low",
+        "--intensity",
+        "medium",
+        "--intensity",
+        "high",
+        "--window-seconds",
+        "1061",
+        "--window-seconds",
+        "1523",
+        "--window-seconds",
+        "1524",
+        code=1,
+    )
+    assert data["schema"] == "replicant-ips-windows-1"
+    assert len(plans) == len(data["plans"]) == 6
+    assert data["samples"] == 18
+    assert rendered == 3 * sum(len(p.events) for p in plans.values())
+    assert data["minimum_seconds"] == 1524
+    assert [w["matched_samples"] for w in data["windows"]] == [15, 15, 18]
+    assert [w["verdict"] for w in data["windows"]] == ["blocked", "blocked", "pass"]
+    expected = [
+        dict(intensity="low", seed=42, vendor=v, minimum_seconds=1524)
+        for v in ["fortigate", "paloalto", "checkpoint"]
+    ]
+    assert data["limiting_samples"] == data["windows"][1]["missed_samples"] == expected
+    for sample in data["plans"]:
+        original = plans[sample["seed"], sample["intensity"]]
+        for profile in sample["profiles"].values():
+            assert profile["reverse_pairs"] == 1 and profile["other_ordered_pairs"] == 0
+            chain = [original.events[line - 1] for line in profile["stage_lines"]]
+            assert [e.extra["stage"] for e in chain] == [
+                stage[0] for stage in _IPS_STAGES[: sample["stages"]]
+            ]
+            assert all(e.control == "positive" for e in chain)
+            assert chain[-1].eventtime - chain[0].eventtime == profile["minimum_seconds"]
+
+
+def test_repeated_windows_and_scalar_compatibility(monkeypatch, capsys):
+    from argparse import Namespace
+
+    from tools.ips_sequence import review
+
+    args = Namespace(seed=1337, intensity="low", vendor=["checkpoint"], window_seconds=1061)
+    single = run(monkeypatch, capsys, "--window-seconds", "1061", "--vendor", "checkpoint")
+    assert single["schema"] == "replicant-ips-sequence-1"
+    assert dict(review(args), detection="not_run", delivery="not_run") == single
+    assert "stage_lines" not in single["profiles"]["checkpoint"]
+    multi = run(
+        monkeypatch,
+        capsys,
+        "--window-seconds",
+        "1061",
+        "--window-seconds",
+        "1062",
+        "--vendor",
+        "checkpoint",
+    )
+    assert multi["samples"] == 1 and multi["minimum_seconds"] == 1061
+    assert multi["plans"][0]["plan_sha256"] == single["plan_sha256"]
+    unlimited = run(monkeypatch, capsys, "--seed", "0", "--vendor", "paloalto")
+    assert unlimited["windows"] == [] and unlimited["samples"] == 2
+    assert unlimited["minimum_seconds"] == 1166
+
+
+def test_one_invalid_profile_withholds_common_minimum(monkeypatch, capsys):
+    render = Orchestrator.render_line
+
+    def corrupt(self, event):
+        line = render(self, event)
+        if self.profile.name == "paloalto" and event.extra["direction"] == "outgoing":
+            return line.replace("cn2Label=Direction", "cn2Label=private-value")
+        return line
+
+    monkeypatch.setattr(Orchestrator, "render_line", corrupt)
+    result = run(
+        monkeypatch,
+        capsys,
+        "--intensity",
+        "low",
+        "--intensity",
+        "high",
+        "--window-seconds",
+        "2000",
+        code=1,
+    )
+    assert result["samples"] == 6 and result["blocked_samples"] == 1
+    assert result["minimum_seconds"] is None and result["windows"] == []
+    assert result["plans"][0]["verdict"] == "pass"
+    failure = result["plans"][1]["profiles"]["paloalto"]
+    assert failure["reason"] == "invalid_fields" and "stage_lines" not in failure
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--seed", "-1"],
+        ["--seed", "1337"],
+        ["--intensity", "low", "--intensity", "low"],
+        ["--vendor", "paloalto", "--vendor", "paloalto"],
+        ["--window-seconds", "1", "--window-seconds", "1"],
+        ["--window-seconds", "0", "--window-seconds", "2000"],
+    ],
+)
+def test_no_silently_ignored_selections(monkeypatch, capsys, flags):
+    assert "plans" not in run(monkeypatch, capsys, *flags, code=2)
+
+
+def test_shortest_source_lines_are_strict_and_stable_at_ties():
+    from tools.ips_sequence import _shortest
+
+    hits = [(9, 2, 6), (1, 0, 1), (5, 0, 2), (5, 1, 3), (7, 1, 5), (7, 1, 4)]
+    assert _shortest(hits, 3) == (4, (2, 4, 6))
+    assert _shortest(hits[:4], 3) == (8, (1, 3, 6))

@@ -91,6 +91,9 @@ jobs:
         run: |
           set -o pipefail
           python -m tools.ips_sequence --intensity high --seed 1337 | tee out/ips-sequence.json
+          python -m tools.ips_sequence --seed 1337 --seed 42 \
+            --intensity low --intensity medium --intensity high \
+            --window-seconds 1524 > out/ips-windows.json
       - name: Paired checks and TCP loopback
         run: python -m tools.regression --suite tools/regression.yaml --out out/smoke
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes

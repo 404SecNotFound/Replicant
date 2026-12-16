@@ -58,3 +58,45 @@ CI runs the high preset and retains `ips-sequence.json`.
 
 The span describes this synthetic sample only. It cannot establish a
 production threshold, external parser behavior, delivery or detection.
+
+## Compare seeds and presets
+
+Repeat an option with different values to compare the full combination
+of seeds, presets and profiles. Each profile parses each plan once.
+A comparison checks the reversed control and all other pairs over the
+whole plan before testing any time limit.
+
+```sh
+python -m tools.ips_sequence --seed 1337 --seed 42 \
+  --intensity low --intensity medium --intensity high \
+  --window-seconds 1061 --window-seconds 1524
+```
+
+This command exits 1 because the shorter window misses three samples.
+Each cell below is the shortest span in seconds for that seed and
+preset. All three profiles give the same result.
+
+| Seed | Low | Medium | High |
+| ---: | ---: | ---: | ---: |
+| 1337 | 1,061 | 741 | 635 |
+| 42 | 1,524 | 1,038 | 870 |
+
+The smallest inclusive window that catches all 18 samples is the largest
+of these individual minima. All three low-preset profiles at seed 42
+appear in `limiting_samples`. To reproduce that result, look up the
+plan digest and inspect `stage_lines` in the selected profile. Here the
+three stages occur on lines 9, 16 and 28 of the plan's CEF, in order.
+Only one shortest sequence is shown per profile.
+
+- Read `plans` for the measurements before applying a time limit. A
+  field or control blocker withholds the common minimum and all window
+  comparisons. An incomplete plan makes the entire request inconclusive.
+- Read `windows` for how many samples matched and which ones missed each
+  limit. Omitting the windows measures the common minimum alone.
+  Exit 0 requires every requested window to work on every sample.
+- The comparison uses `replicant-ips-windows-1`. One seed, one preset
+  and at most one time limit keep the original report format.
+  Duplicate selections, negative seeds and nonpositive windows exit 2.
+
+The offline workflow retains `ips-windows.json` for the 1,524-second
+boundary in this example. A different seed can require a longer span.
