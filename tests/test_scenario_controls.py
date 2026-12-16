@@ -26,11 +26,12 @@ Positive control: on the code before this change ``compose()`` has no
 
 from __future__ import annotations
 
+from collections import Counter
 from pathlib import Path
 
 import pytest
 
-from replicant.config.settings import Settings
+from replicant.config.settings import Settings, parse_duration
 from replicant.core.models import ScenarioRunRequest, load_catalog, load_scenario_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.entities.model import EntityModel
@@ -141,3 +142,58 @@ def test_the_manifest_records_the_streams_it_carried(tmp_path: Path) -> None:
 
 def test_the_request_default_is_positive() -> None:
     assert ScenarioRunRequest(scenario_id="SCEN-001").controls == "positive"
+
+
+@pytest.mark.parametrize("scenario_id", ["SCEN-001", "SCEN-002", "SCEN-004"])
+@pytest.mark.parametrize("seed", [1, 7, 1337])
+def test_pinned_stages_retain_their_matched_control(scenario_id, seed):
+    # Compose the actual prefix through the affected stage. Do not let
+    # another stage's controls hide the disappearance of this one.
+    scenario = SCENARIOS.by_id(scenario_id)
+    scan = scenario_id == "SCEN-002"
+    if scan:
+        scenario = scenario.model_copy(update={"stages": scenario.stages[:1]})
+    plan = compose(
+        scenario,
+        CATALOG.by_id,
+        ScenarioEngine(),
+        seed,
+        ANCHOR,
+        EntityModel.build(),
+        controls="both",
+    )
+    stage = plan.stages[-1]
+    assert stage.technique_id == ("REP-002" if scan else "REP-005")
+    # Stage timestamps describe positives only. The previous stage's
+    # benign stream can end later. Use the declared stage offset.
+    rows = [e for e in plan.events if e.eventtime >= ANCHOR + parse_duration(stage.start_offset)]
+    positive = [e for e in rows if e.control == "positive"]
+    negative = [e for e in rows if e.control == "negative"]
+    assert len(positive) == len(negative) == stage.event_count
+    assert {e.src for e in positive} == {plan.victim}
+    assert plan.victim not in {e.src for e in negative}
+    if scan:
+
+        def probes(events):
+            return Counter((e.eventtime, e.dpt, e.action) for e in events)
+
+        assert probes(positive) == probes(negative)
+        assert max(Counter((e.src, e.dst) for e in negative).values()) <= 10
+    else:
+
+        def bulk(events):
+            return [(e.eventtime, e.dst, e.dpt, e.out_bytes) for e in events[-60:]]
+
+        assert len({e.src for e in negative}) == 1
+        assert len(negative) == 240 and bulk(positive) == bulk(negative)
+        assert sum(e.out_bytes for e in negative[:180]) > 100 * sum(
+            e.out_bytes for e in positive[:180]
+        )
+
+
+def test_one_workstation_cannot_establish_a_matched_transfer_control():
+    entities = EntityModel.build()
+    entities.internal_hosts = entities.internal_hosts[:1]
+    plan = ScenarioEngine().plan(CATALOG.by_id("REP-005"), "high", entities, seed=1337)
+    assert all(e.control == "positive" for e in plan.events)
+    assert "No second workstation" in plan.warmup_note

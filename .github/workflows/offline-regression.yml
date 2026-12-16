@@ -40,6 +40,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install -e .
+      - name: Check SCEN-004 staging, backup and routine transfer controls
+        run: |
+          mkdir -p out/staging
+          for vendor in fortigate paloalto checkpoint; do
+            python -m tools.scenario_check --scenario SCEN-004 --vendor "$vendor" --seed 1337 \
+              --prepare "out/staging/$vendor" > "out/staging/$vendor.json"
+          done
       - name: Check mixed SCEN-005 parser output and address joins
         run: |
           mkdir -p out/scenario

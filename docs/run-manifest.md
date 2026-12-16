@@ -149,6 +149,12 @@ finalization return without an emission error, including a handled stop. An erro
 manifest is therefore guaranteed when finalization succeeds; a paired advisory
 is not.
 
+The scenario-wide `negative_event_count` alone cannot establish that
+each stage supplied its expected benign records. Earlier SCEN-001 and
+SCEN-004 runs could omit the REP-005 comparison host. SCEN-002 could
+omit REP-002 routine pairs. Regenerate those paired or negative fixtures
+before comparing rule revisions. Stage counts still cover positives only.
+
 ## Validation evidence relationship
 
 Tier 0 and Tier 1 validation runs use the same individual-run manifest lifecycle.

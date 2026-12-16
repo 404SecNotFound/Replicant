@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Check SCEN-005 address joins in normalized offline parser output."""
+"""Check SCEN-004 or SCEN-005 address joins in normalized offline parser output."""
 
 from __future__ import annotations
 
@@ -103,7 +103,67 @@ def _groups(plan: ComposedPlan) -> dict[str, set[int]]:
     }
 
 
-def _local(orch: Orchestrator, lines: list[str], digest: str) -> Export:
+def _staging_groups(plan: ComposedPlan) -> dict[str, set[int]]:
+    """Check the reference before comparing every parsed row, including both foils."""
+    if [(s.technique_id, s.intensity) for s in plan.stages] != [
+        ("REP-054", "medium"),
+        ("REP-005", "high"),
+    ] or any(s.truncated for s in plan.stages):
+        raise Inconclusive("unexpected SCEN-004 stages")
+    staging, bulk = plan.stages
+    pushes: set[int] = set()
+    backup: set[int] = set()
+    egress: set[int] = set()
+    routine: set[int] = set()
+    for line, event in enumerate(plan.events, 1):
+        if not (
+            event.log_type == "traffic"
+            and event.subtype == "forward"
+            and event.src
+            and event.dst
+            and event.proto == 6
+            and event.dpt in (445, 443, 21, 22)
+            and event.action == "accept"
+            and event.out_bytes
+            and event.out_bytes > 0
+        ):
+            raise Inconclusive("unexpected staging or egress record")
+        if event.dpt == 445:
+            (pushes if event.control == "positive" else backup).add(line)
+        else:
+            (egress if event.control == "positive" else routine).add(line)
+
+    def events(group: set[int]) -> list[EventRecord]:
+        return sorted((plan.events[i - 1] for i in group), key=lambda e: e.eventtime)
+
+    def current(rows: list[EventRecord]) -> list[tuple[Any, ...]]:
+        return [(e.eventtime, e.dst, e.dpt, e.out_bytes) for e in rows[-60:]]
+
+    fanin, backups, transfers, controls = map(events, (pushes, backup, egress, routine))
+    # Only the positive staging host can be a later source. The two
+    # egress hosts have matched current windows and different histories.
+    if not (
+        len(fanin) == staging.event_count
+        and len(backups) + len(controls) == plan.negative_count
+        and len(transfers) == len(controls) == bulk.event_count == 240
+        and len({e.src for e in fanin}) >= 15
+        and len({e.src for e in backups}) >= 15
+        and {e.dst for e in fanin} == {e.src for e in transfers} == {plan.victim}
+        and len({e.dst for e in backups}) == len({e.src for e in controls}) == 1
+        and len({plan.victim, backups[0].dst, controls[0].src}) == 3
+        and max(fanin[-1].eventtime, backups[-1].eventtime)
+        < min(transfers[0].eventtime, controls[0].eventtime)
+        and current(transfers) == current(controls)
+        and sum(e.out_bytes or 0 for e in transfers[:180])
+        < sum(e.out_bytes or 0 for e in controls[:180])
+    ):
+        raise Inconclusive("broken staging handoff or incomplete controls")
+    return {"staging_to_egress": pushes | egress, "backup": backup, "routine_egress": routine}
+
+
+def _local(
+    orch: Orchestrator, lines: list[str], digest: str, fields_to_check: tuple[str, ...]
+) -> Export:
     # Parse only the CEF. Do not use plan stages, control labels or expected field values.
     key = orch.profile.detection_field_name("FTNTFGTtunnelip", log_type="event", subtype="vpn")
     rows = []
@@ -115,9 +175,10 @@ def _local(orch: Orchestrator, lines: list[str], digest: str) -> Export:
                 fields[name] = record[name]
         if key and key in record:
             fields["tunnelip"] = record[key]
-        if "dpt" in record:
-            value = record["dpt"]
-            fields["dpt"] = int(value) if value.isascii() and value.isdecimal() else value
+        for name, native in (("dpt", "dpt"), ("out_bytes", "out")):
+            if name in fields_to_check and native in record:
+                value = record[native]
+                fields[name] = int(value) if value.isascii() and value.isdecimal() else value
         rows.append(Row(line=i, fields=fields))
     return Export(
         parser="replicant",
@@ -128,10 +189,15 @@ def _local(orch: Orchestrator, lines: list[str], digest: str) -> Export:
     )
 
 
-def _compare(plan: ComposedPlan, rows: list[Row], groups: dict[str, set[int]]) -> dict[str, Any]:
+def _compare(
+    plan: ComposedPlan,
+    rows: list[Row],
+    groups: dict[str, set[int]],
+    fields_to_check: tuple[str, ...],
+) -> dict[str, Any]:
     indexed: dict[int, list[Row]] = defaultdict(list)
     for row in rows:
-        if row.line > len(plan.events) or row.fields.keys() - set(FIELDS):
+        if row.line > len(plan.events) or row.fields.keys() - set(fields_to_check):
             raise Inconclusive("unknown source line or field")
         indexed[row.line].append(row)
 
@@ -143,7 +209,7 @@ def _compare(plan: ComposedPlan, rows: list[Row], groups: dict[str, set[int]]) -
             continue
         changed = [
             key
-            for key in FIELDS
+            for key in fields_to_check
             if found[0].fields.get(key) != getattr(event, key, event.extra.get(key))
         ]
         if changed:
@@ -162,10 +228,12 @@ def _compare(plan: ComposedPlan, rows: list[Row], groups: dict[str, set[int]]) -
     )
 
 
-def check(vendor: str, seed: int, prepare: Path | None, export: Path | None) -> dict[str, Any]:
+def check(
+    vendor: str, seed: int, prepare: Path | None, export: Path | None, scenario_id: str = "SCEN-005"
+) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     orch = Orchestrator(catalog, Settings(vendor=vendor))
-    scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id("SCEN-005")
+    scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id(scenario_id)
     plan = compose(
         scenario,
         catalog.by_id,
@@ -175,12 +243,20 @@ def check(vendor: str, seed: int, prepare: Path | None, export: Path | None) -> 
         orch.entities,
         controls="both",
     )
-    groups = _groups(plan)
+    fields_to_check: tuple[str, ...]
+    if scenario_id == "SCEN-004":
+        groups = _staging_groups(plan)
+        fields_to_check = (*FIELDS, "out_bytes")
+    elif scenario_id == "SCEN-005":
+        groups = _groups(plan)
+        fields_to_check = FIELDS
+    else:
+        raise Inconclusive("unsupported scenario")
     lines = [orch.render_line(e) for e in plan.events]
     raw = ("\n".join(lines) + "\n").encode()
     digest = hashlib.sha256(raw).hexdigest()
     if prepare is not None:
-        parsed = _local(orch, lines, digest)
+        parsed = _local(orch, lines, digest, fields_to_check)
         data = (parsed.model_dump_json(indent=2) + "\n").encode()
         if prepare.exists():
             raise Inconclusive("choose a new directory for the fixture")
@@ -205,12 +281,13 @@ def check(vendor: str, seed: int, prepare: Path | None, export: Path | None) -> 
         export_sha256=hashlib.sha256(data).hexdigest(),
         plan_sha256=plan_digest(plan.events),
         detection="not_run",
-        **_compare(plan, parsed.events, groups),
+        **_compare(plan, parsed.events, groups, fields_to_check),
     )
 
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--scenario", choices=("SCEN-004", "SCEN-005"), default="SCEN-005")
     cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
     cli.add_argument("--seed", type=int, default=1337)
     mode = cli.add_mutually_exclusive_group(required=True)
@@ -220,7 +297,7 @@ def main() -> int:
     )
     args = cli.parse_args()
     try:
-        report = check(args.vendor, args.seed, args.prepare, args.export)
+        report = check(args.vendor, args.seed, args.prepare, args.export, args.scenario)
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid evidence, settings or path"
         report = dict(verdict="inconclusive", reason=reason, detection="not_run")

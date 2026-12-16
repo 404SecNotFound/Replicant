@@ -60,6 +60,17 @@ Claims that have not been validated against a live vendor build or a real host a
   also verify the planned session value and custom slot label. Refresh
   affected evidence after reviewing the component changes.
 
+### Restore missing benign streams in composed scenarios
+
+- REP-002 and REP-005 draw control sources from the full synthetic
+  workstation pool when the scenario pins a victim. SCEN-001, SCEN-002
+  and SCEN-004 now include those records with `both` or `negative`.
+  Recheck older fixtures. The engine fingerprint changes across all
+  profiles, including for unchanged individual plans.
+- [SCEN-004 parser checks](tools/scenario_check.md#check-scen-004-staging-and-egress)
+  verify the ordered host handoff, record times and outbound bytes across
+  the chain and both benign workloads.
+
 ### Reject ambiguous local observations
 
 - [Local validation](docs/offline-detection-validation.md#tier-1-ingestion)
