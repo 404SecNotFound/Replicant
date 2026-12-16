@@ -89,6 +89,10 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Rule portability](tools/portability.md) checks whether required logical
   groups split or merge in rendered CEF and whether native action filters
   can isolate the requested events. Optional gaps stay visible.
+- [Check Point management operations](tools/portability.md#recover-a-management-action)
+  can recover action distinctions on the sampled plan. Use
+  `--use-action-alternatives` to evaluate a checked alternative while
+  keeping the original result visible.
 
 ### Track REP-001 quality over time
 

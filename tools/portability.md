@@ -47,6 +47,31 @@ select a single, distinct native action value. It cannot isolate the edits
 on Check Point using the action alone. Use an exact case-sensitive logical
 action. Repeat `--vendor` to restrict the profiles being assessed.
 
+## Recover a management action
+
+```bash
+python -m tools.portability REP-028 --group-by event:system/act \
+  --group-by event:system@Edit/FTNTFGTcfgpath --use-action-alternatives
+```
+
+Check Point's `act` records the outcome. Its [constructed audit template](../docs/checkpoint-cef-reference.md)
+also emits `operation` for the kind of change. For REP-028 low at seed
+1337 the example exits 0 with `adapt`. Group on `operation` to distinguish
+four actions. Filter on the edit operation to group eight edits by
+`object_name`. Keep any separate outcome condition on `act`.
+The template remains [Unverified] against a real exporter.
+
+By default an eligible failed field shows an `alternative` and still
+blocks if required. The flag evaluates that alternative and keeps the
+original result under `primary`. Only Check Point `event:system` is
+eligible. All family rows, including rows outside a requested filter,
+must show the reviewed vendor, accepted outcome and expected operation
+for a successful login, add, edit or delete. The tool checks both grouping
+directions and requires at least two distinct actions. See
+`checked_action_rows` and `checked_actions` for the sample size.
+A missing required action remains inconclusive. At seed 42 low there
+are no deletions. Neither IPS collapse in REP-022 has a reviewed substitute.
+
 ## Read the report
 
 | Exit | Verdict | Interpretation |
