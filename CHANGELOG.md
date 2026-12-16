@@ -46,7 +46,8 @@ Claims that have not been validated against a live vendor build or a real host a
 - [DNS review](tools/parser_check.md#review-dns-conditions) measures
   REP-016 on positive, benign and mixed responses and REP-020 against
   a primed name history. The report separates field faults from missed
-  conditions and false matches.
+  conditions and false matches. Tests now verify the REP-016 draft’s
+  minimum mean entropy against seeds 1 through 20 at every preset.
 
 ### Check parsed values against the plan
 

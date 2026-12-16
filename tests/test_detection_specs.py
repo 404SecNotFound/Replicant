@@ -23,6 +23,7 @@ follow turns the suite red.
 
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 
@@ -30,6 +31,7 @@ import pytest
 
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
+from replicant.scenario.distributions import shannon_entropy
 
 CATALOG = load_catalog(TECHNIQUE_CATALOG)
 SPECS = Path(__file__).resolve().parents[1] / "docs" / "detection-specs"
@@ -168,6 +170,7 @@ def test_rep016_spec_benign_stream_description_still_holds(intensity: str) -> No
 
     spec = (SPECS / "REP-016.md").read_text(encoding="utf-8")
     assert "min_nx_ratio    := 0.25" in spec
+    means = []
     for seed in range(1, 21):
         events = _plan("REP-016", intensity, seed).events
         attack = [e for e in events if e.control == "positive"]
@@ -178,8 +181,18 @@ def test_rep016_spec_benign_stream_description_still_holds(intensity: str) -> No
         assert 0.02 <= len(failed) / len(benign) <= 0.08, (intensity, seed, len(failed))
         labels = {e.extra["qname"].split(".")[0] for e in failed}
         assert {"wpad", "isatap"} & labels and len(labels) <= 5, (intensity, seed, labels)
+        failed_labels = {
+            e.extra["qname"].split(".")[0] for e in attack if e.extra["rcode"] == "NXDOMAIN"
+        }
+        means.append(math.fsum(map(shannon_entropy, failed_labels)) / len(failed_labels))
         host_share = sum(e.extra["rcode"] == "NXDOMAIN" for e in events) / len(events)
         assert 0.48 <= host_share <= 0.54, (intensity, seed, host_share)
+    [row] = [line for line in spec.splitlines() if line.startswith(f"| {intensity} |")]
+    assert row.endswith(f"| {min(means):.2f} |"), (
+        intensity,
+        means.index(min(means)) + 1,
+        min(means),
+    )
 
 
 def test_spec_index_matches_the_catalog() -> None:
