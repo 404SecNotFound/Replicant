@@ -27,6 +27,12 @@ Claims that have not been validated against a live vendor build or a real host a
   low-preset record, including rows beyond the evidence sample. It reports
   the first faulty line and flags changes to mappings and planned counts.
 
+### Compare rule alerts across multi-stage fixtures
+
+- [Scenario alerts](tools/scenario_alerts.md) checks both revisions
+  against verified parser output. The report separates full support
+  from partial, mixed and benign alerts on SCEN-004 and SCEN-005.
+
 ### Verify rendered signal values across profiles
 
 - [Value review](tools/value_review.md) compares each planned catalog

@@ -1,0 +1,252 @@
+# Copyright 2026 Imran Hafeez (RZA)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+"""Multi-stage rule regression needs line-bound evidence for both revisions."""
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+from replicant.config.settings import VENDORS
+from replicant.core.orchestrator import Orchestrator
+
+
+def run(monkeypatch, capsys, scenario, *flags, code=0, vendor="fortigate"):
+    from tools import scenario_alerts
+
+    monkeypatch.setattr(Orchestrator, "_emit", lambda *_: pytest.fail("never send"))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "scenario_alerts",
+            "--scenario",
+            scenario,
+            "--vendor",
+            vendor,
+            "--seed",
+            "1337",
+            *map(str, flags),
+        ],
+    )
+    assert scenario_alerts.main() == code
+    out = capsys.readouterr()
+    assert not out.err and "private" not in out.out and "10.20." not in out.out
+    d = json.loads(out.out)
+    assert d["delivery"] == d["detection"] == "not_run"
+    return d
+
+
+@pytest.mark.parametrize("scenario", ["SCEN-004", "SCEN-005"])
+@pytest.mark.parametrize("vendor", VENDORS)
+def test_exercise_all_profiles(tmp_path, monkeypatch, capsys, scenario, vendor):
+    root = tmp_path / "fixture"
+    d = run(monkeypatch, capsys, scenario, "--exercise", root, vendor=vendor)
+    assert d["verdict"] == "pass" and d["cases"] == {
+        "unchanged": "no_regression",
+        "missed": "regression",
+        "noisy": "regression",
+        "mixed": "regression",
+        "partial": "regression",
+        "incomplete": "inconclusive",
+    }
+    assert (root / "local.json").is_file()
+    assert (root / "telemetry.cef").is_file()
+    assert (
+        run(monkeypatch, capsys, scenario, "--exercise", root, vendor=vendor, code=2)["verdict"]
+        == "inconclusive"
+    )
+
+
+@pytest.fixture
+def compare(tmp_path, monkeypatch, capsys):
+    def invoke(change, code=1, scenario="SCEN-004", strict=False):
+        from tools.scenario_check import check
+
+        root = tmp_path / "fixture"
+        info = check("fortigate", 1337, root, None, scenario)
+        parsed = root / "local.json"
+        events = json.loads(parsed.read_bytes())["events"]
+        start, end = (events[i]["fields"]["eventtime"] for i in (0, -1))
+
+        def export(revision):
+            return dict(
+                rule="private-rule",
+                rule_revision=revision,
+                complete=True,
+                parsed_sha256=info["export_sha256"],
+                observed_from=start,
+                observed_through=end,
+                alerts=[],
+            )
+
+        old, new = export("private-a"), export("private-b")
+        change(old, new, parsed)
+        for key, d in (("a", old), ("b", new)):
+            (root / key).write_text(json.dumps(d) if isinstance(d, dict) else d)
+        flags = ["--require-clean"] if strict else []
+        return run(
+            monkeypatch,
+            capsys,
+            scenario,
+            "--parsed",
+            parsed,
+            "--compare",
+            root / "a",
+            root / "b",
+            *flags,
+            code=code,
+        )
+
+    return invoke
+
+
+def add(d, lines):
+    d["alerts"].append(
+        dict(alert_id=f"private-{len(d['alerts'])}", lines=lines, fired_at=d["observed_through"])
+    )
+
+
+def test_control_substitution_cannot_hide_in_equal_totals(compare):
+    def change(a, b, p):
+        add(a, [1, 446])
+        add(b, [446, 1])
+        add(a, [10])
+        add(b, [86])
+
+    d = compare(change)
+    assert d["baseline"]["false_alerts"] == d["candidate"]["false_alerts"] == 1
+    assert d["candidate"]["false_by_stage"] == {"REP-054": 0, "REP-005": 1}
+    assert d["regressions"] == ["false_alerts/REP-005"]
+
+
+def test_history_alone_is_not_current_egress(compare):
+    def change(a, b, p):
+        add(a, [1, 446])
+        add(b, [1, 87])
+        add(b, [1, 446, 10])
+
+    d = compare(change)
+    assert d["candidate"]["missed"] and d["candidate"]["mixed"] == d["candidate"]["partial"] == 1
+    assert not d["candidate"]["false_alerts"]
+
+
+def test_path_requires_each_leg_and_all_stages(compare):
+    def change(a, b, p):
+        # Select the nine positive path rows by excluding the administrator star.
+        from tools.scenario_alerts import _plan
+
+        plan = _plan("SCEN-005", 1337)
+        path = [
+            n for n, e in enumerate(plan.events, 1) if 216 <= n <= 231 and e.control == "positive"
+        ]
+        assert len(path) == 9
+        add(a, [1, *path, 234])
+        add(b, [1, *path[:-1], 234])
+        add(b, [*path, 234])
+        add(b, [1, *path])
+
+    d = compare(change, scenario="SCEN-005")
+    assert d["baseline"]["chain_alerts"] == 1 and d["candidate"]["partial"] == 3
+
+
+def test_extra_true_repeats_are_visible(compare):
+    def change(a, b, p):
+        for export in (a, b, b):
+            add(export, [1, 446])
+
+    d = compare(change)
+    assert d["regressions"] == ["repeats"]
+
+
+@pytest.mark.parametrize("strict", [False, True])
+def test_absolute_requirement_on_shared_miss(compare, strict):
+    d = compare(lambda *args: None, strict=strict, code=int(strict))
+    assert d["candidate"]["missed"] and not d["candidate"]["clean"]
+    assert (d["verdict"] == "regression") == strict
+
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "duplicate-id",
+        "duplicate-line",
+        "bad-line",
+        "bool",
+        "early",
+        "future",
+        "short",
+        "window",
+        "incomplete",
+        "different-rule",
+        "same-revision",
+        "hash",
+        "duplicate-key",
+        "parser",
+    ],
+)
+def test_unusable_exports_withhold_metrics(compare, fault):
+    def change(a, b, p):
+        add(a, [1, 446])
+        add(b, [1, 446])
+        row = b["alerts"][0]
+        if fault == "duplicate-id":
+            b["alerts"].append(row)
+        if fault == "duplicate-line":
+            row["lines"].append(1)
+        if fault == "bad-line":
+            row["lines"].append(566)
+        if fault == "bool":
+            row["lines"] = [True]
+        if fault == "early":
+            row["fired_at"] = b["observed_from"]
+        if fault == "future":
+            row["fired_at"] += 1
+        if fault == "short":
+            a["observed_from"] += 1
+            b["observed_from"] += 1
+        if fault == "window":
+            a["observed_from"] -= 1
+        if fault == "incomplete":
+            b["complete"] = False
+        if fault == "different-rule":
+            b["rule"] = "different"
+        if fault == "same-revision":
+            b["rule_revision"] = a["rule_revision"]
+        if fault == "hash":
+            a["parsed_sha256"] = "0" * 64
+        if fault == "duplicate-key":
+            raw = p.read_text()
+            p.write_text('{"complete":true,' + raw[1:])
+        if fault == "parser":
+            import hashlib
+
+            parsed = json.loads(p.read_bytes())
+            parsed["events"][-1]["fields"]["src"] = "private-value"
+            p.write_text(json.dumps(parsed))
+            a["parsed_sha256"] = b["parsed_sha256"] = hashlib.sha256(p.read_bytes()).hexdigest()
+
+    d = compare(change, code=2)
+    assert d["verdict"] == "inconclusive" and "candidate" not in d and "baseline" not in d
+
+
+def test_workflow_exercises_both():
+    steps = yaml.safe_load(
+        (Path(__file__).parents[1] / ".github/workflows/offline-regression.yml").read_text()
+    )["jobs"]["regression"]["steps"]
+    [step] = [s for s in steps if "tools.scenario_alerts" in s.get("run", "")]
+    assert "if" not in step and not step.get("continue-on-error")
+    assert all(k in step["run"] for k in ["SCEN-004", "SCEN-005", "--exercise", "--seed 1337"])
