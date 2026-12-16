@@ -11,13 +11,14 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Report rule field compatibility on one synthetic plan in Markdown or JSON."""
+"""Report rule field compatibility on synthetic plans in Markdown or JSON."""
 
 from __future__ import annotations
 
 import argparse
 import json
 from collections import defaultdict
+from dataclasses import dataclass
 from typing import Any
 
 from replicant.config.settings import VENDORS, Settings
@@ -77,8 +78,19 @@ def _verdict(rows: list[dict[str, Any]]) -> str:
     return min((str(row["verdict"]) for row in rows), key=_PRIORITY.index)
 
 
+@dataclass
+class _AcrossPlans:
+    group: portability.Group
+    first_fault: dict[str, int] | None = None
+
+
 def _profile(
-    orch: Orchestrator, events: list[EventRecord], selectors: dict[str, bool]
+    orch: Orchestrator,
+    events: list[EventRecord],
+    selectors: dict[str, bool],
+    *,
+    pool: dict[str, _AcrossPlans] | None = None,
+    seed: int,
 ) -> dict[str, Any]:
     # Run the grouping audit unchanged. An independent pass on the same plan
     # checks native values even when a wrong translation preserves every group.
@@ -95,6 +107,12 @@ def _profile(
         presence[key] = Measurement(row["required"], row["native"])
         values[key] = Check(row["native"])
         filters[key] = Check(row["action_key"])
+        if pool is not None and key not in pool:
+            pool[key] = _AcrossPlans(
+                portability.Group(
+                    row["required"], logical, row["native"], action, row["action_key"]
+                )
+            )
 
     for line, event in enumerate(events, 1):
         selected = families.get(f"{event.log_type}:{event.subtype}")
@@ -104,6 +122,10 @@ def _profile(
         if record["device_vendor"] != _VENDORS[vendor]:
             raise ValueError("unexpected vendor")
         for key, logical, action in selected:
+            # Track equality across the entire set, including out-of-scope
+            # actions that could collide with a filter on another seed.
+            if pool is not None:
+                pool[key].group.observe(line, event, record)
             if action:
                 filters[key].observe(orch.profile, event, "act", record, line)
                 if action != event.action:
@@ -140,11 +162,18 @@ def _profile(
         else:
             row["verdict"] = row["status"]
         row["next_step"] = _advice(vendor, key.split("/")[1], row)
+        if pool is not None and pool[key].first_fault is None:
+            faults = [row["first_fault_line"], pool[key].group.first_fault_line]
+            first = min((n for n in faults if n is not None), default=None)
+            if first is not None:
+                pool[key].first_fault = dict(seed=seed, line=first)
 
     return dict(fields=fields, verdict=_verdict([r for r in fields.values() if r["required"]]))
 
 
-def review(args: argparse.Namespace) -> dict[str, Any]:
+def review(
+    args: argparse.Namespace, pools: dict[str, dict[str, _AcrossPlans]] | None = None
+) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     technique = catalog.by_id(args.technique)
     selectors = portability.select_fields(technique, args)
@@ -163,7 +192,13 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     ):
         raise ValueError("incomplete plan")
     profiles = {
-        vendor: _profile(Orchestrator(catalog, Settings(vendor=vendor)), plan.events, selectors)
+        vendor: _profile(
+            Orchestrator(catalog, Settings(vendor=vendor)),
+            plan.events,
+            selectors,
+            seed=args.seed,
+            pool=pools[vendor] if pools is not None else None,
+        )
         for vendor in (args.vendor or VENDORS)
     }
     return dict(
@@ -181,6 +216,121 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     )
 
 
+def _combined_field(
+    item: _AcrossPlans, samples: list[dict[str, Any]], vendor: str, key: str, minimum: int
+) -> dict[str, Any]:
+    by_seed = {s["seed"]: s["profiles"][vendor]["fields"][key] for s in samples}
+    result = item.group.result()
+    # A line number is meaningful only in its own source plan.
+    del result["first_fault_line"]
+    untested = [n for n, r in by_seed.items() if not r["rows"]]
+    result.update(
+        first_fault=item.first_fault,
+        untested_seeds=untested,
+        single_group_seeds=[n for n, r in by_seed.items() if r["logical_groups"] == 1],
+        matched=sum(r["matched"] for r in by_seed.values()),
+        present=sum(r["present"] for r in by_seed.values()),
+    )
+    verdict = _verdict(list(by_seed.values()))
+    if untested:
+        verdict, advice = "inconclusive", "Exercise the missing action in each selected plan."
+    elif result["status"] in _GUIDANCE:
+        verdict, advice = "blocked", _GUIDANCE[result["status"]]
+    elif verdict == "blocked":
+        advice = next(r["next_step"] for r in by_seed.values() if r["verdict"] == "blocked")
+    elif result["logical_groups"] < minimum:
+        verdict, advice = (
+            "inconclusive",
+            f"Exercise at least {minimum} distinct groups across the selected plans.",
+        )
+    else:
+        verdict = result["status"]
+        advice = _advice(vendor, key.split("/")[1], dict(result, verdict=verdict, action_faults={}))
+    return dict(result, verdict=verdict, next_step=advice)
+
+
+def review_samples(args: argparse.Namespace) -> dict[str, Any]:
+    seeds = args.seed or [1337]
+    minimum = 1 if args.min_groups is None else args.min_groups
+    if (
+        len(set(seeds)) != len(seeds)
+        or min(seeds) < 0
+        or minimum < 1
+        or (args.vendor and len(set(args.vendor)) != len(args.vendor))
+    ):
+        raise ValueError("invalid sample request")
+
+    def request(seed: int) -> argparse.Namespace:
+        return argparse.Namespace(**(vars(args) | {"seed": seed}))
+
+    if len(seeds) == 1 and args.min_groups is None:
+        return review(request(seeds[0]))
+    # Release the events of each plan before building the next one. Retain
+    # only the grouping maps and the per-plan reports.
+    pools: dict[str, dict[str, _AcrossPlans]] = defaultdict(dict)
+    samples = [review(request(seed), pools) for seed in seeds]
+    profiles = {}
+    for vendor, pool in pools.items():
+        fields = {
+            key: _combined_field(item, samples, vendor, key, minimum) for key, item in pool.items()
+        }
+        profiles[vendor] = dict(
+            fields=fields, verdict=_verdict([r for r in fields.values() if r["required"]])
+        )
+    first = samples[0]
+    return dict(
+        schema="replicant-rule-samples-1",
+        technique=first["technique"],
+        intensity=first["intensity"],
+        min_groups=minimum,
+        events=sum(s["events"] for s in samples),
+        samples=samples,
+        transferability=first["transferability"],
+        limitation=first["limitation"],
+        scope=first["scope"],
+        profiles=profiles,
+        verdict=_verdict(list(profiles.values())),
+    )
+
+
+def _sample_markdown(data: dict[str, Any]) -> list[str]:
+    lines = [
+        f"**{data['technique']}** · {data['intensity']} · {data['events']} records · "
+        f"{data['transferability']} · minimum groups {data['min_groups']}",
+        *([data["limitation"]] if data["limitation"] else []),
+        "",
+    ]
+    for sample in data["samples"]:
+        lines.append(
+            f"- Seed {sample['seed']} · {sample['events']} rows · {sample['verdict']} · "
+            f"plan SHA-256 `{sample['plan_sha256']}`"
+        )
+    for vendor, profile in data["profiles"].items():
+        lines.extend(
+            [
+                "",
+                f"## {vendor} · {profile['verdict']}",
+                "",
+                "| Field | Role | Native | Matched | Groups (plan / CEF) "
+                "| Untested seeds | Result | Next step |",
+                "| --- | --- | --- | ---: | ---: | --- | --- | --- |",
+            ]
+        )
+        for key, row in profile["fields"].items():
+            role = "required" if row["required"] else "optional"
+            absent = ", ".join(map(str, row["untested_seeds"])) or "none"
+            fault = row["first_fault"]
+            location = f" · seed {fault['seed']}, line {fault['line']}" if fault else ""
+            issue = f" ({row['status']})" if row["status"] in _GUIDANCE else ""
+            lines.append(
+                f"| `{key}` | {role} | {row['native'] or 'unmapped'} "
+                f"| {row['matched']}/{row['rows']} "
+                f"| {row['logical_groups']} / {row['native_groups']} | {absent} "
+                f"| **{row['verdict']}**{issue}{location} | {row['next_step']} |"
+            )
+    return lines
+
+
 def markdown(data: dict[str, Any]) -> str:
     lines = [
         f"# Rule compatibility · {data['verdict']}",
@@ -188,6 +338,8 @@ def markdown(data: dict[str, Any]) -> str:
         "Synthetic CEF only. Delivery and detection remain `not_run`.",
         "",
     ]
+    if "samples" in data:
+        return "\n".join(lines + _sample_markdown(data))
     if "profiles" not in data:
         return "\n".join(lines + [data["reason"]])
     lines.extend(
@@ -234,13 +386,26 @@ def main() -> int:
     cli.add_argument("--optional", action="append", default=[], metavar="FAMILY[@ACTION]/FIELD")
     cli.add_argument("--vendor", action="append", choices=VENDORS)
     cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
-    cli.add_argument("--seed", type=int, default=1337)
+    cli.add_argument(
+        "--seed",
+        type=int,
+        action="append",
+        help="Repeat to check several plans together (default 1337)",
+    )
+    cli.add_argument(
+        "--min-groups",
+        type=int,
+        help="Require this many distinct groups per required key across all plans",
+    )
     cli.add_argument("--json", action="store_true")
     args = cli.parse_args()
     try:
-        data = review(args)
+        data = review_samples(args)
     except (KeyError, ValueError, OverflowError, OSError):
-        data = dict(verdict="inconclusive", reason="Check selectors, preset and rendered CEF.")
+        data = dict(
+            verdict="inconclusive",
+            reason="Check selectors, unique seeds, group minimum, preset and rendered CEF.",
+        )
     data.update(delivery="not_run", detection="not_run")
     print(json.dumps(data, indent=2) if args.json else markdown(data))
     return {"direct": 0, "adapt": 0, "blocked": 1, "inconclusive": 2}[data["verdict"]]

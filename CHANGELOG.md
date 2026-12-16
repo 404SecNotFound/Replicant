@@ -109,6 +109,12 @@ Claims that have not been validated against a live vendor build or a real host a
   ordered span across profiles and checks the reversed control. Offline
   CI exercises the high preset, including its outbound final stage.
 
+### Review rule fields across multiple seeds
+
+- [Rule reports](tools/rule_report.md#check-several-seeds-together)
+  now evaluate every supplied seed. Use `--min-groups` to flag samples
+  with too few distinct values. Missing actions stay visible by seed.
+
 ### Report rule compatibility across profiles
 
 - [Rule reports](tools/rule_report.md) combine field presence, typed
