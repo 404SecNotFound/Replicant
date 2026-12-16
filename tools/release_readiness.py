@@ -102,7 +102,10 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     gaps: dict[str, str] = {}
     limits = dict(missed_positives=args.max_missed_positives, false_alerts=args.max_false_alerts)
     required = sorted(set(REQUIRED).union(args.require_check))
-    observations: list[int] = args.observed_at or []
+    # Earlier callers pass a single Unix timestamp in the namespace.
+    observations: list[int] = (
+        [args.observed_at] if isinstance(args.observed_at, int) else args.observed_at or []
+    )
     observed = min(observations, default=None)
     report: dict[str, Any] = dict(
         schema="replicant-readiness-1",

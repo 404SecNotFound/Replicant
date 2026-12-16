@@ -16,6 +16,7 @@
 import json
 import sys
 import time
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -347,3 +348,24 @@ def test_plan_deadline_cannot_be_renewed_by_exports(packet, monkeypatch, capsys)
     monkeypatch.setattr(time, "time", lambda: deadline)
     code, report = run(packet, monkeypatch, capsys)
     assert code == 2 and report["expires_at"] is None and report["plan"]["stale"] == ["age"]
+
+
+def test_previous_observation_namespace(packet):
+    from tools.release_readiness import review
+
+    pack, bench = packet
+    now = int(time.time())
+    args = Namespace(
+        pack=pack,
+        seed=1337,
+        observed_at=now,
+        max_days=30,
+        require_check=[],
+        max_missed_positives=0,
+        max_false_alerts=6,
+        parser=[pack.parent.parent / "before", pack.parent.parent / "after"],
+        rules=[bench / "reference.json", bench / "unchanged.json"],
+    )
+    scalar = review(args, now)
+    args.observed_at = [now]
+    assert scalar["verdict"] == "offline_pass" and review(args, now) == scalar
