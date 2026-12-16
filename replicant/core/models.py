@@ -544,8 +544,8 @@ class ScenarioRunRequest(BaseModel):
     #: advisory's counts describe. ``both`` composes each foil-emitting stage's
     #: benign foil onto the same timeline, so a correlation rule is scored
     #: against look-alike traffic as well as the chain; ``negative`` is the
-    #: foils alone. Stage statistics and the advisory always count the positive
-    #: stream only.
+    #: foils alone. Stage event_count and tactic coverage describe positives.
+    #: The advisory reports planned benign counts separately.
     controls: Literal["both", "positive", "negative"] = "positive"
 
     _check_duration = field_validator("duration")(validate_duration)
@@ -567,8 +567,8 @@ class ScenarioStageRecord(BaseModel):
     event_count: int
     tactics: list[str]
     techniques: list[str]
-    # The window the stage actually occupied, so the manifest records what was emitted
-    # rather than what was requested (safety rule 5).
+    # The window of the stage's planned positive records. A stopped run
+    # can end before the stage, and benign rows can fall outside the window.
     start_epoch: int | None = None
     end_epoch: int | None = None
     truncated: bool = False

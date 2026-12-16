@@ -26,6 +26,7 @@ refused.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -60,7 +61,6 @@ from replicant.core.orchestrator import Orchestrator
 from replicant.obs.log import install_stderr
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.scenario.advisory import build_advisory
-from replicant.scenario.composer import compose
 from replicant.transport.syslog import PathReport, describe_path
 
 
@@ -386,39 +386,37 @@ def build_parser() -> argparse.ArgumentParser:
     scen_actions = scenario.add_subparsers(dest="action")
     scen_actions.add_parser("list", help="list scenarios")
     scen_show = scen_actions.add_parser("show", help="show a scenario's stages + coverage, no emit")
-    scen_show.add_argument("id", help="scenario id, e.g. SCEN-001")
+    scen_show.add_argument("--json", action="store_true", help="print planned coverage as JSON")
     scen_run = scen_actions.add_parser("run", help="run a scenario")
-    scen_run.add_argument("id", help="scenario id, e.g. SCEN-001")
-    scen_run.add_argument("--seed", type=int)
-    scen_run.add_argument(
-        "--anchor",
-        metavar="WHEN",
-        help="event-time anchor: 'now', an epoch, or an ISO-8601 timestamp",
-    )
-    scen_run.add_argument(
-        "--intensity", choices=["low", "medium", "high"], help="override all stages"
-    )
+    for command in (scen_show, scen_run):
+        command.add_argument("id", help="scenario id, e.g. SCEN-001")
+        command.add_argument("--seed", type=int, help="RNG seed (default from settings)")
+        command.add_argument(
+            "--anchor",
+            metavar="WHEN",
+            help="event-time anchor: 'now', an epoch, or an ISO-8601 timestamp",
+        )
+        command.add_argument(
+            "--intensity", choices=["low", "medium", "high"], help="override all stages"
+        )
+        command.add_argument(
+            "--controls",
+            choices=["both", "positive", "negative"],
+            default="positive",
+            help="positive (the chain alone, the default), both (include each available "
+            "benign control), or negative (benign controls alone)",
+        )
+        command.add_argument(
+            "--duration",
+            help="requested chain length, e.g. 2h. Scales stage offsets and windows. "
+            "An off-hours stage may extend the timeline.",
+        )
     scen_run.add_argument("--to-file", dest="to_file")
     scen_run.add_argument("--no-send", dest="no_send", action="store_true")
-    scen_run.add_argument(
-        "--controls",
-        choices=["both", "positive", "negative"],
-        default="positive",
-        help="which streams each stage contributes: positive (the attack chain alone, "
-        "the default), both (each foil-emitting stage's benign foil composed onto the "
-        "same timeline), or negative (the foils alone). The advisory counts the attack "
-        "stream only.",
-    )
     scen_run.add_argument(
         "--rate",
         type=int,
         help="per-run events-per-second slowdown; cannot exceed the configured eps_cap",
-    )
-    scen_run.add_argument(
-        "--duration",
-        help="how long the whole chain should take, e.g. 2h. Scales stage offsets "
-        "and each stage's window, so the order and the per-technique intervals "
-        "survive and each stage simply emits fewer events",
     )
     scen_run.add_argument("--pace", choices=["burst", "plan"])
     scen_run.add_argument("--speed", type=float, default=1.0, metavar="N")
@@ -668,20 +666,48 @@ def cmd_scenario(
         return 1
 
     if action == "show":
-        from replicant.entities.model import EntityModel
-        from replicant.scenario.engine import ScenarioEngine
+        from replicant.evidence.pack import plan_digest
 
-        composed = compose(
-            scenario,
-            catalog.by_id,
-            ScenarioEngine(),
-            settings.default_seed,
-            settings.anchor_epoch,
-            EntityModel.build(),
-        )
-        text, _ = build_advisory(scenario, composed, catalog)
-        console.print(text)
-        return 0
+        try:
+            request = ScenarioRunRequest(
+                scenario_id=args.id,
+                seed=args.seed if args.seed is not None else settings.default_seed,
+                intensity_override=args.intensity,
+                duration=args.duration,
+                controls=args.controls,
+                anchor_epoch=(
+                    parse_anchor(args.anchor) if args.anchor is not None else settings.anchor_epoch
+                ),
+                no_send=True,
+            )
+            composed = Orchestrator(catalog, settings).build_scenario_plan(request, scenarios)
+            text, coverage = build_advisory(scenario, composed, catalog)
+        except (ValueError, OverflowError, OSError, NotImplementedError) as exc:
+            detail = _first_error(exc) if isinstance(exc, ValidationError) else str(exc)
+            _fail(f"[red]preview refused[/red]: {escape(detail)}")
+            return 1
+        if args.json:
+            print(
+                json.dumps(
+                    dict(
+                        schema="replicant-scenario-preview-1",
+                        scenario=scenario.id,
+                        seed=composed.seed,
+                        anchor_epoch=composed.anchor_epoch,
+                        duration=request.duration,
+                        controls=composed.controls,
+                        planned_event_count=len(composed.events),
+                        plan_sha256=plan_digest(composed.events),
+                        coverage=coverage,
+                        delivery="not_run",
+                        detection="not_run",
+                    ),
+                    indent=2,
+                )
+            )
+        else:
+            console.print(text)
+        return 0 if coverage["control_verdict"] == "complete" else 1
 
     # action == "run"
     collector, ok = _resolve_collector(args, console)

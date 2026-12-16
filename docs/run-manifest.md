@@ -140,6 +140,47 @@ platforms and filesystems during preflight rather than silently claiming the
 stronger guarantee. It cannot detect storage hardware or mount configurations
 that report successful flushes without honoring them.
 
+## Preview scenario controls
+
+```bash
+replicant scenario show SCEN-005 --controls both --seed 1337 --json
+replicant scenario show SCEN-003 --controls negative --seed 1337
+```
+
+`scenario show` uses the same plan builder as `scenario run`. Select the
+same `--seed`, `--controls`, `--intensity`, `--anchor` and `--duration` when
+comparing plans. Omitting intensity keeps each catalog stage's preset.
+The preview defaults to the configured anchor. A sending run defaults
+to the current time. Supply the same explicit epoch to reproduce timing.
+No files or network output are required.
+
+The JSON schema `replicant-scenario-preview-1` includes the scenario,
+seed, effective anchor, requested duration, controls, planned total,
+plan SHA-256 and coverage. Delivery and detection stay `not_run`.
+The default text view prints the advisory. Both formats exit 1 for
+an incomplete plan. An invalid request can also exit 1 with a diagnostic
+on stderr and no report. Argument syntax errors exit 2.
+
+Each preview and new scenario manifest includes these coverage fields.
+
+- `stage_controls` lists the stage index, technique ID, effective intensity,
+  planned positive and negative counts, `declares_negative` and `issues`.
+  A stage without a declared benign stream is exempt from that expectation.
+  At the default anchor, SCEN-005 with both controls at seed 1337 has
+  171 positive and 208 negative records.
+- `control_verdict` is `incomplete` for an empty plan, a truncated stage,
+  a missing requested stream or an unexpected stream. Otherwise it is
+  `complete`. This checks presence. It cannot establish control quality,
+  external parsing or alert behavior. Run exit codes are unchanged.
+- `covered_tactics` uses stages with positive records only. The timing and
+  joins in the advisory describe the plan. A benign-only run has no
+  covered tactics, even when its selected controls are complete.
+
+Older manifests may lack per-stage control information. Treat it as
+unknown. The planned counts remain fixed through checkpoint and terminal
+writes even if the run stops after one record. Check `status`, `partial`
+and `total_event_count` separately before using any run as evidence.
+
 ## Scenario advisory relationship
 
 The scenario manifest follows the same preflight, checkpoint, and terminal

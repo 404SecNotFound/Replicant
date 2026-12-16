@@ -1333,6 +1333,26 @@ class Orchestrator:
             sending=sending,
         )
 
+    def build_scenario_plan(
+        self, request: ScenarioRunRequest, scenario_catalog: ScenarioCatalog
+    ) -> ComposedPlan:
+        """Use the same deterministic composition for previews and runs."""
+        return compose(
+            scenario_catalog.by_id(request.scenario_id),
+            self.catalog.by_id,
+            self.engine,
+            request.seed,
+            (
+                request.anchor_epoch
+                if request.anchor_epoch is not None
+                else self.settings.anchor_epoch
+            ),
+            self.entities,
+            intensity_override=request.intensity_override,
+            duration_s=parse_duration(request.duration) if request.duration else None,
+            controls=request.controls,
+        )
+
     def preview_scenario_pacing(
         self,
         request: ScenarioRunRequest,
@@ -1343,17 +1363,7 @@ class Orchestrator:
         """The same, for a scenario. A scenario is a longer timeline, so the
         duration matters there more than for a single technique, not less."""
 
-        composed = compose(
-            scenario_catalog.by_id(request.scenario_id),
-            self.catalog.by_id,
-            self.engine,
-            request.seed,
-            request.anchor_epoch or self.settings.anchor_epoch,
-            self.entities,
-            intensity_override=request.intensity_override,
-            duration_s=parse_duration(request.duration) if request.duration else None,
-            controls=request.controls,
-        )
+        composed = self.build_scenario_plan(request, scenario_catalog)
         return self._pacing_preview(
             composed.events,
             pace=request.pace,
@@ -1472,17 +1482,7 @@ class Orchestrator:
 
         self.reset()
         self.last_send_stats = None
-        composed = compose(
-            scenario,
-            self.catalog.by_id,
-            self.engine,
-            request.seed,
-            request.anchor_epoch or self.settings.anchor_epoch,
-            self.entities,
-            intensity_override=request.intensity_override,
-            duration_s=parse_duration(request.duration) if request.duration else None,
-            controls=request.controls,
-        )
+        composed = self.build_scenario_plan(request, scenario_catalog)
         target, transport = self._describe_target(request, send)
         eps_cap = self._effective_eps_cap(request.rate_override)
         pace = self._resolve_pace(request.pace, request.speed, sending=send)

@@ -79,11 +79,45 @@ def _stage_list(indices: list[int]) -> str:
     return ", ".join(str(index) for index in indices)
 
 
+def _stage_controls(composed: ComposedPlan, catalog: Catalog) -> list[dict[str, Any]]:
+    """Account for the selected streams before any send or file output."""
+    rows = []
+    for stage in composed.stages:
+        declared = catalog.by_id(stage.technique_id).emits_foil
+        issues = []
+        if stage.truncated:
+            issues.append("truncated")
+        if composed.controls != "negative" and not stage.event_count:
+            issues.append("missing_positive")
+        if composed.controls != "positive" and declared and not stage.negative_count:
+            issues.append("missing_negative")
+        if stage.negative_count and (not declared or composed.controls == "positive"):
+            issues.append("unexpected_negative")
+        if stage.event_count and composed.controls == "negative":
+            issues.append("unexpected_positive")
+        rows.append(
+            dict(
+                index=stage.index,
+                technique_id=stage.technique_id,
+                intensity=stage.intensity,
+                positive=stage.event_count,
+                negative=stage.negative_count,
+                declares_negative=declared,
+                issues=issues,
+            )
+        )
+    return rows
+
+
 def build_advisory(
     scenario: Scenario, composed: ComposedPlan, technique_catalog: Catalog
 ) -> tuple[str, dict[str, Any]]:
+    controls = _stage_controls(composed, technique_catalog)
+    complete = bool(composed.events) and not any(row["issues"] for row in controls)
     covered: list[str] = []
     for stage in composed.stages:
+        if not stage.event_count:
+            continue
         for tactic in stage.tactics:
             if tactic not in covered:
                 covered.append(tactic)
@@ -161,6 +195,8 @@ def build_advisory(
     has_exfil = any(t.startswith(_EXFIL_TACTIC) for t in covered)
 
     coverage: dict[str, Any] = {
+        "control_verdict": "complete" if complete else "incomplete",
+        "stage_controls": controls,
         "covered_tactics": covered,
         "gap_tactics": gaps,
         "span_seconds": span,
@@ -182,13 +218,28 @@ def build_advisory(
     lines.append("")
     lines.append(_BOUNDARY)
     lines.append("")
-    if composed.negative_count:
-        lines.append(
-            f"Benign foils: {composed.negative_count} negative-control events were composed "
-            f"onto this timeline (`--controls {composed.controls}`). Every count below "
-            "describes the attack stream only; the foils are on the wire and in "
-            "`planned_event_count`, and a rule that fires on them is a false positive."
-        )
+    if composed.controls != "positive" or not complete:
+        lines.append(f"## Planned controls ({coverage['control_verdict']})")
+        if composed.controls != "positive":
+            lines.append(
+                f"Benign foils: {composed.negative_count} planned. Check for false positives "
+                "separately. Counts describe the plan and cannot establish receipt."
+            )
+        for row in controls:
+            negative = str(row["negative"])
+            if not row["declares_negative"]:
+                negative += " (not declared)"
+            elif composed.controls == "positive":
+                negative += " (not requested)"
+            issues = ", ".join(row["issues"])
+            lines.append(
+                f"- Stage {row['index']} ({row['technique_id']}) planned "
+                f"{row['positive']} positive and {negative} benign records."
+                + (f" Review {issues}." if issues else "")
+            )
+        if not composed.events:
+            lines.append("The selected streams contain no records.")
+        lines.append("Stage counts and tactic coverage below use positive records only.")
         lines.append("")
 
     lines.append("## Through-line (correlate on these)")
