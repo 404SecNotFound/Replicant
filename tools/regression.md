@@ -87,6 +87,11 @@ artifact for field changes by family and action. This check runs before
 the catalog suite. A failure can stop the workflow before the catalog
 summary is generated.
 
+The [signal gate](signal_gate.md) then compares the parsed values with
+the plan and checks the mappings against the reviewed policy. Look in
+`signal-gate.json` for the first line of a value fault or a change to
+a field's mapping or planned count.
+
 ## Enforce the offline CI policy
 
 The offline regression workflow now runs the smoke suite and the entire

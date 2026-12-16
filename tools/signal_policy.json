@@ -1,0 +1,732 @@
+{
+  "version": "replicant-signal-policy-1",
+  "seed": 1337,
+  "intensity": "low",
+  "controls": "both",
+  "signals": {
+    "dns:dns-query/FTNTFGTqname": {
+      "native": {
+        "fortigate": "FTNTFGTqname",
+        "paloalto": "PanOSDNSQuery",
+        "checkpoint": "destinationDnsDomain"
+      },
+      "planned": {
+        "REP-004": 72000,
+        "REP-015": 288,
+        "REP-020": 202
+      }
+    },
+    "dns:dns-query/FTNTFGTqtype": {
+      "native": {
+        "fortigate": "FTNTFGTqtype",
+        "paloalto": "PanOSDNSType",
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-004": 72000,
+        "REP-015": 288
+      }
+    },
+    "dns:dns-query/FTNTFGTxid": {
+      "native": {
+        "fortigate": "FTNTFGTxid",
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-004": 72000,
+        "REP-015": 288,
+        "REP-020": 202
+      }
+    },
+    "dns:dns-query/dpt": {
+      "native": {
+        "fortigate": "dpt",
+        "paloalto": "dpt",
+        "checkpoint": "dpt"
+      },
+      "planned": {
+        "REP-004": 72000,
+        "REP-015": 288,
+        "REP-017": 360,
+        "REP-020": 202
+      }
+    },
+    "dns:dns-query/dst": {
+      "native": {
+        "fortigate": "dst",
+        "paloalto": "dst",
+        "checkpoint": "dst"
+      },
+      "planned": {
+        "REP-004": 72000,
+        "REP-015": 288,
+        "REP-017": 360,
+        "REP-020": 202
+      }
+    },
+    "dns:dns-query/externalId": {
+      "native": {
+        "fortigate": "externalId",
+        "paloalto": "cn1",
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-017": 360
+      }
+    },
+    "dns:dns-query/in": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-017": 0
+      }
+    },
+    "dns:dns-query/out": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-017": 0
+      }
+    },
+    "dns:dns-query/proto": {
+      "native": {
+        "fortigate": "proto",
+        "paloalto": "proto",
+        "checkpoint": "proto"
+      },
+      "planned": {
+        "REP-004": 72000,
+        "REP-015": 288,
+        "REP-017": 360
+      }
+    },
+    "dns:dns-query/rt": {
+      "native": {
+        "fortigate": "FTNTFGTeventtime",
+        "paloalto": "rt",
+        "checkpoint": "rt"
+      },
+      "planned": {
+        "REP-004": 72000,
+        "REP-015": 288,
+        "REP-017": 360,
+        "REP-020": 202
+      }
+    },
+    "dns:dns-query/src": {
+      "native": {
+        "fortigate": "src",
+        "paloalto": "src",
+        "checkpoint": "src"
+      },
+      "planned": {
+        "REP-004": 72000,
+        "REP-015": 288,
+        "REP-017": 360,
+        "REP-020": 202
+      }
+    },
+    "dns:dns-response/FTNTFGTqname": {
+      "native": {
+        "fortigate": "FTNTFGTqname",
+        "paloalto": "PanOSDNSQuery",
+        "checkpoint": "destinationDnsDomain"
+      },
+      "planned": {
+        "REP-016": 400
+      }
+    },
+    "dns:dns-response/FTNTFGTrcode": {
+      "native": {
+        "fortigate": "FTNTFGTrcode",
+        "paloalto": "PanOSDNSResponseCode",
+        "checkpoint": "dns_rcode"
+      },
+      "planned": {
+        "REP-016": 400
+      }
+    },
+    "dns:dns-response/FTNTFGTxid": {
+      "native": {
+        "fortigate": "FTNTFGTxid",
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-016": 400
+      }
+    },
+    "dns:dns-response/dpt": {
+      "native": {
+        "fortigate": "dpt",
+        "paloalto": "dpt",
+        "checkpoint": "dpt"
+      },
+      "planned": {
+        "REP-016": 400
+      }
+    },
+    "dns:dns-response/dst": {
+      "native": {
+        "fortigate": "dst",
+        "paloalto": "dst",
+        "checkpoint": "dst"
+      },
+      "planned": {
+        "REP-016": 400
+      }
+    },
+    "dns:dns-response/rt": {
+      "native": {
+        "fortigate": "FTNTFGTeventtime",
+        "paloalto": "rt",
+        "checkpoint": "rt"
+      },
+      "planned": {
+        "REP-016": 400
+      }
+    },
+    "dns:dns-response/src": {
+      "native": {
+        "fortigate": "src",
+        "paloalto": "src",
+        "checkpoint": "src"
+      },
+      "planned": {
+        "REP-016": 400
+      }
+    },
+    "event:system/FTNTFGTcfgpath": {
+      "native": {
+        "fortigate": "FTNTFGTcfgpath",
+        "paloalto": "cs2",
+        "checkpoint": "object_name"
+      },
+      "planned": {
+        "REP-028": 12
+      }
+    },
+    "event:system/act": {
+      "native": {
+        "fortigate": "FTNTFGTaction",
+        "paloalto": "act",
+        "checkpoint": "act"
+      },
+      "planned": {
+        "REP-028": 14
+      }
+    },
+    "event:system/dst": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-018": 0
+      }
+    },
+    "event:system/duser": {
+      "native": {
+        "fortigate": "duser",
+        "paloalto": "duser",
+        "checkpoint": "duser"
+      },
+      "planned": {
+        "REP-018": 4,
+        "REP-028": 14
+      }
+    },
+    "event:system/rt": {
+      "native": {
+        "fortigate": "FTNTFGTeventtime",
+        "paloalto": "rt",
+        "checkpoint": "rt"
+      },
+      "planned": {
+        "REP-018": 4,
+        "REP-028": 14
+      }
+    },
+    "event:system/src": {
+      "native": {
+        "fortigate": "src",
+        "paloalto": "src",
+        "checkpoint": "src"
+      },
+      "planned": {
+        "REP-018": 4,
+        "REP-028": 14
+      }
+    },
+    "event:vpn/FTNTFGTreason": {
+      "native": {
+        "fortigate": "FTNTFGTreason",
+        "paloalto": "reason",
+        "checkpoint": "reason"
+      },
+      "planned": {
+        "REP-007": 166,
+        "REP-030": 180
+      }
+    },
+    "event:vpn/FTNTFGTsrccountry": {
+      "native": {
+        "fortigate": "FTNTFGTsrccountry",
+        "paloalto": "cs4",
+        "checkpoint": "cs4"
+      },
+      "planned": {
+        "REP-011": 2
+      }
+    },
+    "event:vpn/FTNTFGTtunnelip": {
+      "native": {
+        "fortigate": "FTNTFGTtunnelip",
+        "paloalto": "PanOSPrivateIPv4",
+        "checkpoint": "office_mode_ip"
+      },
+      "planned": {
+        "REP-011": 2,
+        "REP-046": 137
+      }
+    },
+    "event:vpn/dst": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-018": 0
+      }
+    },
+    "event:vpn/duser": {
+      "native": {
+        "fortigate": "duser",
+        "paloalto": "duser",
+        "checkpoint": "duser"
+      },
+      "planned": {
+        "REP-007": 166,
+        "REP-011": 2,
+        "REP-018": 2,
+        "REP-030": 180,
+        "REP-046": 137
+      }
+    },
+    "event:vpn/rt": {
+      "native": {
+        "fortigate": "FTNTFGTeventtime",
+        "paloalto": "rt",
+        "checkpoint": "rt"
+      },
+      "planned": {
+        "REP-007": 166,
+        "REP-011": 2,
+        "REP-018": 2,
+        "REP-030": 180,
+        "REP-046": 137
+      }
+    },
+    "event:vpn/src": {
+      "native": {
+        "fortigate": "src",
+        "paloalto": "src",
+        "checkpoint": "src"
+      },
+      "planned": {
+        "REP-007": 166,
+        "REP-011": 2,
+        "REP-018": 2,
+        "REP-030": 180,
+        "REP-046": 137
+      }
+    },
+    "traffic:forward/FTNTFGTattack": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-043": 0
+      }
+    },
+    "traffic:forward/FTNTFGTattackid": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-043": 0
+      }
+    },
+    "traffic:forward/FTNTFGTduration": {
+      "native": {
+        "fortigate": "FTNTFGTduration",
+        "paloalto": null,
+        "checkpoint": "cn1"
+      },
+      "planned": {
+        "REP-005": 160,
+        "REP-014": 240,
+        "REP-023": 80,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "traffic:forward/act": {
+      "native": {
+        "fortigate": "act",
+        "paloalto": "act",
+        "checkpoint": "act"
+      },
+      "planned": {
+        "REP-002": 400,
+        "REP-003": 512,
+        "REP-013": 128,
+        "REP-043": 9
+      }
+    },
+    "traffic:forward/dpt": {
+      "native": {
+        "fortigate": "dpt",
+        "paloalto": "dpt",
+        "checkpoint": "dpt"
+      },
+      "planned": {
+        "REP-001": 98,
+        "REP-002": 400,
+        "REP-003": 512,
+        "REP-005": 160,
+        "REP-006": 75,
+        "REP-008": 36,
+        "REP-010": 100,
+        "REP-012": 99,
+        "REP-013": 128,
+        "REP-014": 240,
+        "REP-017": 20,
+        "REP-019": 400,
+        "REP-021": 256,
+        "REP-023": 80,
+        "REP-024": 120,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "traffic:forward/dst": {
+      "native": {
+        "fortigate": "dst",
+        "paloalto": "dst",
+        "checkpoint": "dst"
+      },
+      "planned": {
+        "REP-001": 98,
+        "REP-002": 400,
+        "REP-003": 512,
+        "REP-005": 160,
+        "REP-006": 75,
+        "REP-008": 36,
+        "REP-010": 100,
+        "REP-012": 99,
+        "REP-013": 128,
+        "REP-014": 240,
+        "REP-017": 20,
+        "REP-018": 4,
+        "REP-019": 400,
+        "REP-021": 256,
+        "REP-023": 80,
+        "REP-024": 120,
+        "REP-043": 9,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "traffic:forward/duser": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-018": 0
+      }
+    },
+    "traffic:forward/externalId": {
+      "native": {
+        "fortigate": "externalId",
+        "paloalto": "cn1",
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-001": 98,
+        "REP-002": 400,
+        "REP-003": 512,
+        "REP-005": 160,
+        "REP-006": 75,
+        "REP-010": 100,
+        "REP-012": 99,
+        "REP-013": 128,
+        "REP-014": 240,
+        "REP-017": 20,
+        "REP-019": 400,
+        "REP-021": 256,
+        "REP-023": 80,
+        "REP-024": 120,
+        "REP-043": 9,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "traffic:forward/in": {
+      "native": {
+        "fortigate": "in",
+        "paloalto": "in",
+        "checkpoint": "in"
+      },
+      "planned": {
+        "REP-001": 98,
+        "REP-005": 160,
+        "REP-012": 99,
+        "REP-014": 240,
+        "REP-017": 20,
+        "REP-023": 80,
+        "REP-024": 120,
+        "REP-043": 9,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "traffic:forward/out": {
+      "native": {
+        "fortigate": "out",
+        "paloalto": "out",
+        "checkpoint": "out"
+      },
+      "planned": {
+        "REP-001": 98,
+        "REP-005": 160,
+        "REP-012": 99,
+        "REP-014": 240,
+        "REP-017": 20,
+        "REP-023": 80,
+        "REP-024": 120,
+        "REP-043": 9,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "traffic:forward/proto": {
+      "native": {
+        "fortigate": "proto",
+        "paloalto": "proto",
+        "checkpoint": "proto"
+      },
+      "planned": {
+        "REP-001": 98,
+        "REP-010": 100,
+        "REP-012": 99,
+        "REP-014": 240,
+        "REP-017": 20,
+        "REP-023": 80,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "traffic:forward/rt": {
+      "native": {
+        "fortigate": "FTNTFGTeventtime",
+        "paloalto": "rt",
+        "checkpoint": "rt"
+      },
+      "planned": {
+        "REP-001": 98,
+        "REP-002": 400,
+        "REP-003": 512,
+        "REP-005": 160,
+        "REP-006": 75,
+        "REP-008": 36,
+        "REP-010": 100,
+        "REP-012": 99,
+        "REP-013": 128,
+        "REP-014": 240,
+        "REP-017": 20,
+        "REP-018": 4,
+        "REP-019": 400,
+        "REP-021": 256,
+        "REP-023": 80,
+        "REP-024": 120,
+        "REP-043": 9,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "traffic:forward/src": {
+      "native": {
+        "fortigate": "src",
+        "paloalto": "src",
+        "checkpoint": "src"
+      },
+      "planned": {
+        "REP-001": 98,
+        "REP-002": 400,
+        "REP-003": 512,
+        "REP-005": 160,
+        "REP-006": 75,
+        "REP-008": 36,
+        "REP-010": 100,
+        "REP-012": 99,
+        "REP-013": 128,
+        "REP-014": 240,
+        "REP-017": 20,
+        "REP-018": 4,
+        "REP-019": 400,
+        "REP-021": 256,
+        "REP-023": 80,
+        "REP-024": 120,
+        "REP-043": 9,
+        "REP-052": 28,
+        "REP-053": 121,
+        "REP-054": 24
+      }
+    },
+    "utm:ips/FTNTFGTattack": {
+      "native": {
+        "fortigate": "FTNTFGTattack",
+        "paloalto": "PanOSThreatName",
+        "checkpoint": "cs4"
+      },
+      "planned": {
+        "REP-009": 40,
+        "REP-022": 38,
+        "REP-043": 17
+      }
+    },
+    "utm:ips/FTNTFGTattackid": {
+      "native": {
+        "fortigate": "FTNTFGTattackid",
+        "paloalto": "PanOSThreatID",
+        "checkpoint": "cs2"
+      },
+      "planned": {
+        "REP-009": 40,
+        "REP-022": 38,
+        "REP-043": 17
+      }
+    },
+    "utm:ips/FTNTFGTseverity": {
+      "native": {
+        "fortigate": "FTNTFGTseverity",
+        "paloalto": "cs2",
+        "checkpoint": "cp_severity"
+      },
+      "planned": {
+        "REP-022": 38
+      }
+    },
+    "utm:ips/act": {
+      "native": {
+        "fortigate": "act",
+        "paloalto": "act",
+        "checkpoint": "act"
+      },
+      "planned": {
+        "REP-022": 38,
+        "REP-043": 17
+      }
+    },
+    "utm:ips/cnt": {
+      "native": {
+        "fortigate": "cnt",
+        "paloalto": "cnt",
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-009": 40
+      }
+    },
+    "utm:ips/dst": {
+      "native": {
+        "fortigate": "dst",
+        "paloalto": "dst",
+        "checkpoint": "dst"
+      },
+      "planned": {
+        "REP-009": 40,
+        "REP-022": 38,
+        "REP-043": 17
+      }
+    },
+    "utm:ips/externalId": {
+      "native": {
+        "fortigate": "externalId",
+        "paloalto": "cn1",
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-043": 17
+      }
+    },
+    "utm:ips/in": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-043": 0
+      }
+    },
+    "utm:ips/out": {
+      "native": {
+        "fortigate": null,
+        "paloalto": null,
+        "checkpoint": null
+      },
+      "planned": {
+        "REP-043": 0
+      }
+    },
+    "utm:ips/rt": {
+      "native": {
+        "fortigate": "FTNTFGTeventtime",
+        "paloalto": "rt",
+        "checkpoint": "rt"
+      },
+      "planned": {
+        "REP-009": 40,
+        "REP-022": 38,
+        "REP-043": 17
+      }
+    },
+    "utm:ips/src": {
+      "native": {
+        "fortigate": "src",
+        "paloalto": "src",
+        "checkpoint": "src"
+      },
+      "planned": {
+        "REP-009": 40,
+        "REP-022": 38,
+        "REP-043": 17
+      }
+    }
+  }
+}

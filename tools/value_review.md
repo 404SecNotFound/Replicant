@@ -16,6 +16,9 @@ therefore exits 1. The third passes because only 12 of the 14 events
 have a planned configuration path. Each login still contributes to
 the action, user, source and time checks.
 
+Use the [catalog signal gate](signal_gate.md) to run all low presets
+and flag changes to planned counts or native mappings in CI.
+
 ## What gets compared
 
 The report covers the union of held and varied fields in the catalog
