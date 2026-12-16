@@ -117,6 +117,11 @@ Every other control must pass. Ingestion results must include emitter,
 receiver and receipt fingerprints. Use [baseline comparison](#compare-with-a-reviewed-run)
 when you also need exact source component identity.
 
+The REP-014 baseline uses one source port per TCP session on both
+streams. Older plans with per-record port changes have a different
+digest. Review engine and validation component changes before
+[refreshing prior evidence](coverage_snapshot.md#plan-a-targeted-refresh).
+
 Generate and check the inputs with the same Python interpreter. The report
 records its major and minor version. Python 3.12 changed how `sum` adds
 floats. On 3.11 the last control event for REP-023 low at seed 1337 lands

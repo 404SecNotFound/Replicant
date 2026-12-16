@@ -110,6 +110,9 @@ def sessions(plan: ScenarioPlan, positive: Rows, negative: Rows) -> Measurement:
                 or not e.src
                 or not e.dst
                 or e.dpt != p["dpt"]
+                or e.proto != 6
+                or e.spt is None
+                or not 1 <= e.spt <= 65535
                 or (e.in_bytes or 0) <= 0
                 or (e.out_bytes or 0) <= 0
             ):
@@ -121,14 +124,14 @@ def sessions(plan: ScenarioPlan, positive: Rows, negative: Rows) -> Measurement:
             if (
                 len(group) != p["session_min"] * 60 // interval
                 or len(group) < 2
-                or len({(e.src, e.dst) for e in group}) != 1
+                or len({(e.src, e.spt, e.dst) for e in group}) != 1
                 or any(
                     e.eventtime != group[0].eventtime + i * interval
                     or e.extra.get("duration") != str((i + 1) * interval)
                     for i, e in enumerate(group)
                 )
             ):
-                return False, "broken share cadence or session duration"
+                return False, "broken session flow, share cadence or duration"
             values = [e.out_bytes or 0 for e in group]
             cvs.append(statistics.pstdev(values) / statistics.fmean(values))
     steady = all(
