@@ -140,6 +140,9 @@ jobs:
           for id in REP-002 REP-003 REP-010; do
             python -m tools.count_windows "$id" --intensity low --seed 1337 > "out/counts/$id.json"
           done
+          python -m tools.count_windows REP-003 --seed 1337 --seed 42 \
+            --intensity low --intensity medium --window-seconds 60 --window-seconds 300 \
+            --threshold 52 > out/counts/comparison.json
       - name: Check typed signal values and reviewed native mappings
         shell: bash
         run: |

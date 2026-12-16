@@ -66,3 +66,40 @@ quiet on each selected profile. Exit 1 means a miss, a benign match or
 a field blocker. A field fault withholds the range for that profile.
 Exit 2 means an invalid request or incomplete comparison. The offline
 workflow retains the three low-preset examples under `out/counts/`.
+
+## Compare windows and presets
+
+Repeat a seed, intensity or window option with different values to
+compare all combinations. Each plan is rendered once per profile.
+The comparison keeps groups separate across plans and tests one count
+threshold against each window.
+
+```sh
+python -m tools.count_windows REP-003 --seed 1337 --seed 42 \
+  --intensity low --intensity medium --window-seconds 1 --window-seconds 60 \
+  --window-seconds 300 --threshold 11
+```
+
+This example intentionally exits 1. Four plans on three profiles give
+12 samples per window. The same synthetic events give different answers.
+
+| Window | Missed samples | Samples with benign matches | Counts separating all samples |
+| ---: | ---: | ---: | --- |
+| 1 second | 12 | 0 | None |
+| 60 seconds | 0 | 0 | 10 to 52 |
+| 300 seconds | 0 | 12 | 44 to 256 |
+
+For each window, `lower_bound` identifies a sample with the largest
+benign peak. The minimum count is one higher. The `upper_bound` sample
+has the smallest positive peak. A tie uses the first sample in request
+order. Inspect `results` for the crossing lines and `plans` for the
+corresponding seed, intensity and digest. A noisy sample counts once
+even when multiple benign groups matched.
+
+A missing or incorrect field on any profile withholds that window's
+common range. Inspect the affected sample before drawing conclusions.
+A truncated plan invalidates the comparison. Duplicate selectors and
+multiple thresholds return exit 2. One plan with one window keeps the
+original report shape. A comparison uses `replicant-count-review-1`
+and exits 0 only if every sample passes for every window. The offline
+workflow saves a passing 60 and 300 second comparison at count 52.

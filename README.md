@@ -356,6 +356,8 @@ over a longer period. The outcome depends on grouping, window and threshold.
 REP-003 and REP-010 records. At low intensity and seed 1337, REP-003
 has 256 distinct destinations over the full plan. The busiest minute
 for its positive group contains only 52.
+[Compare windows and presets](tools/count_windows.md#compare-windows-and-presets)
+to check the same threshold against every selected plan.
 
 Where a detection depends on separating the signal from a look-alike, the plan
 emits the look-alike too. A positive-only run cannot measure false alerts. REP-014 ships benign long
