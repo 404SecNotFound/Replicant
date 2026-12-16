@@ -47,6 +47,11 @@ jobs:
             python -m tools.scenario_check --vendor "$vendor" --seed 1337 \
               --prepare "out/scenario/$vendor" > "out/scenario/$vendor.json"
           done
+      - name: Check REP-022 stage order and the outbound final stage across profiles
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m tools.ips_sequence --intensity high --seed 1337 | tee out/ips-sequence.json
       - name: Paired checks and TCP loopback
         run: python -m tools.regression --suite tools/regression.yaml --out out/smoke
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes
