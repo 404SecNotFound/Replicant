@@ -398,6 +398,10 @@ See the [offline validation contract and evidence reference](docs/offline-detect
 JSON. Compare required grouping keys and action filters across profiles,
 with the first failing line and a next step for each field.
 
+[Check IPS stage order](tools/ips_sequence.md) on the parsed REP-022 stream.
+Measure the shortest complete sequence on one pair and test a time window
+against the reversed control and noise.
+
 For a review meeting, [create a printable validation brief and analyst report](tools/validation_report.md).
 The reports separate current runs, stale evidence, synthetic rule results and paired lab observations.
 

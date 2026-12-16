@@ -67,6 +67,12 @@ Claims that have not been validated against a live vendor build or a real host a
   timestamps. A second marker can no longer hide an invalid receiver row.
   Review the parser digest change before refreshing earlier baselines.
 
+### Measure REP-022 correlation windows on parsed CEF
+
+- [IPS sequence review](tools/ips_sequence.md) measures the shortest
+  ordered span across profiles and checks the reversed control. Offline
+  CI exercises the high preset, including its outbound final stage.
+
 ### Report rule compatibility across profiles
 
 - [Rule reports](tools/rule_report.md) combine field presence, typed
