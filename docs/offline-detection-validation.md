@@ -109,8 +109,8 @@ equal the planned session ID. PAN-OS uses `cn1` with `cn1Label=SessionID`
 on traffic, DNS and IPS. A tunnel ID or configuration sequence in that
 slot cannot satisfy a session requirement. Check Point's traffic `cn1`
 measures elapsed time and remains unavailable for session joins.
-For a separate check of grouping by endpoints, ports and protocol,
-see [mapping gaps](../tools/mapping_gaps.md).
+For a separate check of grouping by endpoints, ports, protocol and
+elapsed time between observations, see [idle timeout ranges](../tools/mapping_gaps.md#test-idle-timeouts-on-check-point-flows).
 The [session identifier reference](paloalto-cef-reference.md#session-identifiers)
 lists the family boundaries. Review component drift and repeat earlier
 PAN-OS validations and local receipt checks after this update.

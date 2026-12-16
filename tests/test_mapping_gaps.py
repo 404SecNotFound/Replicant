@@ -135,3 +135,95 @@ def test_axis_takes_priority_over_traffic_volume(monkeypatch, capsys):
     assert session["field"] == "externalId" and session["affected"][0]["axes"] == ["sessions"]
     assert xid["field"] == "FTNTFGTxid" and xid["planned"] > session["planned"]
     assert query_type["field"] == "FTNTFGTqtype"
+
+
+@pytest.mark.parametrize(
+    "tid,minimum,maximum,same,different",
+    [
+        ("REP-014", 60, None, 238, 0),
+        ("REP-005", 0, 5207, 0, 120),
+        ("REP-017", 0, 1669, 0, 1),
+    ],
+)
+def test_idle_range_uses_strict_gap_and_both_controls(
+    monkeypatch, capsys, tid, minimum, maximum, same, different
+):
+    data = run(monkeypatch, capsys, "--vendor", "checkpoint", "--technique", tid)
+    assert data["gap_count"] == (2 if tid == "REP-017" else 1)
+    row = data["idle_checks"][tid]
+    assert row["status"] == "feasible"
+    assert (row["min_seconds"], row["max_seconds"]) == (minimum, maximum)
+    assert (row["same_session"], row["different_session"]) == (same, different)
+    assert row["first_fault_line"] is None
+
+
+def test_idle_no_reuse_or_session_evidence(monkeypatch, capsys):
+    data = run(monkeypatch, capsys, "--technique", "REP-043")
+    assert data["idle_checks"]["REP-043"]["status"] == "unconstrained"
+    assert run(monkeypatch, capsys, "--technique", "REP-015")["idle_checks"] == {}
+
+
+@pytest.mark.parametrize("mode", ["split", "interleaved", "tie", "conflict", "clock", "missing"])
+def test_never_offer_an_unusable_range(monkeypatch, capsys, mode):
+    build = Orchestrator.build_plan
+
+    def change(self, request):
+        plan = build(self, request)
+        events = plan.events
+        group = [e for e in events if e.session_id == events[0].session_id]
+        if mode == "split":
+            group[1].spt = 1000
+        elif mode == "interleaved":
+            group[1].session_id = 9999999
+            group[1].eventtime = group[0].eventtime + 60
+        elif mode in {"tie", "conflict"}:
+            group[0].session_id = 9999999
+            if mode == "tie":
+                group[0].eventtime = group[1].eventtime
+                events.sort(key=lambda e: e.eventtime)
+        elif mode == "clock":
+            events[0].eventtime += 180
+        else:
+            events[1].session_id = None
+        return plan
+
+    monkeypatch.setattr(Orchestrator, "build_plan", change)
+    row = run(monkeypatch, capsys, "--technique", "REP-014")["idle_checks"]["REP-014"]
+    assert row["status"] == ("invalid" if mode in {"clock", "missing"} else "impossible")
+    assert row["first_fault_line"]
+    assert row["min_seconds"] is row["max_seconds"] is None
+
+
+def test_bad_parsed_time_or_tuple_invalidates_range(monkeypatch, capsys):
+    render = Orchestrator.render_line
+    for key in ("rt", "spt"):
+
+        def broken(self, event, key=key):
+            return render(self, event).replace(f" {key}=", f" {key}=1")
+
+        monkeypatch.setattr(Orchestrator, "render_line", broken)
+        row = run(monkeypatch, capsys, "--technique", "REP-005")["idle_checks"]["REP-005"]
+        assert row["status"] == "invalid" and row["first_fault_line"] == 1
+
+
+@pytest.mark.parametrize("interleaved", [True, False])
+def test_contiguous_segments_are_required_even_without_within_session_gaps(
+    monkeypatch, capsys, interleaved
+):
+    build = Orchestrator.build_plan
+
+    def change(self, request):
+        plan = build(self, request)
+        a, b, c = plan.events[:3]
+        for other in (b, c):
+            other.src, other.spt, other.dst, other.dpt = a.src, a.spt, a.dst, a.dpt
+        if interleaved:
+            c.session_id = a.session_id
+        else:
+            b.eventtime = a.eventtime
+        return plan
+
+    monkeypatch.setattr(Orchestrator, "build_plan", change)
+    row = run(monkeypatch, capsys, "--technique", "REP-005")["idle_checks"]["REP-005"]
+    assert row["status"] == "impossible" and row["same_session"] == 0
+    assert row["first_fault_line"] == (3 if interleaved else 2)

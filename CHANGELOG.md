@@ -52,6 +52,12 @@ Claims that have not been validated against a live vendor build or a real host a
   with `family@action/field`. Reports list action counts for each family.
   A required action with no matching rows leaves the result inconclusive.
 
+### Test Check Point session grouping with idle timeouts
+
+- [Mapping gaps](tools/mapping_gaps.md#test-idle-timeouts-on-check-point-flows)
+  now reports which whole-second timeouts preserve planned groups and
+  when tuple reuse makes recovery impossible. Session ID gaps stay open.
+
 ### Check native CEF fields by record family
 
 - The [regression suite](tools/regression.md#check-fields-on-a-mixed-stream)

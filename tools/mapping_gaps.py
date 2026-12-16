@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter, defaultdict
+from dataclasses import dataclass, field
 from typing import Any
 
 from replicant.config.settings import VENDORS, Settings
@@ -27,7 +28,7 @@ from replicant.evidence.pack import plan_digest
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.contract import load_contracts
 from replicant.validation.evaluator import _value
-from replicant.validation.sources.file import parse_cef_line
+from replicant.validation.sources.file import event_epoch, parse_cef_line
 
 _GUIDANCE = {
     "externalId": "Obtain a native session ID for joins. Review flow checks for grouping only.",
@@ -39,8 +40,65 @@ _GUIDANCE = {
 _FLOW = ("src", "spt", "dst", "dpt", "proto")
 
 
-def _flow_check(orch: Orchestrator, events: list[EventRecord]) -> dict[str, Any]:
+@dataclass
+class _IdleRange:
+    """A new group starts only when the gap on a directional flow exceeds T."""
+
+    last: dict[tuple[str, ...], tuple[int, int]] = field(default_factory=dict)
+    seen: set[int] = field(default_factory=set)
+    minimum: int = 0
+    maximum: int | None = None
+    same: int = 0
+    different: int = 0
+    impossible: int | None = None
+    invalid: int | None = None
+    clock: int = 0
+
+    def observe(self, line: int, flow: tuple[str, ...], epoch: int, session: int) -> None:
+        if epoch < self.clock:
+            self.invalid = self.invalid or line
+        self.clock = epoch
+        prior = self.last.get(flow)
+        if prior is not None and prior[1] == session:
+            self.same += 1
+            self.minimum = max(self.minimum, epoch - prior[0])
+        else:
+            # A-B-A on one tuple or a session moving to a second tuple
+            # cannot be recovered by any idle timeout.
+            if session in self.seen:
+                self.impossible = self.impossible or line
+            if prior is not None:
+                self.different += 1
+                limit = epoch - prior[0] - 1
+                if self.maximum is None or limit < self.maximum:
+                    self.maximum = limit
+        if self.maximum is not None and self.minimum > self.maximum:
+            self.impossible = self.impossible or line
+        self.last[flow] = (epoch, session)
+        self.seen.add(session)
+
+    def result(self) -> dict[str, Any]:
+        if self.invalid:
+            status = "invalid"
+        elif self.impossible:
+            status = "impossible"
+        else:
+            status = "feasible" if self.same or self.different else "unconstrained"
+        return dict(
+            status=status,
+            same_session=self.same,
+            different_session=self.different,
+            min_seconds=self.minimum if status == "feasible" else None,
+            max_seconds=self.maximum if status == "feasible" else None,
+            first_fault_line=self.invalid or self.impossible,
+        )
+
+
+def _flow_check(
+    orch: Orchestrator, events: list[EventRecord]
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Test both directions across all families and both controls together."""
+    idle = _IdleRange()
     forward: dict[int, tuple[str, ...]] = {}
     reverse: dict[tuple[str, ...], int] = {}
     first = None
@@ -49,6 +107,7 @@ def _flow_check(orch: Orchestrator, events: list[EventRecord]) -> dict[str, Any]
     for line, event in enumerate(events, 1):
         session = event.session_id
         if session is None:
+            idle.invalid = idle.invalid or line
             continue
         rows += 1
         record = parse_cef_line(orch.render_line(event))
@@ -61,7 +120,16 @@ def _flow_check(orch: Orchestrator, events: list[EventRecord]) -> dict[str, Any]
             or flow != tuple(map(str, expected))
         ):
             reason = "invalid"
+            idle.invalid = idle.invalid or line
         else:
+            try:
+                epoch = event_epoch(record)
+            except ValueError:
+                epoch = None
+            if epoch is None or epoch != event.eventtime:
+                idle.invalid = idle.invalid or line
+            else:
+                idle.observe(line, flow, epoch, session)
             splits = forward.setdefault(session, flow) != flow
             merges = reverse.setdefault(flow, session) != session
             if not splits and not merges:
@@ -69,13 +137,14 @@ def _flow_check(orch: Orchestrator, events: list[EventRecord]) -> dict[str, Any]
             reason = "split" if splits else "collapsed"
         if first is None:
             fault, first = reason, line
-    return dict(
+    flow_result = dict(
         rows=rows,
         sessions=len(forward),
         flows=len(reverse),
         status=fault or ("singletons" if len(forward) == rows else "preserved"),
         first_fault_line=first,
     )
+    return flow_result, idle.result()
 
 
 def review(args: argparse.Namespace) -> dict[str, Any]:
@@ -86,6 +155,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     profiles = {v: Orchestrator(catalog, Settings(vendor=v)) for v in (args.vendor or VENDORS)}
     affected: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     flows = {}
+    idle = {}
     plans = {}
     for tid in ids:
         technique = catalog.by_id(tid)
@@ -133,7 +203,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
                         )
                     )
                     if vendor == "checkpoint" and key == "externalId" and tid not in flows:
-                        flows[tid] = _flow_check(orch, plan.events)
+                        flows[tid], idle[tid] = _flow_check(orch, plan.events)
 
     priorities = []
     for (vendor, key), rows in affected.items():
@@ -168,6 +238,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         gap_count=sum(len(rows) for rows in affected.values()),
         flow_keys=_FLOW,
         flow_checks=flows,
+        idle_checks=idle,
         verdict="gaps" if priorities else "clear",
     )
 
