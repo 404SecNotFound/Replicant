@@ -261,6 +261,10 @@ a paired test. It reports each stage's planned control counts and exits 1
 for missing streams or truncation. Add `--json` to compare the stage list
 and plan hash in CI. A preview writes no manifest and sends no events.
 
+From a checkout, [open the stage dashboard](tools/stage_coverage.md) to
+compare all scenarios. Filter by missing controls, parser-only stages or
+profile mapping gaps and expand a stage for next checks.
+
 ## What the output looks like
 
 Each vendor profile renders the same technique into its own CEF dialect. Taking FortiGate as the example: vendor `Fortinet`, product `Fortigate` (lower-case g, matching real FortiOS output), signature ID taken from the last five digits of the FortiOS `logid`, severity as the reversed FortiOS level, and native fields with no standard CEF key carried under an `FTNTFGT` prefix. A traffic accept record looks like this (the syslog prefix is added by the transport layer and is not part of the CEF payload):

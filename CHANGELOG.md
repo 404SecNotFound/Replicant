@@ -108,6 +108,13 @@ Claims that have not been validated against a live vendor build or a real host a
   comparisons, grouping and action filters on a shared synthetic plan.
   Markdown and JSON include suggested changes and optional gaps.
 
+### Review scenario coverage in a local dashboard
+
+- [Stage coverage](tools/stage_coverage.md) shows planned controls,
+  measured correlations and field mapping gaps for each profile.
+  A separate in-memory stage index lets the report count mixed and
+  overlapping records without adding labels to CEF.
+
 ### Preview scenario controls by stage
 
 - `scenario show` accepts the run's planning flags and `--json`. Review

@@ -125,6 +125,8 @@ class ComposedPlan:
     controls: str = "positive"
     #: Benign foil events on the composed timeline. Stage statistics never count them.
     negative_count: int = 0
+    #: Optional local provenance, parallel to events. Never part of EventRecord or CEF.
+    stage_indices: list[int] | None = field(default=None, repr=False)
 
 
 def _pin_entities(base: EntityModel, seed: int) -> tuple[EntityModel, str, str]:
@@ -158,6 +160,8 @@ def _compose_pass(
     offset_scale: float = 1.0,
     stage_durations: list[int] | None = None,
     controls: str = "positive",
+    *,
+    track_stages: bool = False,
 ) -> ComposedPlan:
     """One composition. ``offset_scale`` and ``stage_durations`` are both identity
     by default, so the untimed path is exactly what it was."""
@@ -296,6 +300,7 @@ def _compose_pass(
         warmup_notes=warmups,
         controls=controls,
         negative_count=negative_count,
+        stage_indices=[item[1] for item in tagged] if track_stages else None,
     )
 
 
@@ -314,11 +319,16 @@ def compose(
     intensity_override: str | None = None,
     duration_s: int | None = None,
     controls: str = "positive",
+    *,
+    track_stages: bool = False,
 ) -> ComposedPlan:
     """Compose a scenario, optionally scaled to run for ``duration_s``.
 
     ``controls`` selects the streams each stage contributes (positive, the attack
     alone and the default; both; or negative, the foils alone).
+
+    With ``track_stages`` each sorted event retains a separate zero-based
+    stage index for local analysis, including overlapping benign windows.
 
     Without a duration this is one pass and behaves exactly as it always did.
 
@@ -351,6 +361,7 @@ def compose(
         base_entities,
         intensity_override,
         controls=controls,
+        track_stages=track_stages,
     )
     if duration_s is None:
         return natural
@@ -382,6 +393,7 @@ def compose(
         offset_scale=scale,
         stage_durations=stage_durations,
         controls=controls,
+        track_stages=track_stages,
     )
 
     actual = _composed_span(scaled)
