@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from replicant.config.settings import VENDORS, Settings
-from replicant.core.models import EventRecord, RunRequest, load_catalog
+from replicant.core.models import EventRecord, RunRequest, Technique, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.evidence.pack import plan_digest
 from replicant.resources import TECHNIQUE_CATALOG
@@ -213,9 +213,7 @@ def _measure(
     return dict(verdict=verdict, fields=fields)
 
 
-def review(args: argparse.Namespace) -> dict[str, Any]:
-    catalog = load_catalog(TECHNIQUE_CATALOG)
-    technique = catalog.by_id(args.technique)
+def select_fields(technique: Technique, args: argparse.Namespace) -> dict[str, bool]:
     families = {f"{t}:{s}" for t, s in technique.logical_families()}
     selectors = {}
     for key in args.group_by + args.optional:
@@ -230,6 +228,13 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         ):
             raise ValueError("invalid selector")
         selectors[key] = key in args.group_by
+    return selectors
+
+
+def review(args: argparse.Namespace) -> dict[str, Any]:
+    catalog = load_catalog(TECHNIQUE_CATALOG)
+    technique = catalog.by_id(args.technique)
+    selectors = select_fields(technique, args)
     request = RunRequest(
         technique_id=technique.id,
         seed=args.seed,
