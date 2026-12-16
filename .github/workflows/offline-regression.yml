@@ -84,6 +84,11 @@ jobs:
         run: |
           set -o pipefail
           python -m tools.schema_drift | tee out/schema-drift.json
+      - name: Check typed signal values and reviewed native mappings
+        shell: bash
+        run: |
+          set -o pipefail
+          python -m tools.signal_gate | tee out/signal-gate.json
       - name: All low presets across profiles
         run: python -m tools.regression --catalog --out out/catalog
       - name: Enforce reviewed plans, field counts, controls and alert limits

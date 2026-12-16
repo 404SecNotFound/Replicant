@@ -22,7 +22,7 @@ from ipaddress import ip_address
 from typing import Any
 
 from replicant.config.settings import VENDORS, Settings
-from replicant.core.models import EventRecord, RunRequest, load_catalog
+from replicant.core.models import Catalog, EventRecord, RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.evidence.pack import plan_digest
 from replicant.profiles.base import VendorProfile
@@ -161,13 +161,25 @@ def _measure(
 
 
 def review(args: argparse.Namespace) -> dict[str, Any]:
-    catalog = load_catalog(TECHNIQUE_CATALOG)
-    technique = catalog.by_id(args.technique)
+    return review_preset(
+        load_catalog(TECHNIQUE_CATALOG),
+        args.technique,
+        seed=args.seed,
+        intensity=args.intensity,
+        require_all=args.require_all,
+    )
+
+
+def review_preset(
+    catalog: Catalog, technique_id: str, *, seed: int, intensity: str, require_all: bool
+) -> dict[str, Any]:
+    """Compare all profiles against one complete plan from the supplied catalog."""
+    technique = catalog.by_id(technique_id)
     keys = sorted(set(technique.cef_fields_held + technique.cef_fields_varied))
     request = RunRequest(
         technique_id=technique.id,
-        seed=args.seed,
-        intensity=args.intensity,
+        seed=seed,
+        intensity=intensity,
         controls="both",
         no_send=True,
     )
@@ -185,20 +197,18 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     ):
         raise ValueError("incomplete plan")
     profiles = {
-        vendor: _measure(
-            Orchestrator(catalog, Settings(vendor=vendor)), events, keys, args.require_all
-        )
+        vendor: _measure(Orchestrator(catalog, Settings(vendor=vendor)), events, keys, require_all)
         for vendor in VENDORS
     }
     return dict(
         schema="replicant-value-review-1",
         scope="Synthetic catalog signal values only",
         technique=technique.id,
-        seed=args.seed,
-        intensity=args.intensity,
+        seed=seed,
+        intensity=intensity,
         events=len(events),
         plan_sha256=plan_digest(events),
-        require_all=args.require_all,
+        require_all=require_all,
         transferability=technique.transferability,
         limitation=technique.transferability_note,
         profiles=profiles,

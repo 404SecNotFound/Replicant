@@ -15,6 +15,12 @@ Claims that have not been validated against a live vendor build or a real host a
   by measurement dependencies and reach. A Check Point flow check
   exposes split and reused tuples without promoting them to session IDs.
 
+### Check catalog signal values in offline CI
+
+- The [signal gate](tools/signal_gate.md) checks parsed values on every
+  low-preset record, including rows beyond the evidence sample. It reports
+  the first faulty line and flags changes to mappings and planned counts.
+
 ### Verify rendered signal values across profiles
 
 - [Value review](tools/value_review.md) compares each planned catalog
