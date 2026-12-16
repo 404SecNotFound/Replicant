@@ -73,7 +73,7 @@ def test_equivalent_keys_and_units_have_explicit_adaptations(monkeypatch, capsys
     "technique,key,logical,pan,cp",
     [
         ("REP-028", "event:system/act", 4, 4, 1),
-        ("REP-022", "utm:ips/act", 2, 1, 1),
+        ("REP-022", "utm:ips/act", 2, 2, 1),
     ],
 )
 def test_populated_actions_can_collapse_distinct_groups(
@@ -297,9 +297,9 @@ def test_alternative_never_hides_unrelated_fault_or_ips_loss(monkeypatch, capsys
     assert rows["event:system/act"]["status"] == "adapt"
     key = "utm:ips/act"
     data = run(monkeypatch, capsys, "REP-022", key, option, code=1)
-    for vendor in ("paloalto", "checkpoint"):
+    for vendor, expected in [("paloalto", "adapt"), ("checkpoint", "collapsed")]:
         field = data["profiles"][vendor]["fields"][key]
-        assert field["status"] == "collapsed" and "alternative" not in field
+        assert field["status"] == expected and "alternative" not in field
 
 
 def test_alternative_cannot_infer_an_unseen_action(monkeypatch, capsys):

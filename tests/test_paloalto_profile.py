@@ -119,3 +119,33 @@ def test_proto_number_maps_to_name() -> None:
         )
     )
     assert ext["proto"] == "tcp"  # IP protocol 6 -> PAN-OS string
+
+
+@pytest.mark.parametrize("intensity", ["low", "medium", "high"])
+def test_ips_outcomes_match_native_actions_and_metadata(intensity: str) -> None:
+    from replicant.config.settings import Settings
+    from replicant.core.models import RunRequest, load_catalog
+    from replicant.core.orchestrator import Orchestrator
+    from replicant.resources import TECHNIQUE_CATALOG
+    from replicant.validation.sources.file import parse_cef_line
+
+    orch = Orchestrator(load_catalog(TECHNIQUE_CATALOG), Settings(vendor="paloalto"))
+    plan = orch.build_plan(
+        RunRequest(technique_id="REP-022", seed=1337, intensity=intensity, no_send=True)
+    )
+    expected = {"reset": "reset-both", "block": "drop"}
+    assert {(e.action, e.control) for e in plan.events} == {
+        (action, control) for action in expected for control in ("positive", "negative")
+    }
+    for event in plan.events:
+        record = parse_cef_line(orch.render_line(event))
+        assert record["name"] == "THREAT" and record["signature_id"] == "vulnerability"
+        assert record["act"] == expected[event.action]
+        meta = orch.profile.detection_metadata("utm", "ips", "16384", event.action)
+        assert meta.action == expected[event.action]
+    with pytest.raises(ValueError, match="IPS action"):
+        orch.render_line(plan.events[0].model_copy(update={"action": "unknown"}))
+
+
+def test_unspecified_ips_action_does_not_claim_a_reset() -> None:
+    assert PaloAltoProfile().detection_metadata("utm", "ips", "16384", None).action is None

@@ -354,7 +354,8 @@ Each technique produces a statistically shaped stream rather than flat constants
 [Assess rule portability](tools/portability.md) to find grouping keys that
 split or collapse and action filters that lose distinctions across profiles.
 [Check an alternative](tools/portability.md#recover-a-management-action)
-for Check Point management operations.
+for Check Point management operations. The [PAN-OS IPS mapping](docs/paloalto-cef-reference.md#ips-actions)
+distinguishes resets and blocks in REP-022. Check Point combines them.
 
 [Prioritize ATT&CK evidence gaps](tools/attack_gaps.md) by tactic or technique,
 vendor and preset. The report separates local failures, stale measurements

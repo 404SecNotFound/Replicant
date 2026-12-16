@@ -2,7 +2,7 @@
 
 Companion to `docs/fortigate-cef-reference.md`. The CEF format spec (header layout, escaping,
 syslog wrapping) is vendor-neutral and defined in Sections 1 of that file; this document only
-covers what differs for Palo Alto Networks PAN-OS. The seven constructed sample lines in Section 3
+covers what differs for Palo Alto Networks PAN-OS. The eight constructed sample lines in Section 3
 are the oracle for `PaloAltoProfile`: the golden test reproduces each CEF payload byte for byte.
 
 > **[Unverified]** All PAN-OS field mappings, signature-id strings, custom-field (`cs*`/`cn*`)
@@ -50,12 +50,24 @@ epoch. Bytes: `in` = bytes received, `out` = bytes sent.
 |---|---|---|---|
 | `traffic:forward` accept | TRAFFIC | `end` | `allow` |
 | `traffic:forward` deny | TRAFFIC | `deny` | `deny` |
-| `utm:ips` | THREAT | `vulnerability` | `reset-both` |
+| `utm:ips` reset | THREAT | `vulnerability` | `reset-both` |
+| `utm:ips` block | THREAT | `vulnerability` | `drop` |
 | `dns:dns-query` | TRAFFIC | `end` | `allow` (app `dns`, query in `PanOSDNSQuery`) |
 | `event:vpn` success | GLOBALPROTECT | `globalprotect` | `allow` (`PanOSEventID=gateway-auth-succ`) |
 | `event:vpn` fail | GLOBALPROTECT | `globalprotect` | `deny` (`PanOSEventID=gateway-auth-fail`) |
 | `event:system` | SYSTEM | `general` | `login` (`PanOSEventID=auth-fail`) |
 | `event:system` (configuration change, REP-028) | CONFIG | `config` | `edit`, `add`, `delete` (`PanOSCommand`, `cs2Label=Path cs2=<path>`, `PanOSResult=Succeeded`, `cn1Label=Sequence`) `[Unverified]` against a live PAN-OS CEF export (2026-10-07) |
+
+#### IPS actions
+
+Implementation note, 2026-12-16. The [PAN-OS 11.1 Threat Log Fields
+reference](https://docs.paloaltonetworks.com/pan-os/11-1/pan-os-admin/monitoring/use-syslog-for-monitoring/syslog-field-descriptions/threat-log-fields)
+distinguishes `drop` from `reset-both`. It reserves the literal `block`
+for WildFire. [Inference] The synthetic vulnerability template models
+REP-022's generic block as a packet drop. The primary catalog action
+remains a reset. A parser must distinguish both values for a rule that
+filters on this action. The CEF mapping remains [Unverified] on a live
+appliance. Review earlier PAN-OS evidence before refreshing it.
 
 #### Session identifiers
 
@@ -92,7 +104,7 @@ Unlike FortiOS (which reverses priority), PAN-OS severity increases with serious
 ## 3. Sample CEF log lines
 
 All lines are `[Constructed]` from the rules above, using the same synthetic entities, ports,
-session IDs, byte counts, and event epochs as the seven FortiGate golden lines so the two profiles
+session IDs, byte counts, and event epochs as the eight FortiGate golden lines so the two profiles
 can be compared directly. RFC 3164 syslog prefixes use `<189>` (local7.notice), `<188>`
 (local7.warning), or `<185>` (local7.alert) and host `PA-LAB-01`.
 

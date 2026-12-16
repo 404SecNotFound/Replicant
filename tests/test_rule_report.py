@@ -85,11 +85,23 @@ def test_native_actions_can_match_values_and_still_be_blocked(monkeypatch, capsy
     key = "utm:ips/act"
     data = run(monkeypatch, capsys, "REP-022", key, code=1)
     assert data["profiles"]["fortigate"]["verdict"] == "direct"
-    for vendor in ("checkpoint", "paloalto"):
-        field = data["profiles"][vendor]["fields"][key]
+    pan = data["profiles"]["paloalto"]["fields"][key]
+    cp = data["profiles"]["checkpoint"]["fields"][key]
+    for field in (pan, cp):
         assert field["matched"] == field["present"] == 38
-        assert field["status"] == "collapsed" and field["verdict"] == "blocked"
-        assert field["logical_groups"] == 2 and field["native_groups"] == 1
+        assert field["logical_groups"] == 2
+    assert cp["status"] == "collapsed" and cp["verdict"] == "blocked"
+    assert cp["native_groups"] == 1
+    assert pan["native_groups"] == 2 and pan["verdict"] == "adapt"
+
+
+def test_pan_ips_action_filter_is_distinct_on_both_controls(monkeypatch, capsys):
+    key = "utm:ips@block/FTNTFGTattackid"
+    data = run(monkeypatch, capsys, "REP-022", key, code=1)
+    pan = data["profiles"]["paloalto"]["fields"][key]
+    assert pan["verdict"] == "adapt" and pan["action_key"] == "act"
+    assert pan["matched"] == pan["rows"] == 10 and pan["action_rows"] == 38
+    assert data["profiles"]["checkpoint"]["fields"][key]["status"] == "ambiguous_action"
 
 
 def test_equal_grouping_cannot_hide_uniformly_wrong_values(monkeypatch, capsys):
