@@ -72,6 +72,15 @@ jobs:
           }
           compare_exports SCEN-004 out/staging
           compare_exports SCEN-005 out/scenario
+      - name: Check SCEN-001, SCEN-002 and SCEN-003 links on complete local parses
+        run: |
+          mkdir -p out/joins
+          for chain in SCEN-001 SCEN-002 SCEN-003; do
+            for profile in fortigate paloalto checkpoint; do
+              python -m tools.scenario_check --scenario "$chain" --vendor "$profile" --seed 1337 \
+                --prepare "$RUNNER_TEMP/$chain-$profile" > "out/joins/$chain-$profile.json"
+            done
+          done
       - name: Check REP-022 stage order and the outbound final stage across profiles
         shell: bash
         run: |

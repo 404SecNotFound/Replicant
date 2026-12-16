@@ -91,6 +91,12 @@ Claims that have not been validated against a live vendor build or a real host a
   also verify the planned session value and custom slot label. Refresh
   affected evidence after reviewing the component changes.
 
+### Check parser joins on all five scenarios
+
+- [SCEN-001 through SCEN-003](tools/scenario_check.md#check-scen-001-through-scen-003)
+  now support complete offline parser checks and three-profile comparison.
+  CI checks every local row, including benign DNS queries.
+
 ### Restore missing benign streams in composed scenarios
 
 - REP-002 and REP-005 draw control sources from the full synthetic

@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Check SCEN-004 or SCEN-005 address joins in normalized offline parser output."""
+"""Check catalog scenario joins in normalized offline parser output."""
 
 from __future__ import annotations
 
@@ -33,6 +33,16 @@ from replicant.scenario.composer import ComposedPlan, compose
 from replicant.scenario.engine import DEFAULT_ANCHOR_EPOCH
 from replicant.validation.sources import file as parser
 from tools.evidence_json import load_evidence
+from tools.scenario_joins import PRESETS
+from tools.scenario_joins import Inconclusive as Inconclusive
+from tools.scenario_joins import groups as chain_groups
+
+SCENARIOS = (*PRESETS, "SCEN-004", "SCEN-005")
+VPN_OUTCOMES = {
+    "fortigate": {"ssl-login-fail": "failure", "tunnel-up": "success"},
+    "paloalto": {"deny": "failure", "allow": "success"},
+    "checkpoint": {"Reject": "failure", "Accept": "success"},
+}
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Faults = dict[tuple[int, str], str]
@@ -52,10 +62,6 @@ class Export(BaseModel):
     telemetry_sha256: str
     complete: bool
     events: list[Row]
-
-
-class Inconclusive(ValueError):
-    """Only fixed diagnostics can leave the private input boundary."""
 
 
 def _groups(plan: ComposedPlan) -> dict[str, set[int]]:
@@ -167,6 +173,8 @@ def _local(
 ) -> Export:
     # Parse only the CEF. Do not use plan stages, control labels or expected field values.
     key = orch.profile.detection_field_name("FTNTFGTtunnelip", log_type="event", subtype="vpn")
+    dns_key = orch.profile.detection_field_name("FTNTFGTqname", log_type="dns", subtype="dns-query")
+    action_key = orch.profile.detection_field_name("act", log_type="event", subtype="vpn")
     rows = []
     for i, line in enumerate(lines, 1):
         record = parser.parse_cef_line(line)
@@ -176,6 +184,11 @@ def _local(
                 fields[name] = record[name]
         if key and key in record:
             fields["tunnelip"] = record[key]
+        if "qname" in fields_to_check and dns_key and dns_key in record:
+            fields["qname"] = record[dns_key]
+        if "vpn_outcome" in fields_to_check and "duser" in record and action_key:
+            action = record.get(action_key, "")
+            fields["vpn_outcome"] = VPN_OUTCOMES[orch.profile.name].get(action)
         for name, native in (("dpt", "dpt"), ("out_bytes", "out")):
             if name in fields_to_check and native in record:
                 value = record[native]
@@ -214,6 +227,8 @@ def _compare(
         changed = []
         for key in fields_to_check:
             expected = getattr(event, key, event.extra.get(key))
+            if key == "vpn_outcome":
+                expected = {"tunnel-up": "success", "ssl-login-fail": "failure"}.get(event.action)
             actual = found[0].fields.get(key)
             if actual == expected:
                 continue
@@ -265,9 +280,16 @@ def check(
         DEFAULT_ANCHOR_EPOCH,
         orch.entities,
         controls="both",
+        track_stages=scenario_id in PRESETS,
     )
     fields_to_check: tuple[str, ...]
-    if scenario_id == "SCEN-004":
+    if scenario_id in PRESETS:
+        groups = chain_groups(plan, catalog)
+        field = {"SCEN-001": "out_bytes", "SCEN-002": "qname", "SCEN-003": "vpn_outcome"}[
+            scenario_id
+        ]
+        fields_to_check = (*FIELDS, field)
+    elif scenario_id == "SCEN-004":
         groups = _staging_groups(plan)
         fields_to_check = (*FIELDS, "out_bytes")
     elif scenario_id == "SCEN-005":
@@ -276,17 +298,22 @@ def check(
     else:
         raise Inconclusive("unsupported scenario")
     lines = [orch.render_line(e) for e in plan.events]
-    raw = ("\n".join(lines) + "\n").encode()
-    digest = hashlib.sha256(raw).hexdigest()
+    hasher = hashlib.sha256()
+    for line in lines:
+        hasher.update((line + "\n").encode())
+    digest = hasher.hexdigest()
     if prepare is not None:
         parsed = _local(orch, lines, digest, fields_to_check)
         data = (parsed.model_dump_json(indent=2) + "\n").encode()
         if prepare.exists():
             raise Inconclusive("choose a new directory for the fixture")
         prepare.mkdir(parents=True)
-        (prepare / "telemetry.cef").write_bytes(raw)
+        with (prepare / "telemetry.cef").open("xb") as out:
+            for line in lines:
+                out.write((line + "\n").encode())
         (prepare / "local.json").write_bytes(data)
     elif export is not None:
+        del lines
         data = export.read_bytes()
         parsed = Export.model_validate(load_evidence(data))
         if not parsed.complete or parsed.telemetry_sha256 != digest:
@@ -310,7 +337,7 @@ def check(
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--scenario", choices=("SCEN-004", "SCEN-005"), default="SCEN-005")
+    cli.add_argument("--scenario", choices=SCENARIOS, default="SCEN-005")
     cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
     cli.add_argument("--seed", type=int, default=1337)
     mode = cli.add_mutually_exclusive_group(required=True)
