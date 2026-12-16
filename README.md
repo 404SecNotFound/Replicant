@@ -342,17 +342,19 @@ REP-030's distributed spray and REP-043's cross-log dialog correlation. The
 [all-round review](docs/catalog-research-review-2026-09-08.md) records the corrected
 source claims, telemetry boundaries and deferred candidates.
 
-Several of them are deliberately the hard version of an earlier entry, so the pair
-grades a detection rather than just firing it. REP-001 is a fixed-interval callback
-that any periodicity test catches; REP-012 widens the jitter and spreads a rare
-callback across a fleet so the period exists only in the aggregate. REP-004 is a
-DNS tunnel at 20 to 200 queries per second; REP-015 runs at queries per hour,
-under the thresholds REP-004 trips. REP-002 and REP-003 trip any scan rule;
-REP-019 stays below the threshold on purpose.
+Several catalog entries test related patterns under different conditions.
+REP-001 models periodic callbacks with jitter. REP-012 spreads a rarer
+signal across a fleet. REP-004 and REP-015 use different DNS volumes.
+REP-002 and REP-003 test counts per group, while REP-019 spreads activity
+over a longer period. The outcome depends on grouping, window and threshold.
+
+[Check count thresholds](tools/count_windows.md) on paired REP-002,
+REP-003 and REP-010 records. At low intensity and seed 1337, REP-003
+has 256 distinct destinations over the full plan. The busiest minute
+for its positive group contains only 52.
 
 Where a detection depends on separating the signal from a look-alike, the plan
-emits the look-alike too. A run that contained only the malicious pattern would let
-any rule score perfectly and teach you nothing, so REP-014 ships benign long
+emits the look-alike too. A positive-only run cannot measure false alerts. REP-014 ships benign long
 sessions on the miner's port and cadence with bursty bytes, REP-018 an admin star
 pattern against its chain, REP-022 alert noise at the chain's own severities plus
 the chain's alerts replayed out of order on another pair, REP-024 a sanctioned proxy with an

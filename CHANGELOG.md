@@ -56,6 +56,12 @@ Claims that have not been validated against a live vendor build or a real host a
   and persistent faults by source line and field. A passing candidate
   must match the entire plan.
 
+### Test count thresholds in rolling windows
+
+- [Count windows](tools/count_windows.md) checks paired REP-002, REP-003
+  and REP-010 fixtures across profiles. It reports missed positives,
+  benign matches and the inclusive range separating the sampled groups.
+
 ### Compare rule field requirements across profiles
 
 - [Field review](tools/field_review.md) checks required and optional logical
