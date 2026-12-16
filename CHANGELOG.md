@@ -91,6 +91,13 @@ Claims that have not been validated against a live vendor build or a real host a
   with `family@action/field`. Reports list action counts for each family.
   A required action with no matching rows leaves the result inconclusive.
 
+### Check one session timeout across independent samples
+
+- [Idle review](tools/mapping_gaps.md#check-a-common-timeout-across-samples)
+  identifies the two source lines behind each limiting bound. The
+  ordinary ranking rejects repeated seeds or intensities that previously
+  left only the final option in effect.
+
 ### Test Check Point session grouping with idle timeouts
 
 - [Mapping gaps](tools/mapping_gaps.md#test-idle-timeouts-on-check-point-flows)

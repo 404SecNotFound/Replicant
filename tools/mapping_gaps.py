@@ -44,10 +44,12 @@ _FLOW = ("src", "spt", "dst", "dpt", "proto")
 class _IdleRange:
     """A new group starts only when the gap on a directional flow exceeds T."""
 
-    last: dict[tuple[str, ...], tuple[int, int]] = field(default_factory=dict)
+    last: dict[tuple[str, ...], tuple[int, int, int]] = field(default_factory=dict)
     seen: set[int] = field(default_factory=set)
     minimum: int = 0
     maximum: int | None = None
+    min_lines: tuple[int, int] | None = None
+    max_lines: tuple[int, int] | None = None
     same: int = 0
     different: int = 0
     impossible: int | None = None
@@ -61,7 +63,10 @@ class _IdleRange:
         prior = self.last.get(flow)
         if prior is not None and prior[1] == session:
             self.same += 1
-            self.minimum = max(self.minimum, epoch - prior[0])
+            gap = epoch - prior[0]
+            if self.min_lines is None or gap > self.minimum:
+                self.minimum = gap
+                self.min_lines = (prior[2], line)
         else:
             # A-B-A on one tuple or a session moving to a second tuple
             # cannot be recovered by any idle timeout.
@@ -72,9 +77,10 @@ class _IdleRange:
                 limit = epoch - prior[0] - 1
                 if self.maximum is None or limit < self.maximum:
                     self.maximum = limit
+                    self.max_lines = (prior[2], line)
         if self.maximum is not None and self.minimum > self.maximum:
             self.impossible = self.impossible or line
-        self.last[flow] = (epoch, session)
+        self.last[flow] = (epoch, session, line)
         self.seen.add(session)
 
     def result(self) -> dict[str, Any]:
@@ -90,6 +96,8 @@ class _IdleRange:
             different_session=self.different,
             min_seconds=self.minimum if status == "feasible" else None,
             max_seconds=self.maximum if status == "feasible" else None,
+            min_lines=self.min_lines if status == "feasible" else None,
+            max_lines=self.max_lines if status == "feasible" else None,
             first_fault_line=self.invalid or self.impossible,
         )
 
@@ -243,18 +251,116 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     )
 
 
+def _idle_review(args: argparse.Namespace, seeds: list[int], levels: list[str]) -> dict[str, Any]:
+    """Intersect constraints without ever joining tuples or session IDs across plans."""
+    timeout = args.timeout_seconds
+    if (
+        not args.technique
+        or (args.vendor and args.vendor != ["checkpoint"])
+        or (timeout is not None and timeout < 0)
+        or min(seeds) < 0
+        or any(len(set(items)) != len(items) for items in (seeds, levels, args.technique))
+    ):
+        raise ValueError("invalid idle review request")
+    samples = []
+    lower: dict[str, Any] | None = None
+    upper: dict[str, Any] | None = None
+    for seed in seeds:
+        for intensity in levels:
+            result = review(
+                argparse.Namespace(
+                    technique=args.technique, vendor=["checkpoint"], seed=seed, intensity=intensity
+                )
+            )
+            for tid, plan in result["plans"].items():
+                ref = dict(technique=tid, seed=seed, intensity=intensity)
+                idle = result["idle_checks"].get(tid, dict(status="not_applicable"))
+                sample = dict(ref, **plan, **idle, accepts_timeout=None)
+                samples.append(sample)
+                if idle["status"] != "feasible":
+                    continue
+                low = idle["min_seconds"]
+                high = idle["max_seconds"]
+                if idle["min_lines"] and (lower is None or low > lower["seconds"]):
+                    lower = dict(ref, seconds=low, lines=idle["min_lines"])
+                if high is not None and (upper is None or high < upper["seconds"]):
+                    upper = dict(ref, seconds=high, lines=idle["max_lines"])
+                if timeout is not None:
+                    sample["accepts_timeout"] = low <= timeout and (high is None or timeout <= high)
+
+    statuses = {row["status"] for row in samples}
+    minimum = lower["seconds"] if lower else 0
+    maximum = upper["seconds"] if upper else None
+    interval = None
+    verdict = "inconclusive"
+    reason = None
+    if statuses & {"invalid", "not_applicable"}:
+        reason = "incomplete_evidence"
+    elif "impossible" in statuses:
+        verdict, reason = "incompatible", "impossible_sample"
+    elif "feasible" not in statuses:
+        reason = "no_boundaries"
+    elif maximum is not None and minimum > maximum:
+        verdict, reason = "incompatible", "conflicting_bounds"
+    else:
+        interval = dict(min_seconds=minimum, max_seconds=maximum)
+        verdict = "compatible"
+        if timeout is not None:
+            if timeout < minimum:
+                verdict, reason = "incompatible", "too_short"
+            elif maximum is not None and timeout > maximum:
+                verdict, reason = "incompatible", "too_long"
+
+    return dict(
+        schema="replicant-idle-review-1",
+        vendor="checkpoint",
+        flow_keys=_FLOW,
+        scope="Directional tuple grouping on independent synthetic plans",
+        native_session_id="not_established",
+        timeout_seconds=timeout,
+        samples=samples,
+        interval=interval,
+        lower_bound=lower,
+        upper_bound=upper,
+        verdict=verdict,
+        reason=reason,
+    )
+
+
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--technique", action="append", help="Restrict to a catalog ID (repeatable)")
     cli.add_argument("--vendor", choices=VENDORS, action="append")
-    cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
-    cli.add_argument("--seed", type=int, default=1337)
+    cli.add_argument("--intensity", choices=("low", "medium", "high"), action="append")
+    cli.add_argument("--seed", type=int, action="append")
+    cli.add_argument(
+        "--idle-review",
+        action="store_true",
+        help="Check a common timeout for selected Check Point plans. Repeat seeds and intensities.",
+    )
+    cli.add_argument(
+        "--timeout-seconds", type=int, help="Test a proposed idle timeout with --idle-review"
+    )
+    args = cli.parse_args()
+    seeds = args.seed or [1337]
+    levels = args.intensity or ["low"]
     try:
-        data = review(cli.parse_args())
+        if args.idle_review:
+            data = _idle_review(args, seeds, levels)
+        elif len(seeds) != 1 or len(levels) != 1 or args.timeout_seconds is not None:
+            data = dict(
+                verdict="inconclusive",
+                reason="Use --idle-review with named techniques for multiple samples or a timeout.",
+            )
+        else:
+            args.seed, args.intensity = seeds[0], levels[0]
+            data = review(args)
     except (KeyError, ValueError, OverflowError, OSError):
         data = dict(verdict="inconclusive", reason="Check the preset, catalog and CEF rendering.")
     print(json.dumps(dict(data, delivery="not_run", detection="not_run"), indent=2))
-    return {"clear": 0, "gaps": 1, "inconclusive": 2}[data["verdict"]]
+    return {"clear": 0, "compatible": 0, "gaps": 1, "incompatible": 1, "inconclusive": 2}[
+        data["verdict"]
+    ]
 
 
 if __name__ == "__main__":

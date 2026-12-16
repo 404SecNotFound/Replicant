@@ -83,3 +83,55 @@ a timeout for a lab test.
 across both controls. An invalid input can leave these counts incomplete.
 An interval establishes only the grouping of this sample. The native ID
 gap, exit status and delivery and detection limits are unchanged.
+
+## Check a common timeout across samples
+
+Use `--idle-review` to answer a narrower question. Can one timeout
+preserve planned sessions across a selection of independent synthetic
+Check Point plans? Name at least one technique with an unmapped session
+ID. Repeat `--seed` and `--intensity` to check all combinations. The
+defaults are seed 1337 and low intensity. The helper evaluates the two
+controls together within each plan and never joins sessions across plans.
+
+```sh
+python -m tools.mapping_gaps --idle-review --technique REP-014 --technique REP-017 \
+  --seed 1337 --timeout-seconds 60
+python -m tools.mapping_gaps --idle-review --technique REP-014 --technique REP-017 \
+  --seed 1337 --seed 42 --intensity low --intensity medium
+python -m tools.mapping_gaps --idle-review --technique REP-014 --technique REP-017 \
+  --seed 1337 --seed 3
+```
+
+The first case accepts 60 through 1,669 seconds, inclusive. The second
+checks eight plans and narrows that interval to 60 through 909 seconds.
+The third deliberately exits 1. Look at `lower_bound` and `upper_bound`.
+
+| Low preset | Original lines | Observation | Constraint |
+| --- | --- | --- | --- |
+| REP-014, seed 1337 | 1 and 3 | Same session after 60 seconds | Keep the group together at 60 seconds or longer. |
+| REP-017, seed 3 | 337 and 343 | Different sessions on one tuple after 60 seconds | Split the group at 59 seconds or less. |
+
+No single idle timeout can satisfy both. The report keeps the two
+examples and sets `interval` to null. A grouping change needs another
+signal or a narrower, justified scope. The native session ID gap
+remains open in every case.
+
+- Exit 0 means a common interval exists and the optional
+  `--timeout-seconds` falls inside it. Without a proposed timeout,
+  `accepts_timeout` is null. A sample that exercises no boundary also
+  leaves that field null. An absent upper bound leaves `max_seconds`
+  null. The minimum possible timeout is zero.
+- Exit 1 means a proposed timeout is too short or too long, a plan
+  cannot be grouped by idle time, or the combined bounds conflict.
+  For a rejected candidate the interval still shows the alternatives
+  when they exist.
+- Exit 2 means the input is invalid, a requested check is unavailable,
+  or no selected plan exercises a boundary. Inspect `samples` for the
+  preset, seed, plan digest and one-based source lines where available.
+  A truncated plan invalidates the entire comparison. Duplicate
+  selectors are invalid in this mode.
+
+The ordinary priority list still reviews one seed and intensity.
+Repeating either there now returns exit 2 so the last argument cannot
+silently replace earlier ones. The offline workflow retains the passing
+example and the deliberate conflict in `idle.json` and `idle-conflict.json`.
