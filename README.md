@@ -245,6 +245,10 @@ From a checkout, [check SCEN-005 after parsing](tools/scenario_check.md)
 to locate field loss across the VPN assignment, login path and file-share
 flows. The offline fixture mixes both streams and leaves alerts unmeasured.
 
+[Compare all three parser exports](tools/scenario_check.md#compare-all-three-profiles)
+on the same SCEN-004 or SCEN-005 plan to isolate shared and profile-specific
+faults. The report prioritizes missing and repeated records before field fixes.
+
 For paired comparisons, regenerate older SCEN-001, SCEN-002 and SCEN-004
 fixtures. Pinning used to suppress the benign REP-002 or REP-005 stream
 even when another stage supplied benign rows.

@@ -109,3 +109,55 @@ checker first verifies the reference, then compares every source line
 to the normalized output. It can catch an incorrect address on both
 sides of the join. It does not infer asset roles, establish file
 provenance or measure a correlation rule.
+
+## Compare all three profiles
+
+Choose SCEN-004 or SCEN-005. Prepare one fixture per renderer for the
+same scenario and seed. The following example uses only local results.
+
+```sh
+for vendor in fortigate paloalto checkpoint; do
+  python -m tools.scenario_check --scenario SCEN-005 --seed 1337 \
+    --vendor "$vendor" --prepare "out/chain/$vendor"
+done
+python -m tools.scenario_compare --scenario SCEN-005 --seed 1337 \
+  --export fortigate out/chain/fortigate/local.json \
+  --export paloalto out/chain/paloalto/local.json \
+  --export checkpoint out/chain/checkpoint/local.json
+```
+
+For a parser review, replace each local file with the complete normalized
+export for that renderer's CEF. Keep actual exports and reports private.
+Use the field definitions above. The tool requires exactly one export
+per profile. It checks each input hash against a fresh render and confirms
+the three typed plans have one digest. A different seed, swapped inputs,
+duplicate JSON keys, incomplete export or inconsistent reference prevents
+a comparison. Hashes alone cannot authenticate the input.
+
+Inspect the JSON in this order.
+
+1. `profiles` shows counts, affected checks, CEF and export digests.
+   Match these to your private log of parser names and revisions. The
+   comparison omits those identifiers, paths and field values.
+2. `remediation` groups work by profile, field and fault. Start with
+   missing and duplicate rows. Then inspect the first affected line for
+   each mapping and rerun the comparison on new exports. Never repair
+   observations by copying reference values into a result.
+3. `findings` aligns one-based source lines and normalized fields. A
+   field can be missing, unexpected, the wrong type or changed. Scope
+   reports whether one, some or all profiles differ from the plan on
+   that line and field. A shared failure can have different causes.
+   If a profile has no unique row, its fields are unassessed and the
+   cross-profile scope of those fields stays unassessed. A row fault
+   alone produces one finding. `affected_lines` counts each line once.
+
+For example, dropping the assigned address on SCEN-005 line 216 at seed
+1337 affects both the VPN and login path checks. If all three exports
+drop it, the comparison still fails. Check the three native VPN keys,
+then any normalization common to the parsers.
+
+Exit 0 means all three exports match the plan. Exit 1 reports observed
+differences. Exit 2 leaves the comparison inconclusive. Offline CI uses
+Replicant's own parser and retains `staging/comparison.json` and
+`scenario/comparison.json` in the regression artifact. This cannot
+establish third-party parser behavior, SIEM receipt or a rule outcome.

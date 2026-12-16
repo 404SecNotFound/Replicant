@@ -28,6 +28,13 @@ Claims that have not been validated against a live vendor build or a real host a
   checks units, data types and labels. `--require-all` also blocks on
   planned signals without a native mapping.
 
+### Compare normalized scenario exports across profiles
+
+- [Parser comparison](tools/scenario_check.md#compare-all-three-profiles)
+  checks SCEN-004 or SCEN-005 exports against the same plan. It groups
+  fixes by profile and field and flags comparisons where missing or
+  repeated rows prevent a field check.
+
 ### Check parsed values against the plan
 
 - [Parser checks](tools/parser_check.md) compare normalized fields by source
