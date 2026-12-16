@@ -128,14 +128,14 @@ jobs:
           set -o pipefail
           python -m tools.regression --catalog-receipts --out out/receipts
           python -m tools.quality_gate out --require-receipts | tee out/receipt-quality.json
-      - name: Check local evidence readiness and expiry for each profile
+      - name: Check local evidence readiness, expiry and history for each profile
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           mkdir -p out/scorecards
           status=0
           for vendor in fortigate paloalto checkpoint; do
-            python -m tools.scorecard out/receipts/evidence --vendor "$vendor" \
+            python -m tools.scorecard out/receipts/evidence --vendor "$vendor" --history-days 30 --warn-days 7 \
               > "out/scorecards/$vendor.json" || status=1
           done
           exit "$status"

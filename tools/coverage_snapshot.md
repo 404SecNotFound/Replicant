@@ -103,6 +103,9 @@ completeness. Never substitute the numerical fixture for a lab export.
 For automatic checks against original packs, [generate a scorecard](scorecard.md).
 It reports the earliest expiration across selected local checks and any
 requested private pilot. It can flag a deadline before evidence goes stale.
+For a [timeline of local changes](scorecard.md#review-regressions-and-recoveries),
+keep the original packs. The scorecard rechecks expired results that
+could affect the selected window.
 
 ## Plan a targeted refresh
 

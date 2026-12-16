@@ -19,6 +19,7 @@ import argparse
 import json
 import time
 from collections import Counter, defaultdict
+from itertools import groupby
 from pathlib import Path
 from typing import Any
 
@@ -50,12 +51,87 @@ def latest(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
     return result
 
 
+def _kind(before: str, after: str, expiry: bool) -> str:
+    if expiry:
+        return "expiry"
+    if before == "not_run":
+        return "initial"
+    if after == "stale":
+        return "stale"
+    if after.startswith("fail"):
+        return "regression" if before in ("pass", "expiring") else "failure"
+    if before == "expiring":
+        return "renewal"
+    return "warning" if before == "pass" else "recovery"
+
+
+def _history(
+    groups: dict[str, list[dict[str, Any]]], now: int, days: int, max_days: int, warn_days: int
+) -> dict[str, Any]:
+    """Recompute local transitions from retained packs against the current checkout."""
+    since = now - days * DAY
+    opening: dict[str, dict[str, str]] = {}
+    changes: list[dict[str, Any]] = []
+    for technique, rows in sorted(groups.items()):
+        opening[technique] = {}
+        for check, key in (("plan", "generated"), ("receipt", "received")):
+            # Only age can be reversed. Drift and invalidated artifacts stay stale.
+            stream = [
+                dict(r, stale=[s for s in r["stale"] if s != "age"])
+                for r in rows
+                if check == "plan" or r["tier"] == "ingest"
+            ]
+            stream.sort(key=lambda r: r["ended"])
+            observations = [
+                latest(list(tied), key) for _, tied in groupby(stream, key=lambda r: r["ended"])
+            ]
+            state = "not_run"
+            opening[technique][check] = state
+            for index, obs in enumerate(observations):
+                at = obs["ended"]
+                # A replacement at the exact deadline supersedes that deadline.
+                stop = (
+                    observations[index + 1]["ended"] if index + 1 < len(observations) else now + 1
+                )
+                expires = at + max_days * DAY + 1
+                events = [(at, obs["status"])]
+                if obs["status"] == "pass" and warn_days:
+                    warning = max(at, expires - warn_days * DAY)
+                    if warning == at:
+                        events.clear()
+                    events.append((warning, "expiring"))
+                if obs["status"] != "stale":
+                    events.append((expires, "stale"))
+                for when, status in events:
+                    if when >= stop or status == state:
+                        continue
+                    if when < since:
+                        opening[technique][check] = status
+                    else:
+                        changes.append(
+                            dict(
+                                at=when,
+                                technique=technique,
+                                check=check,
+                                before=state,
+                                after=status,
+                                kind=_kind(state, status, when == expires),
+                            )
+                        )
+                    state = status
+    changes.sort(key=lambda c: (c["at"], c["technique"], c["check"]))
+    return dict(
+        since=since, opening=opening, changes=changes, totals=Counter(c["kind"] for c in changes)
+    )
+
+
 def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     ids = {t.id for t in catalog.techniques}
     selected = set(args.technique) or ids
     if (
         args.warn_days < 0
+        or (args.history_days is not None and not 1 <= args.history_days <= 90)
         or args.seed < 0
         or selected - ids
         or (args.pilot and "REP-001" not in selected)
@@ -69,6 +145,7 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
         args.pilot,
         args.current_scope,
         details=True,
+        recheck_since=now - args.history_days * DAY if args.history_days else None,
     )
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
     outside = 0
@@ -134,7 +211,7 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
         verdict = "action_required"
     if data["invalid"] or "inconclusive" in (pilot["parsed"], pilot["alerted"]):
         verdict = "inconclusive"
-    return dict(
+    report: dict[str, Any] = dict(
         schema="replicant-scorecard-1",
         as_of=now,
         max_days=args.max_days,
@@ -153,6 +230,19 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
         outside_scope=outside,
         invalid=data["invalid"],
     )
+    if args.history_days is not None:
+        if verdict == "inconclusive" or any(
+            r["ended"] > now for rows in groups.values() for r in rows
+        ):
+            report.update(
+                verdict="inconclusive",
+                reason="Check invalid evidence and completion clocks before reading history.",
+            )
+        else:
+            report["history"] = _history(
+                groups, now, args.history_days, args.max_days, args.warn_days
+            )
+    return report
 
 
 def main() -> int:
@@ -166,6 +256,9 @@ def main() -> int:
     cli.add_argument("--max-days", type=int, default=30)
     cli.add_argument(
         "--warn-days", type=int, default=0, help="Flag checks expiring within this many days"
+    )
+    cli.add_argument(
+        "--history-days", type=int, help="Report local status changes over the last 1 to 90 days"
     )
     cli.add_argument("--pilot", type=Path)
     cli.add_argument("--current-scope", type=Path)
