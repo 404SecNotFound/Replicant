@@ -104,7 +104,9 @@ editing the policy. Check both supported Python versions. At this preset
 the final benign SCEN-003 event differs by one second between Python 3.11
 and 3.12. Only 3.11 uses its separate digest. Never refresh the reference
 solely to clear a failed check. For parsed fields, use the separate
-[scenario checks](scenario_check.md).
+[scenario checks](scenario_check.md). The offline workflow runs all five
+plans on each renderer. It saves SCEN-001 through SCEN-003 summaries
+in `joins/` and excludes their large input fixtures from the artifact.
 
 ## Review rendered field changes
 

@@ -35,6 +35,8 @@ _TUNNEL = {
     "checkpoint": "office_mode_ip",
 }
 _FIELDS = {
+    "qname": "Keep the complete DNS query name including the first label.",
+    "vpn_outcome": "Map the VPN action to success or failure separately for each renderer.",
     "src": "Keep src as the original source address string. Check direction and NAT fields.",
     "dst": "Keep dst as the original destination address string. Check direction and NAT fields.",
     "duser": "Preserve the authentication event's duser string and case.",
@@ -148,7 +150,7 @@ def compare(exports: list[list[str]], scenario: str, seed: int) -> dict[str, Any
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--scenario", choices=("SCEN-004", "SCEN-005"), required=True)
+    cli.add_argument("--scenario", choices=scenario_check.SCENARIOS, required=True)
     cli.add_argument("--seed", type=int, default=1337)
     cli.add_argument("--export", action="append", nargs=2, metavar=("PROFILE", "PATH"), default=[])
     args = cli.parse_args()

@@ -1,8 +1,9 @@
-# Check SCEN-005 after parsing
+# Check scenario exports after parsing
 
 Use this checkout tool to see which records a parser lost or changed in a
-mixed synthetic scenario. The three stages use the catalog's medium presets,
-original event times and both controls. The tool works offline.
+mixed synthetic scenario. Choose SCEN-001 through SCEN-005. Each uses the
+catalog presets, original event times and both controls. The examples below
+start with SCEN-005, the default. The tool works offline.
 
 ## Start with the local parser
 
@@ -90,7 +91,7 @@ python -m tools.scenario_check --scenario SCEN-004 --vendor checkpoint --seed 13
 ```
 
 Add `out_bytes`, the integer value of CEF `out`, to the normalized fields
-above for SCEN-004 only. The records also carry `eventtime`, `src`, `dst`
+above when checking SCEN-004. The records also carry `eventtime`, `src`, `dst`
 and `dpt`. Leave the two absent authentication fields out or use null.
 The same completeness, hash, privacy and exit rules apply. The offline
 workflow retains local results under `out/staging/`.
@@ -110,9 +111,51 @@ to the normalized output. It can catch an incorrect address on both
 sides of the join. It does not infer asset roles, establish file
 provenance or measure a correlation rule.
 
+## Check SCEN-001 through SCEN-003
+
+Select the same scenario, seed, renderer and Python version for preparation
+and scoring. A single benign timestamp in SCEN-003 differs between Python
+3.11 and 3.12 at seed 1337. Allow about 150 MiB per SCEN-002 fixture on
+disk and additional memory for the full export.
+
+```sh
+python -m tools.scenario_check --scenario SCEN-003 --vendor paloalto --seed 1337 --prepare out/login
+python -m tools.scenario_check --scenario SCEN-003 --vendor paloalto --seed 1337 --export /private/login.json
+```
+
+Add one field to the six listed above for each scenario. Keep it absent
+or null on records where the source has no such value.
+
+| Scenario | Rows including benign at seed 1337 | Additional field |
+| --- | ---: | --- |
+| SCEN-001 | 2,626 | `out_bytes` from CEF `out`, as an integer including zero |
+| SCEN-002 | 194,073 | `qname` as the complete string from `FTNTFGTqname`, `PanOSDNSQuery` or `destinationDnsDomain` |
+| SCEN-003 | 2,207 | `vpn_outcome` as `success` or `failure` on VPN events only |
+
+For VPN events, map success and failure respectively from FortiGate
+`FTNTFGTaction` (`tunnel-up`, `ssl-login-fail`), PAN-OS `act` (`allow`,
+`deny`) or Check Point `act` (`Accept`, `Reject`). Do not infer an outcome
+from an assigned address or apply this mapping to ordinary traffic.
+
+- SCEN-001 checks one host across discovery, callbacks and transfers.
+  The callback and egress destination agree. Routine transfers match
+  the last 60 bulk rows but have a larger prior byte total.
+- SCEN-002 checks the scan source through five recurring destinations,
+  three new contacts and DNS activity. The last three contacts and all
+  96,000 positive queries form `contact_to_dns`. Benign queries match
+  the time, host and resolver with fewer distinct names.
+- SCEN-003 links the IPS and failed VPN sources, the attempted and
+  successful username, then the assigned address to the callback
+  source. This does not establish how a credential was obtained.
+
+Each check uses the original stage membership. The benign group spans
+all stages with separate controls. Overlapping time ranges do not
+change which group a row belongs to. Offline CI retains the nine
+summaries in `joins/` and leaves the larger inputs in runner storage.
+
 ## Compare all three profiles
 
-Choose SCEN-004 or SCEN-005. Prepare one fixture per renderer for the
+Choose any of the five scenarios. Prepare one fixture per renderer for the
 same scenario and seed. The following example uses only local results.
 
 ```sh
