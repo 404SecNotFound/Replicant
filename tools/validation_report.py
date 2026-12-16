@@ -108,6 +108,49 @@ def _passed(row: dict[str, Any]) -> bool:
     return bool(row["generated"] == "pass" and (row["tier"] == "plan" or row["received"] == "pass"))
 
 
+def _expiry(ended: int, days: int) -> int:
+    # Coverage includes the final whole second of the age limit.
+    return ended + days * 86400 + 1
+
+
+def _deadlines(data: dict[str, Any], benchmark: dict[str, Any], warn_days: int) -> tuple[str, bool]:
+    """Count every current observation once, even when it failed."""
+    observations: dict[str, list[int]] = {"Plan only": [], "Ingest": []}
+    for row in data["runs"]:
+        if not row["stale"]:
+            category = "Plan only" if row["tier"] == "plan" else "Ingest"
+            observations[category].append(row["ended"])
+    if "observed" in benchmark:
+        observations["Synthetic comparison"] = [benchmark["observed"]]
+    if "ended" in data["pilot"]:
+        observations["Lab pair"] = [data["pilot"]["ended"]]
+
+    horizon = data["as_of"] + warn_days * 86400
+    rows = []
+    due = False
+    for label, times in observations.items():
+        if times:
+            deadlines = [_expiry(t, data["max_days"]) for t in times]
+            n = sum(deadline <= horizon for deadline in deadlines)
+            due = due or bool(n)
+            rows.append([label, str(len(times)), str(n), _utc(min(deadlines))])
+    if not rows:
+        return (
+            "<section><h2>Evidence deadlines</h2>"
+            "<p>No current evidence has a deadline.</p></section>",
+            False,
+        )
+    unit = "day" if warn_days == 1 else "days"
+    table = _table(["Evidence", "Current", f"Due within {warn_days} {unit}", "First stale"], rows)
+    return (
+        '<section class="deadlines"><h2>Evidence deadlines</h2>'
+        + table
+        + "<p>These are the first seconds outside the age limit. Counts include failed "
+        "checks. Regenerate this report before relying on it after a deadline.</p></section>",
+        due,
+    )
+
+
 def _inventory(data: dict[str, Any]) -> str:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     limits = {t.id: t.transferability for t in catalog.techniques}
@@ -134,6 +177,7 @@ def _inventory(data: dict[str, Any]) -> str:
                     if item["tier"] == "plan"
                     else ("Stale" if stale else item["received"])
                 ),
+                "Already stale" if stale else _utc(_expiry(item["ended"], data["max_days"])),
                 action,
             ]
         )
@@ -146,6 +190,7 @@ def _inventory(data: dict[str, Any]) -> str:
                 "Preset · seed · tier",
                 "Plan",
                 "Receipt",
+                "First stale",
                 "Next step",
             ],
             rows,
@@ -160,7 +205,7 @@ def _inventory(data: dict[str, Any]) -> str:
     return html + "</section>"
 
 
-def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool) -> str:
+def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool, warn_days: int) -> str:
     rows = data["runs"]
     current = [row for row in rows if not row["stale"]]
     stale = len(rows) - len(current)
@@ -178,15 +223,20 @@ def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool) -> 
         if receipt
         else "No current loopback measurements"
     )
+    deadlines, due = _deadlines(data, benchmark, warn_days)
     advice = []
     if lab["alerted"] == "fail":
         advice.append("Investigate the failed paired rule outcome with the lab owner.")
     if failed:
         advice.append("Investigate the current local failures before relying on these checks.")
+    if due:
+        advice.append("Refresh due evidence before its deadline.")
     if stale or excluded:
         advice.append("Review expired, changed or excluded packs before reusing evidence.")
     if not current:
         advice.append("Collect a current plan and check its local receipt.")
+    if benchmark["status"] in ("stale", "inconclusive"):
+        advice.append("Review the synthetic comparison inputs and their observation dates.")
     if benchmark["status"] == "regression":
         advice.append("Review the synthetic regression against the baseline export.")
     if lab["alerted"] != "pass":
@@ -208,6 +258,7 @@ def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool) -> 
 <h1>{title}</h1><p>{_utc(data["as_of"])} · Maximum evidence age {data["max_days"]} {unit}</p>
 </header>
 <section><h2>Review priorities</h2><ul>{findings}</ul></section>
+{deadlines}
 <section><h2>Local validation</h2>
 <dl><div><dt>Current runs</dt><dd>{local}</dd></div>
 <div><dt>Loopback receipt</dt><dd>{loopback}</dd></div>
@@ -231,6 +282,7 @@ def main() -> int:
     cli.add_argument("--out", type=Path, required=True, help="new private report directory")
     cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
     cli.add_argument("--max-days", type=int, default=30)
+    cli.add_argument("--warn-days", type=int, default=7, help="Upcoming deadline window in days")
     cli.add_argument("--pilot", type=Path)
     cli.add_argument("--current-scope", type=Path)
     cli.add_argument("--rules", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
@@ -239,6 +291,8 @@ def main() -> int:
     args = cli.parse_args()
     now = int(time.time())
     try:
+        if args.warn_days < 0:
+            raise ValueError("expected a nonnegative warning window")
         if (args.rules and args.vendor != "fortigate") or (
             args.observed_at is not None and not args.rules
         ):
@@ -247,8 +301,8 @@ def main() -> int:
             args.directory, args.vendor, now, args.max_days, args.pilot, args.current_scope
         )
         benchmark = _benchmark(args, now)
-        brief = _page(data, benchmark, analyst=False)
-        detail = _page(data, benchmark, analyst=True)
+        brief = _page(data, benchmark, analyst=False, warn_days=args.warn_days)
+        detail = _page(data, benchmark, analyst=True, warn_days=args.warn_days)
         args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
         for filename, page in (("executive.html", brief), ("analyst.html", detail)):
             with (args.out / filename).open("x", encoding="utf-8") as stream:

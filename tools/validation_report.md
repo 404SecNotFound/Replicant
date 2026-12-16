@@ -32,6 +32,27 @@ synthetic cases missed and no measured lab outcome.
   transferability, plan and receipt results and follow-up actions. A
   complete comparison includes false alerts by role and both export hashes.
 
+## Plan the next review
+
+Both pages list the first UTC second when evidence in each category
+will be stale. The analyst table also gives the deadline of each local
+run. Keep plan-only and ingest counts separate. Each ingest run includes
+a plan and counts only once here. A failed check has a deadline too.
+Investigate it before refreshing the measurement.
+
+By default, the report flags evidence due within seven days of report
+creation. Change that lead time with `--warn-days N`. Zero disables the
+advance warning and leaves deadlines visible. Negative values are invalid.
+A warning does not change a verdict or the command exit status.
+
+The clock starts at completion for local runs, the supplied oldest
+observation for a complete synthetic comparison and the earlier run
+completion for a complete lab pair. Rebuilding the pages never extends
+these limits. At the default maximum age, a run is still current exactly
+30 days after completion and becomes stale a second later. Stale,
+excluded, unmeasured and inconclusive inputs contribute no deadlines.
+The pages are static. Regenerate them when a deadline passes.
+
 ## Interpret a review
 
 Supply `--vendor` to change the default FortiGate profile. The helper scans
