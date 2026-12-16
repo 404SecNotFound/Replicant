@@ -35,6 +35,7 @@ from replicant.validation.sources import file as parser
 from tools.evidence_json import load_evidence
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
+Faults = dict[tuple[int, str], str]
 FIELDS = ("eventtime", "src", "dst", "dpt", "duser", "tunnelip")
 
 
@@ -194,6 +195,7 @@ def _compare(
     rows: list[Row],
     groups: dict[str, set[int]],
     fields_to_check: tuple[str, ...],
+    faults: Faults | None = None,
 ) -> dict[str, Any]:
     indexed: dict[int, list[Row]] = defaultdict(list)
     for row in rows:
@@ -205,13 +207,28 @@ def _compare(
     for number, event in enumerate(plan.events, 1):
         found = indexed[number]
         if len(found) != 1:
+            if faults is not None:
+                faults[number, "row"] = "duplicate" if found else "missing"
             problems[number] = dict(line=number, rows=len(found))
             continue
-        changed = [
-            key
-            for key in fields_to_check
-            if found[0].fields.get(key) != getattr(event, key, event.extra.get(key))
-        ]
+        changed = []
+        for key in fields_to_check:
+            expected = getattr(event, key, event.extra.get(key))
+            actual = found[0].fields.get(key)
+            if actual == expected:
+                continue
+            changed.append(key)
+            if faults is None:
+                continue
+            if expected is None:
+                kind = "unexpected"
+            elif actual is None or (isinstance(actual, str) and not actual.strip()):
+                kind = "missing"
+            elif type(actual) is not type(expected):
+                kind = "type"
+            else:
+                kind = "changed"
+            faults[number, key] = kind
         if changed:
             problems[number] = dict(line=number, fields=changed)
     checks = {}
@@ -229,7 +246,13 @@ def _compare(
 
 
 def check(
-    vendor: str, seed: int, prepare: Path | None, export: Path | None, scenario_id: str = "SCEN-005"
+    vendor: str,
+    seed: int,
+    prepare: Path | None,
+    export: Path | None,
+    scenario_id: str = "SCEN-005",
+    *,
+    faults: Faults | None = None,
 ) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     orch = Orchestrator(catalog, Settings(vendor=vendor))
@@ -281,7 +304,7 @@ def check(
         export_sha256=hashlib.sha256(data).hexdigest(),
         plan_sha256=plan_digest(plan.events),
         detection="not_run",
-        **_compare(plan, parsed.events, groups, fields_to_check),
+        **_compare(plan, parsed.events, groups, fields_to_check, faults),
     )
 
 

@@ -60,6 +60,18 @@ jobs:
             python -m tools.scenario_check --vendor "$vendor" --seed 1337 \
               --prepare "out/scenario/$vendor" > "out/scenario/$vendor.json"
           done
+      - name: Compare all three local parser exports on each scenario
+        shell: bash
+        run: |
+          set -o pipefail
+          compare_exports() {
+            python -m tools.scenario_compare --seed 1337 --scenario "$1" \
+              --export fortigate "$2/fortigate/local.json" \
+              --export paloalto "$2/paloalto/local.json" \
+              --export checkpoint "$2/checkpoint/local.json" | tee "$2/comparison.json"
+          }
+          compare_exports SCEN-004 out/staging
+          compare_exports SCEN-005 out/scenario
       - name: Check REP-022 stage order and the outbound final stage across profiles
         shell: bash
         run: |
