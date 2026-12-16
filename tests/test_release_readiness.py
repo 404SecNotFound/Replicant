@@ -16,6 +16,7 @@
 import json
 import sys
 import time
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -160,7 +161,10 @@ def test_parser_faults_do_not_cancel_out(packet, tmp_path, monkeypatch, capsys, 
         assert code == 0 and report["parser"]["regression"] is False
     else:
         assert code == 1 and "parser" in report["failed"]
-        assert report["parser"]["regression"] is (None if fault == "both" else True)
+        assert report["parser"]["regression"] is (fault != "both")
+        if fault == "both":
+            assert report["parser"]["change_counts"]["persistent"] == 1
+            assert "parser_regression" not in report["untested"]
         assert report["parser"]["matched"] == 485
 
 
@@ -261,3 +265,107 @@ def test_new_export_cannot_renew_an_expired_pack(packet, monkeypatch, capsys):
     code, report = run(packet, monkeypatch, capsys)
     assert code == 2 and report["plan"]["stale"] == ["age"]
     assert "parser" in report["untested"] and report["rules"]["positive_cases"] == 12
+
+
+def test_equal_parser_totals_can_hide_new_and_recovered_fields(
+    packet, tmp_path, monkeypatch, capsys
+):
+    for name, line in [("before", 1), ("after", 3)]:
+        path = tmp_path / name
+        data = json.loads(path.read_bytes())
+        data["events"][line - 1]["fields"]["src"] = "private-value"
+        data["events"][4]["fields"].pop("dpt")
+        data["events"].reverse()
+        path.write_text(json.dumps(data))
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 1 and report["failed"] == ["parser"] and not report["untested"]
+    parser = report["parser"]
+    assert parser["matched"] == parser["baseline_matched"] == 484
+    assert parser["regression"] is True
+    assert parser["change_counts"] == dict(newly_broken=1, recovered=1, persistent=1, unassessed=0)
+    assert parser["first_changes"]["newly_broken"] == dict(
+        line=3, field="src", before="pass", after="changed"
+    )
+    assert parser["first_changes"]["recovered"]["line"] == 1
+    assert parser["first_changes"]["persistent"]["line"] == 5
+    assert "unassessed" not in parser["first_changes"]
+    assert report["expires_at"] is None
+
+
+def test_missing_row_withholds_field_recovery(packet, tmp_path, monkeypatch, capsys):
+    edit(tmp_path / "before", lambda d: d["events"][0]["fields"].pop("dpt"))
+    edit(tmp_path / "after", lambda d: d["events"].pop(0))
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 1
+    parser = report["parser"]
+    assert parser["change_counts"] == dict(newly_broken=1, recovered=0, persistent=0, unassessed=1)
+    assert parser["first_changes"]["newly_broken"]["field"] == "row"
+    assert parser["first_changes"]["unassessed"] == dict(
+        line=1, field="dpt", before="missing", after="unassessed"
+    )
+
+
+def test_oldest_export_sets_first_stale_second_in_either_order(packet, monkeypatch, capsys):
+    now = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: now)
+    for age, second in [(86400, 0), (0, 86400)]:
+        code, report = run(
+            packet, monkeypatch, capsys, age=age, extra=("--observed-at", str(now - second))
+        )
+        assert code == 0 and report["observed_at"] == now - 86400
+        assert report["expires_at"] == now + 29 * 86400 + 1
+        assert report["expires_first"] == ["exports"]
+
+
+@pytest.mark.parametrize("age", [30 * 86400 + 1, -1, None])
+def test_later_option_cannot_hide_bad_time(packet, monkeypatch, capsys, age):
+    now = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: now)
+    timestamp = now - age if age is not None else 0
+    code, report = run(
+        packet,
+        monkeypatch,
+        capsys,
+        age=None,
+        extra=("--observed-at", str(timestamp), "--observed-at", str(now)),
+    )
+    assert code == 2 and "freshness" in report["untested"]
+    assert report["expires_at"] is None and not report["expires_first"]
+    assert "parser" not in report and "rules" not in report
+
+
+def test_plan_deadline_cannot_be_renewed_by_exports(packet, monkeypatch, capsys):
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 0
+    ended = report["plan"]["ended"]
+    monkeypatch.setattr(time, "time", lambda: ended)
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 0 and report["expires_first"] == ["plan", "exports"]
+    deadline = ended + 30 * 86400 + 1
+    monkeypatch.setattr(time, "time", lambda: deadline - 1)
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 0 and report["expires_at"] == deadline and report["expires_first"] == ["plan"]
+    monkeypatch.setattr(time, "time", lambda: deadline)
+    code, report = run(packet, monkeypatch, capsys)
+    assert code == 2 and report["expires_at"] is None and report["plan"]["stale"] == ["age"]
+
+
+def test_previous_observation_namespace(packet):
+    from tools.release_readiness import review
+
+    pack, bench = packet
+    now = int(time.time())
+    args = Namespace(
+        pack=pack,
+        seed=1337,
+        observed_at=now,
+        max_days=30,
+        require_check=[],
+        max_missed_positives=0,
+        max_false_alerts=6,
+        parser=[pack.parent.parent / "before", pack.parent.parent / "after"],
+        rules=[bench / "reference.json", bench / "unchanged.json"],
+    )
+    scalar = review(args, now)
+    args.observed_at = [now]
+    assert scalar["verdict"] == "offline_pass" and review(args, now) == scalar

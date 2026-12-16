@@ -19,8 +19,11 @@ Use the same seed for the plan and the benchmark. They have distinct inputs.
    rows and the same query bounds for each rule. The checker rebuilds the
    expected fixture from the seed and checks the exported digest and rows.
 3. Set `OLDEST` to the earliest actual observation time across all four
-   exports in Unix seconds. This is an operator attestation. File modification
-   times and synthetic event timestamps cannot establish freshness.
+   exports in Unix seconds. Alternatively, repeat `--observed-at` for
+   the individual times. The oldest wins in any order. A future or
+   nonpositive value invalidates the evidence even if other times look
+   current. The owner attests to these times. File modification times
+   and synthetic event timestamps cannot establish freshness.
 4. Set the review limits before evaluating a candidate. Both maxima default
    to zero and are inclusive. The following example allows six benign alerts
    to illustrate the noise in the numeric fixture.
@@ -44,16 +47,29 @@ python -m tools.release_readiness "$pack" --seed 1337 \
 - The plan must pass Coverage replay and consistency checks. The plan end
   and oldest export observation must each be within `--max-days` (default
   30), including the final second. Future times do not count. Rebuilding
-  the report cannot refresh evidence.
+  the report cannot refresh evidence. For a passing review, `expires_at`
+  gives the first stale Unix second. Add one second and the age limit
+  to the earlier of plan completion and the oldest export observation.
+  `expires_first` names the limiting input or both on a tie. A blocked
+  or inconclusive review leaves the deadline unset. Changes to the code,
+  pack or observation scope still require a new review before that date.
 - The report requires the negative control, observation window, cadence
   and control separation checks in addition to the core plan checks.
   Repeat `--require-check ID` to require more plan checks. A missing or
   unmeasured requirement prevents a pass.
-- A clean parser baseline followed by a failing candidate is a regression.
-  A corrected candidate can pass. If both revisions have faults, the
-  candidate still blocks sign-off. The summary leaves `regression` null
-  because totals alone cannot identify which individual fields broke.
-  Inspect both exports with the [parser checker](parser_check.md).
+- A parser fault in the candidate blocks sign-off, even if the baseline
+  already failed. Under `parser`, `change_counts` counts row and field
+  checks by status. `first_changes` gives the first affected source
+  line and field for each observed status. A failure at a previously
+  passing position sets `regression` to true. An unchanged fault is
+  persistent. A corrected candidate can pass.
+- Equal totals can conceal a new fault. For example, fixing `src` on
+  line 1 while breaking it on line 3 leaves the same matched row count.
+  This reports one recovery and one regression. If a row disappears or
+  is duplicated, a fault on a field in that row becomes unassessed.
+  Check [all parser changes](parser_check.md#compare-parser-revisions)
+  for the full list. A false regression flag alone cannot clear a
+  failing candidate.
 - A new missed positive or an increase in benign alerts for **any one
   entity** blocks the candidate even within the absolute limits. Read
   `new_misses`, `noisier_entities`, the totals and `false_alerts_by_role`.

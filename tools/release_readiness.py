@@ -51,27 +51,21 @@ def _plan(pack: Path, seed: int, now: int, days: int, required: list[str]) -> di
 
 def _parser(pack: Path, before: Path, after: Path) -> dict[str, Any]:
     """Measure both revisions against the plan, never accept a saved verdict."""
-    old = parser_check.check(pack, before)
-    new = parser_check.check(pack, after)
-    if (
-        old["parser"] != new["parser"]
-        or old["parser_revision"] == new["parser_revision"]
-        or old["telemetry_sha256"] != new["telemetry_sha256"]
-        or old["plan_sha256"] != new["plan_sha256"]
-    ):
-        raise ValueError("incompatible parser exports")
-    # When both revisions fail, aggregate counts cannot establish a relative change.
-    regression = None if old["verdict"] == new["verdict"] == "fail" else new["verdict"] == "fail"
+    comparison = parser_check.check(pack, after, baseline=before)
+    old, new = comparison["baseline"], comparison["candidate"]
+    changes = comparison["changes"]
     return dict(
-        name=new["parser"],
+        name=comparison["parser"],
         baseline_revision=old["parser_revision"],
         candidate_revision=new["parser_revision"],
-        telemetry_sha256=new["telemetry_sha256"],
+        telemetry_sha256=comparison["telemetry_sha256"],
         export_sha256=dict(baseline=old["export_sha256"], candidate=new["export_sha256"]),
         expected=new["expected"],
         baseline_matched=old["matched"],
         matched=new["matched"],
-        regression=regression,
+        regression=comparison["regression"],
+        change_counts={kind: len(rows) for kind, rows in changes.items()},
+        first_changes={kind: rows[0] for kind, rows in changes.items() if rows},
         verdict=new["verdict"],
         missing_rows=len(new["missing_lines"]),
         duplicate_rows=len(new["duplicate_lines"]),
@@ -108,13 +102,20 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     gaps: dict[str, str] = {}
     limits = dict(missed_positives=args.max_missed_positives, false_alerts=args.max_false_alerts)
     required = sorted(set(REQUIRED).union(args.require_check))
+    # Earlier callers pass a single Unix timestamp in the namespace.
+    observations: list[int] = (
+        [args.observed_at] if isinstance(args.observed_at, int) else args.observed_at or []
+    )
+    observed = min(observations, default=None)
     report: dict[str, Any] = dict(
         schema="replicant-readiness-1",
         scope="Offline FortiGate REP-001 only",
         seed=args.seed,
         as_of=now,
         max_days=args.max_days,
-        observed_at=args.observed_at,
+        observed_at=observed,
+        expires_at=None,
+        expires_first=[],
         limits=limits,
         required_checks=required,
         detection="not_run",
@@ -140,8 +141,12 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         gaps["plan"] = "check the plan pack, vendor, technique, preset and seed"
 
     # Synthetic event timestamps and file mtimes cannot date a parser or rule observation.
-    observed = args.observed_at
-    if not observed or not 0 < observed <= now or now - observed > args.max_days * 86400:
+    if (
+        observed is None
+        or observed <= 0
+        or max(observations) > now
+        or now - observed > args.max_days * 86400
+    ):
         gaps["freshness"] = "supply fresh exports and their oldest observation time"
     if not args.parser or "plan" in gaps or "plan" in failed or "freshness" in gaps:
         gaps["parser"] = "requires a current passing plan and two current parser exports"
@@ -151,8 +156,6 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
             report["parser"] = parser
             if parser["verdict"] == "fail":
                 failed.append("parser")
-            if parser["regression"] is None:
-                gaps["parser_regression"] = "both revisions failed, inspect individual lines"
         except INPUT_ERRORS:
             gaps["parser"] = "check complete exports, parser revisions and plan input digest"
 
@@ -174,6 +177,14 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
             gaps["rules"] = "check fixture seed, parsed rows, query windows and rule revisions"
 
     report["verdict"] = "blocked" if failed else "inconclusive" if gaps else "offline_pass"
+    if report["verdict"] == "offline_pass" and observed is not None:
+        # The last second of the selected age limit is still current.
+        times = {"plan": report["plan"]["ended"], "exports": observed}
+        earliest = min(times.values())
+        report["expires_at"] = earliest + args.max_days * 86400 + 1
+        report["expires_first"] = [
+            name for name, timestamp in times.items() if timestamp == earliest
+        ]
     return report
 
 
@@ -183,7 +194,12 @@ def main() -> int:
     cli.add_argument("--seed", type=int, default=1337)
     cli.add_argument("--parser", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
     cli.add_argument("--rules", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
-    cli.add_argument("--observed-at", type=int, help="oldest export observation in Unix seconds")
+    cli.add_argument(
+        "--observed-at",
+        type=int,
+        action="append",
+        help="Export observation in Unix seconds. Repeat for multiple times or supply the oldest.",
+    )
     cli.add_argument("--max-days", type=int, default=30)
     cli.add_argument("--max-missed-positives", type=int, default=0)
     cli.add_argument("--max-false-alerts", type=int, default=0)
