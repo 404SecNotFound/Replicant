@@ -58,6 +58,12 @@ Claims that have not been validated against a live vendor build or a real host a
   timestamps. A second marker can no longer hide an invalid receiver row.
   Review the parser digest change before refreshing earlier baselines.
 
+### Report rule compatibility across profiles
+
+- [Rule reports](tools/rule_report.md) combine field presence, typed
+  comparisons, grouping and action filters on a shared synthetic plan.
+  Markdown and JSON include suggested changes and optional gaps.
+
 ### Review offline REP-001 release readiness
 
 - [Release readiness](tools/release_readiness.md) rechecks the plan and

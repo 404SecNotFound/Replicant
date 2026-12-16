@@ -391,6 +391,10 @@ See the [offline validation contract and evidence reference](docs/offline-detect
 
 ## Workflows for detection engineers
 
+[Prepare a rule compatibility report](tools/rule_report.md) in Markdown or
+JSON. Compare required grouping keys and action filters across profiles,
+with the first failing line and a next step for each field.
+
 For a review meeting, [create a printable validation brief and analyst report](tools/validation_report.md).
 The reports separate current runs, stale evidence, synthetic rule results and paired lab observations.
 
