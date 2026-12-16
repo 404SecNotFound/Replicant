@@ -71,6 +71,13 @@ Claims that have not been validated against a live vendor build or a real host a
   now reports which whole-second timeouts preserve planned groups and
   when tuple reuse makes recovery impossible. Session ID gaps stay open.
 
+### Keep newer stale evidence visible
+
+- The [ATT&CK backlog](tools/attack_gaps.md) and
+  [refresh planner](tools/coverage_snapshot.md#plan-a-targeted-refresh)
+  now use the latest matching completion. A newer stale run blocks reuse
+  of an older pass. Ties favor verified failures, then stale evidence.
+
 ### Check native CEF fields by record family
 
 - The [regression suite](tools/regression.md#check-fields-on-a-mixed-stream)

@@ -26,12 +26,10 @@ from typing import Any, Literal
 import yaml
 
 from replicant.config.settings import VENDORS, Settings
-from replicant.core.models import RunManifest, load_catalog
+from replicant.core.models import load_catalog
 from replicant.core.orchestrator import Orchestrator
-from replicant.evidence.replay import read_recipe
 from replicant.resources import TECHNIQUE_CATALOG
-from tools.coverage_snapshot import RUN, snapshot
-from tools.evidence_json import load_evidence
+from tools.coverage_snapshot import RUN, latest_run, snapshot
 from tools.regression import Case, Suite
 
 ACTIONS = {
@@ -46,11 +44,9 @@ ACTIONS = {
 def _measurement(runs: list[dict[str, Any]], key: str) -> dict[str, Any]:
     if not runs:
         return dict(status="not_run")
-    current = [r for r in runs if not r["stale"]]
-    if not current:
-        return dict(status="stale", run=runs[0]["run"], reasons=runs[0]["stale"])
-    # Within one second the recorded order is unknown. Keep the failure visible.
-    row = max(current, key=lambda r: (r["ended"], r[key] != "pass", r["run"]))
+    row = latest_run(runs, key)
+    if row["stale"]:
+        return dict(status="stale", run=row["run"], ended=row["ended"], reasons=row["stale"])
     return dict(status=row[key], run=row["run"], ended=row["ended"])
 
 
@@ -64,27 +60,13 @@ def _priority(plan: str, receipt: str) -> str:
     return "current" if receipt == "pass" else "missing_receipt"
 
 
-def _matches(pack: Path, settings: Settings, args: argparse.Namespace) -> bool:
-    recipe = read_recipe(pack / "replay.json")
-    manifest = RunManifest.model_validate(load_evidence((pack / "manifest.json").read_bytes()))
-    return (
-        recipe.intensity == args.intensity
-        and recipe.seed == args.seed
-        and recipe.controls == "both"
-        and recipe.duration is None
-        and not recipe.param_overrides
-        and recipe.anchor_epoch == settings.anchor_epoch
-        and manifest.transport in ("none", args.transport)
-    )
-
-
 def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
     focus = set(args.focus)
     if args.seed < 0 or any(
         not re.fullmatch(r"T(?:A[0-9]{4}|[0-9]{4}(?:\.[0-9]{3})?)", key) for key in focus
     ):
         raise ValueError("invalid preset or ATT&CK identifier")
-    data = snapshot(args.directory, args.vendor, now, args.max_days)
+    data = snapshot(args.directory, args.vendor, now, args.max_days, details=True)
     catalog = load_catalog(TECHNIQUE_CATALOG)
     settings = Settings(vendor=args.vendor)
     profile = Orchestrator(catalog, settings).profile
@@ -92,7 +74,13 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     outside = []
     for row in data["runs"]:
-        if row["technique"] not in ids or not _matches(args.directory / row["run"], settings, args):
+        if (
+            row["technique"] not in ids
+            or row["seed"] != args.seed
+            or row["intensity"] != args.intensity
+            or row["transport"] not in ("none", args.transport)
+            or row["reason"] == "nonstandard validation settings"
+        ):
             outside.append(row["run"])
             continue
         grouped[row["technique"]].append(row)

@@ -23,9 +23,10 @@ Each entry scores the plan and local receipt independently. An ingest
 pack measures both. A newer plan alone cannot clear a failed receipt.
 The latest matching completion wins per check. A newer stale observation
 blocks reuse of an older pass. For a timestamp tie, verified failure takes
-precedence, then stale evidence, then a pass. This is more conservative
-than [planning the next missing check](attack_gaps.md), which selects
-the latest current observation when one is available.
+precedence, then stale evidence, then a pass. The
+[ATT&CK backlog](attack_gaps.md) follows the same rule per check.
+The [refresh planner](coverage_snapshot.md#plan-a-targeted-refresh)
+applies it separately to each validation tier and transport.
 
 | Entry status | What to inspect |
 | --- | --- |

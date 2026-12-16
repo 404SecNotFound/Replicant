@@ -25,7 +25,7 @@ from typing import Any
 from replicant.config.settings import VENDORS
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
-from tools.coverage_snapshot import inventory
+from tools.coverage_snapshot import inventory, latest_run
 
 
 def _failed(row: dict[str, Any]) -> bool:
@@ -55,7 +55,8 @@ def plan(root: Path, vendor: str, now: int, days: int) -> dict[str, Any]:
     for row in rows:
         if row["reason"]:
             report["review"].append(dict(run=row["run"], reason=row["reason"], stale=row["stale"]))
-            continue
+            if row["reason"] == "nonstandard validation settings":
+                continue
         key = row["technique"], row["intensity"], row["seed"], row["tier"], row["transport"]
         groups[key].append(row)
     for (technique, intensity, seed, tier, transport), runs in sorted(groups.items()):
@@ -72,10 +73,12 @@ def plan(root: Path, vendor: str, now: int, days: int) -> dict[str, Any]:
             transport=transport,
             history=history,
         )
-        current = [r for r in runs if not r["stale"]]
-        if current:
-            # Timestamps have second precision. A tied pass cannot hide a failure.
-            latest = max(current, key=lambda r: (r["ended"], _failed(r), r["run"]))
+        dimensions = ("generated", "received") if tier == "ingest" else ("generated",)
+        latest = latest_run(runs, *dimensions)
+        if latest["reason"]:
+            # Only manual review is safe if the latest request cannot be verified.
+            continue
+        if not latest["stale"]:
             item.update({k: latest[k] for k in ("run", "ended", "generated", "received")})
             report["investigate" if _failed(latest) else "current"].append(item)
         else:

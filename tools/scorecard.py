@@ -26,7 +26,7 @@ from replicant.config.settings import VENDORS
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools.attack_gaps import ACTIONS, _priority
-from tools.coverage_snapshot import snapshot
+from tools.coverage_snapshot import latest_run, snapshot
 
 DAY = 86400
 
@@ -36,12 +36,7 @@ def latest(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
     if not rows:
         return dict(status="not_run")
 
-    # At equal completion times prefer a verified failure, then stale evidence, then a pass.
-    def rank(row: dict[str, Any]) -> tuple[int, int, str]:
-        priority = 1 if row["stale"] else (0 if row[key] == "pass" else 2)
-        return row["ended"], priority, row["run"]
-
-    row = max(rows, key=rank)
+    row = latest_run(rows, key)
     result = dict(run=row["run"], ended=row["ended"], status=row[key])
     if row["stale"]:
         result.update(status="stale", reasons=row["stale"])

@@ -16,6 +16,7 @@
 import json
 import sys
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -113,7 +114,11 @@ def test_refresh_preserves_loopback_transport_and_shows_drift(tmp_path, monkeypa
 
 
 def test_replacement_keeps_stale_history_without_repeating_work(tmp_path, monkeypatch, capsys):
-    stale = generate(tmp_path)
+    # Make the replacement strictly newer even on fast filesystems.
+    with monkeypatch.context() as clock:
+        previous = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        clock.setattr("replicant.core.orchestrator.now_dubai_iso", lambda: previous)
+        stale = generate(tmp_path)
     (stale / "telemetry.cef").write_text("private-value")
     current = generate(tmp_path)
     code, data = run(tmp_path, monkeypatch, capsys, int(time.time()))

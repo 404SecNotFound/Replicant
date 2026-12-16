@@ -44,6 +44,19 @@ from tools.evidence_json import load_evidence
 RUN = re.compile(r"RUN-\d{8}T\d{6}Z-[a-f0-9]{6}")
 
 
+def latest_run(rows: list[dict[str, Any]], *dimensions: str) -> dict[str, Any]:
+    """Choose by completion second, then verified failure, drift and finally pass."""
+
+    def rank(row: dict[str, Any]) -> tuple[int, int, str]:
+        if row["stale"]:
+            priority = 1
+        else:
+            priority = 2 if any(row[key] != "pass" for key in dimensions) else 0
+        return row["ended"], priority, row["run"]
+
+    return max(rows, key=rank)
+
+
 def joins(plan: ComposedPlan) -> dict[str, bool]:
     """Test the two address joins independently, including stage ordering."""
     vpn, chain, shares = plan.stages
