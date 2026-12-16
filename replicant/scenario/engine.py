@@ -961,8 +961,10 @@ class ScenarioEngine:
         # used to be sixteen fixed pairs whatever the preset, so at medium and
         # high every "benign" pair was itself a 63 to 250 port scan and the
         # per-pair rule it exists to test separated nothing.
+        # A scenario pins the positive source. Routine pairs still need
+        # the other workstations in the original synthetic pool.
         pairs = _control_pairs(
-            [host for host in entities.internal_hosts if host != src],
+            [host for host in entities.internal_wide if host != src],
             [host for host in entities.internal_targets if host != dst],
             _benign_sources_needed(unique_ports, unique_ports * gap_s, BENIGN_PORTS_PER_MIN),
         )
@@ -1238,7 +1240,7 @@ class ScenarioEngine:
             )
 
         foil_start = len(events)
-        control_hosts = [host for host in entities.internal_hosts if host != src]
+        control_hosts = [host for host in entities.internal_wide if host != src]
         if control_hosts:
             control_src = str(rng.choice(control_hosts))
             # The current negative window is byte-for-byte equivalent in its numeric
@@ -1263,6 +1265,12 @@ class ScenarioEngine:
                 history_window(history_index, per_session_out, control_src, "negative")
         self._mark_negative(events, foil_start)
         events.sort(key=lambda event: event.eventtime)
+        if not control_hosts:
+            return (
+                events,
+                "No second workstation available for the bulk transfer control.",
+                truncated,
+            )
         note = (
             "Three prior per-host windows establish a low-volume positive baseline and a "
             "matched high-volume control baseline. Current-window session count, bytes, port, "

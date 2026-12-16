@@ -76,3 +76,36 @@ exercises Replicant's renderer and parser together. The VPN handoff checks an
 address shared by multiple sessions. It cannot identify a particular login
 or prove user continuity. These checks measure parser fidelity on synthetic
 data. Receipt, alert correlation and false positives remain unmeasured.
+
+## Check SCEN-004 staging and egress
+
+Use the same procedure with `--scenario SCEN-004` on both commands.
+Omitting the option still selects SCEN-005. The SCEN-004 fixture uses
+REP-054 medium and REP-005 high with both controls. Give the parser
+only the generated CEF and preserve one-based source line numbers.
+
+```sh
+python -m tools.scenario_check --scenario SCEN-004 --vendor checkpoint --seed 1337 --prepare out/staging
+python -m tools.scenario_check --scenario SCEN-004 --vendor checkpoint --seed 1337 --export /private/staging.json
+```
+
+Add `out_bytes`, the integer value of CEF `out`, to the normalized fields
+above for SCEN-004 only. The records also carry `eventtime`, `src`, `dst`
+and `dpt`. Leave the two absent authentication fields out or use null.
+The same completeness, hash, privacy and exit rules apply. The offline
+workflow retains local results under `out/staging/`.
+
+| Check | Rows at seed 1337 | What to inspect |
+| --- | ---: | --- |
+| `staging_to_egress` | 292 | All 52 SMB flows land at the workstation that later originates 240 outbound records. |
+| `backup` | 33 | The other SMB flows land at a separate backup destination. |
+| `routine_egress` | 240 | A different workstation has a history of bulk transfers. |
+
+Both fan-ins must finish before the first egress record. Each outbound
+host has three history windows of 60 records and one current window
+of 60. The current times, destination, port and byte counts match
+across hosts. The staging host has a lower historical total. The
+checker first verifies the reference, then compares every source line
+to the normalized output. It can catch an incorrect address on both
+sides of the join. It does not infer asset roles, establish file
+provenance or measure a correlation rule.

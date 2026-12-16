@@ -274,3 +274,14 @@ because the user who logs in is among the users the REP-007 stage sprayed. The o
 chains report an empty list. The join is username overlap in the emitted events and claims
 nothing about how a credential was obtained. `tests/test_scenario_advisory.py` guards it,
 including a case that removes the join and expects it reported absent.
+
+Implementation note (2026-12-16). Pinning a workstation previously removed
+all alternative sources for the REP-002 and REP-005 controls. Those stages
+now take their positive source from the pinned pool and choose distinct
+benign sources from `internal_wide`. SCEN-001 and SCEN-004 regain REP-005's
+routine history and transfer. SCEN-002 regains REP-002's routine pairs.
+The advisory still describes the positive stream. The
+[SCEN-004 checker](../tools/scenario_check.md#check-scen-004-staging-and-egress)
+verifies the ordered staging transition and both benign workloads after
+parsing. See the [scenario manifest notes](run-manifest.md#scenario-advisory-relationship)
+when interpreting older runs.

@@ -236,9 +236,17 @@ the cross-stage correlation key, and flags uncovered tactics. An emission error
 retains its finalized error manifest without an advisory. The advisory is context
 only; you author the detection design.
 
+[Check SCEN-004 after parsing](tools/scenario_check.md#check-scen-004-staging-and-egress)
+to verify that the staging destination becomes the egress source. The
+checker also verifies the backup and routine transfer controls.
+
 From a checkout, [check SCEN-005 after parsing](tools/scenario_check.md)
 to locate field loss across the VPN assignment, login path and file-share
 flows. The offline fixture mixes both streams and leaves alerts unmeasured.
+
+For paired comparisons, regenerate older SCEN-001, SCEN-002 and SCEN-004
+fixtures. Pinning used to suppress the benign REP-002 or REP-005 stream
+even when another stage supplied benign rows.
 
 A scenario run is the attack chain alone by default, which is what every scenario
 run emitted before 2026-10-07. `--controls both` composes the benign foil of each
