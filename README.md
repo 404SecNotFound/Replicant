@@ -386,6 +386,8 @@ distinguishes resets and blocks in REP-022. Check Point combines them.
 vendor and preset. The report separates local failures, stale measurements
 and untested entries. [Export a regression suite](tools/attack_gaps.md#export-the-next-checks)
 for missing plans or TCP receipts, optionally limited to selected IDs.
+A newer stale result blocks an older pass. Inspect its reasons in the
+[refresh plan](tools/coverage_snapshot.md#plan-a-targeted-refresh).
 
 ## Offline detection validation
 

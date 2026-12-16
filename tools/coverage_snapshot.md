@@ -125,15 +125,19 @@ evidence was found or the inventory could not be built.
 | List | Next step |
 |---|---|
 | `refresh` | Inspect `history` for the run IDs, age, version, plan, changed component names and artifact names behind each recommendation. Review the `argv` array before repeating the validation. |
-| `investigate` | The latest current measurement failed. Inspect its report and individual checks before repeating anything. |
+| `investigate` | The latest measurement has a verified failure. Inspect its report and individual checks before repeating anything. |
 | `current` | A current pass already covers this request. Its stale predecessors stay in `history`. |
 | `review` | Resolve future timestamps, legacy recipes, changes to the manifest or result, and custom settings manually. The CLI may be unable to reproduce that request. |
 | `invalid` | Inspect the original pack by ID. The planner cannot reliably assign these packs to a request or even a vendor. |
 
 Within the selected vendor, a request groups one technique, intensity,
-seed, tier and transport. TCP, UDP and plan checks are separate. A
-current measurement takes precedence over stale history. When current
-results share the latest completion second, a failure takes precedence.
+seed, tier and transport. TCP, UDP and plan checks are separate.
+Select the latest completion even if it became stale. Within one second
+a verified failure takes precedence, then stale evidence, then a pass.
+A strictly newer pass can clear a refresh suggestion. An uncertain
+request identity or a future clock requires manual review. Custom
+settings stay separate from standard requests.
+
 This inventory cannot identify techniques that were never run or recover
 extra assertions from a regression suite. Rerun the original suite when
 you need those assertions.

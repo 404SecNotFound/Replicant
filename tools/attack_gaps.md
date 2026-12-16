@@ -37,10 +37,13 @@ replicant validate REP-054 --tier ingest --transport tcp --vendor fortigate --in
 The tool uses [Coverage replay and age checks](coverage_snapshot.md).
 It includes default-anchor, full-preset runs with both controls and no
 parameter overrides. A matching ingestion run measures both plan and
-local receipt. A plan alone cannot clear a failed receipt. The newest
-current measurement for each dimension wins, with failures first on a
-timestamp tie. Without current evidence, the latest stale record explains
-the gap. Other vendors are excluded. `outside_scope` identifies local
+local receipt. A plan alone cannot clear a failed or stale receipt.
+Use the newest completion for each dimension, including a run that
+became stale. At the same second a verified failure wins, then stale
+evidence, then a pass. For example, if a fresh TCP receipt follows
+a pass but its capture changes on disk, investigate the stale receipt
+before planning another check. It stays out of the missing-check suite.
+Other vendors are excluded. `outside_scope` identifies local
 runs for other presets, transports or custom requests.
 
 `totals` counts distinct catalog entries. `tactics` counts memberships, so

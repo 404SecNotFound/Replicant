@@ -16,6 +16,7 @@
 import json
 import sys
 import time
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -136,7 +137,11 @@ def test_custom_requests_and_different_profiles_do_not_cover_a_preset(
 
 
 def test_age_recovery_and_invalid_pack(tmp_path, monkeypatch, capsys):
-    old = generate(tmp_path)
+    # Make the replacement strictly newer even on fast filesystems.
+    with monkeypatch.context() as clock:
+        previous = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        clock.setattr("replicant.core.orchestrator.now_dubai_iso", lambda: previous)
+        old = generate(tmp_path)
     now = int(time.time())
     # Manifest completion uses the real UTC clock. Keep the simulated date
     # confined to expiry so later packs cannot appear to be from the future.
