@@ -34,7 +34,7 @@ from replicant.profiles.base import VendorProfile
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.sources.file import parse_cef_line
 from replicant.validation.verdict import ValidationResult, Verdict
-from tools import dns_review
+from tools import dns_review, session_review
 from tools.evidence_json import load_evidence
 
 # Each reference currently covers one logical family. Compare only its documented pivots.
@@ -47,6 +47,7 @@ FIELDS = {
 }
 _LOGICAL = {
     "eventtime": "rt",
+    "session_id": "externalId",
     "out_bytes": "out",
     **{k: f"FTNTFGT{k}" for k in ("reason", "tunnelip", "srccountry", "qname", "rcode")},
 }
@@ -88,7 +89,11 @@ def _normalize(name: str, value: str | None, vendor: str) -> int | str | None:
         return None
     if name == "proto" and vendor == "paloalto":
         return {"tcp": 6, "udp": 17}.get(value, value)
-    if name in {"eventtime", "dpt", "out_bytes", "proto"} and value.isascii() and value.isdigit():
+    if (
+        name in {"eventtime", "spt", "dpt", "out_bytes", "proto"}
+        and value.isascii()
+        and value.isdigit()
+    ):
         number = int(value)
         if name == "eventtime" and vendor == "checkpoint":
             # Synthetic plans have whole seconds. Never round away unexpected milliseconds.
@@ -101,22 +106,34 @@ def _local(
     lines: Iterable[str],
     profile: VendorProfile,
     vendor: str,
-    sample: EventRecord,
+    events: list[EventRecord],
     keys: tuple[str, ...],
 ) -> list[Row]:
-    native = {
-        field: profile.detection_field_name(
-            _LOGICAL.get(field, field), log_type=sample.log_type, subtype=sample.subtype
-        )
-        for field in keys
-    }
+    mappings: dict[tuple[str, str], dict[str, str | None]] = {}
     rows = []
     for number, line in enumerate(lines, 1):
+        event = events[number - 1]
+        family = (event.log_type, event.subtype)
+        if family not in mappings:
+            # spt is a standard CEF tuple field outside the catalog signal vocabulary.
+            mappings[family] = {
+                field: (
+                    "spt"
+                    if field == "spt"
+                    else profile.detection_field_name(
+                        _LOGICAL.get(field, field), log_type=event.log_type, subtype=event.subtype
+                    )
+                )
+                for field in keys
+            }
+        native = mappings[family]
         record = parse_cef_line(line)
         fields = {}
         for field, key in native.items():
             value = record.get(key) if key else None
             if key == "cs4" and record.get("cs4Label") != "Source Region":
+                value = None
+            if key == "cn1" and record.get("cn1Label") != "SessionID":
                 value = None
             fields[field] = _normalize(field, value, vendor)
         rows.append(Row(line=number, fields=fields))
@@ -162,7 +179,7 @@ def _full_input(
             verified_lines(),
             orchestrator.profile,
             orchestrator.settings.vendor,
-            events[0],
+            events,
             local_keys,
         )
     return full.hexdigest(), rows
@@ -176,9 +193,13 @@ def _compare(
     rows: list[Row],
     keys: tuple[str, ...],
     faults: Faults | None = None,
+    *,
+    sessions: bool = False,
 ) -> dict[str, Any]:
     by_line: dict[int, list[Row]] = defaultdict(list)
     known = set(keys)
+    if sessions:
+        known.add("session_id")
     for row in rows:
         if row.line > len(events) or row.fields.keys() - known:
             raise Inconclusive("unknown source line or field in parser export")
@@ -264,9 +285,19 @@ def check(
     *,
     baseline: Path | None = None,
     dns: dns_review.Options | None = None,
+    sessions: bool = False,
 ) -> dict[str, Any]:
     """Use the original typed plan as the oracle and hash the exact parser input."""
     recipe = read_recipe(pack / "replay.json")
+    if sessions and (
+        dns is not None
+        or baseline is not None
+        or recipe.technique_id not in {"REP-005", "REP-014", "REP-017"}
+        or recipe.controls != "both"
+        or recipe.duration is not None
+        or recipe.param_overrides
+    ):
+        raise Inconclusive("session review needs one complete REP-005, REP-014 or REP-017 preset")
     if dns is not None:
         if (
             baseline is not None
@@ -279,7 +310,7 @@ def check(
             dns.validate(recipe.technique_id)
         except ValueError:
             raise Inconclusive("check DNS technique and threshold options") from None
-    keys = FIELDS.get(recipe.technique_id)
+    keys = (*_NETWORK, "spt") if sessions else FIELDS.get(recipe.technique_id)
     if keys is None:
         raise Inconclusive("unsupported technique")
     if recipe.schema_version != "1.1" or recipe.event_count <= 0:
@@ -343,10 +374,16 @@ def check(
     if plan_digest(sample.events) != expected_digest:
         raise Inconclusive("plan sample disagrees with replay")
 
+    local_keys = (*keys, "session_id") if sessions else keys
     orchestrator = Orchestrator(catalog, settings)
     if full_cef is not None:
         digest, rows = _full_input(
-            full_cef, orchestrator, events, indices, sample_digest, keys if export is None else None
+            full_cef,
+            orchestrator,
+            events,
+            indices,
+            sample_digest,
+            local_keys if export is None else None,
         )
     else:
         digest = sample_digest
@@ -354,7 +391,7 @@ def check(
         if len(lines) != len(events):
             raise Inconclusive("requires complete CEF input")
         if export is None:
-            rows = _local(lines, orchestrator.profile, recipe.vendor, events[0], keys)
+            rows = _local(lines, orchestrator.profile, recipe.vendor, events, local_keys)
 
     report: dict[str, Any] = dict(
         source="local" if export is None else "export",
@@ -377,7 +414,16 @@ def check(
     if baseline is None:
         if export is not None:
             report.update(parser_revision=candidate.parser_revision, export_sha256=digest_after)
-        report.update(_compare(events, rows, keys))
+        report.update(_compare(events, rows, keys, sessions=sessions))
+        if sessions:
+            report.update(
+                network_verdict=report["verdict"],
+                native_session_id="not_established",
+                delivery="not_run",
+            )
+            if report["network_verdict"] == "pass":
+                report["session_review"] = session_review.evaluate(events, rows)
+                report["verdict"] = report["session_review"]["verdict"]
         if dns is not None:
             report["parser_verdict"] = report["verdict"]
             if report["parser_verdict"] == "pass":
@@ -421,6 +467,11 @@ def main() -> int:
         "--full-cef", type=Path, help="complete file-only render, required for a sampled plan"
     )
     cli.add_argument(
+        "--session-review",
+        action="store_true",
+        help="Check session membership on REP-005, REP-014 or REP-017",
+    )
+    cli.add_argument(
         "--dns-review",
         action="store_true",
         help="Check draft DNS conditions on a passing REP-016 or REP-020 parse",
@@ -439,7 +490,14 @@ def main() -> int:
             dns = dns_review.Options(args.min_nx_ratio, args.history_seconds)
         elif args.min_nx_ratio is not None or args.history_seconds is not None:
             raise Inconclusive("threshold options require --dns-review")
-        report = check(args.pack, export, args.full_cef, baseline=baseline, dns=dns)
+        report = check(
+            args.pack,
+            export,
+            args.full_cef,
+            baseline=baseline,
+            dns=dns,
+            sessions=args.session_review,
+        )
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid or unreadable evidence"
         report = dict(verdict="inconclusive", reason=reason, detection="not_run")
