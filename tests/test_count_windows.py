@@ -15,6 +15,7 @@
 
 import json
 import sys
+from argparse import Namespace
 from pathlib import Path
 
 import pytest
@@ -241,3 +242,25 @@ def test_one_invalid_profile_prevents_common_range(monkeypatch, capsys):
 )
 def test_no_silently_overwritten_values(monkeypatch, capsys, flags):
     assert run(monkeypatch, capsys, "REP-003", *flags, code=2)["verdict"] == "inconclusive"
+
+
+def test_previous_replay_namespace_matches_cli(monkeypatch, capsys):
+    from tools.count_windows import review
+
+    args = Namespace(
+        technique="REP-003",
+        intensity="low",
+        seed=1337,
+        vendor=None,
+        window_seconds=60,
+        threshold=None,
+    )
+    expected = run(monkeypatch, capsys, "REP-003")
+    assert dict(review(args), delivery="not_run", detection="not_run") == expected
+    args.seed = 0
+    args.threshold = 53
+    result = review(args)
+    assert result["seed"] == 0 and result["threshold"] == 53 and result["verdict"] == "blocked"
+    args.threshold = 0
+    with pytest.raises(ValueError):
+        review(args)

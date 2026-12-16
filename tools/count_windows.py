@@ -19,7 +19,7 @@ import argparse
 import json
 from collections import Counter, defaultdict
 from itertools import product
-from typing import Any
+from typing import Any, TypeVar
 
 from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import EventRecord, RunRequest, load_catalog
@@ -190,13 +190,23 @@ def _window(seconds: int, rows: list[dict[str, Any]]) -> dict[str, Any]:
     return result
 
 
+_T = TypeVar("_T", str, int)
+
+
+def _values(value: _T | list[_T] | None, default: _T) -> list[_T]:
+    """Accept scalar selections from earlier replay scripts and repeatable CLI options."""
+    if value is None:
+        return [default]
+    return value if isinstance(value, list) else [value]
+
+
 def review(args: argparse.Namespace) -> dict[str, Any]:
     axis, default = _CASES[args.technique]
-    seeds = args.seed or [1337]
-    levels = args.intensity or ["low"]
-    windows = args.window_seconds or [60]
+    seeds = _values(args.seed, 1337)
+    levels = _values(args.intensity, "low")
+    windows = _values(args.window_seconds, 60)
     vendors = args.vendor or VENDORS
-    thresholds = args.threshold or [default]
+    thresholds = _values(args.threshold, default)
     if (
         min(seeds) < 0
         or len(thresholds) != 1
