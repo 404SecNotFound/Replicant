@@ -138,6 +138,33 @@ A strictly newer pass can clear a refresh suggestion. An uncertain
 request identity or a future clock requires manual review. Custom
 settings stay separate from standard requests.
 
+### Plan ahead of expiry
+
+Add `--warn-days` to get a deadline for each latest verified measurement
+and a list of passing requests to repeat soon. For a seven-day warning
+on evidence with a 30-day age limit, run the following command.
+
+```sh
+python -m tools.refresh_plan manifests/evidence --vendor fortigate \
+  --max-days 30 --warn-days 7
+```
+
+- `expires_at` is the first stale Unix second, one second after the full
+  age limit. `next_expiry` is the earliest of those deadlines, including
+  verified failures. It is null when none apply.
+- `expiring` lists passes due within the warning period, earliest first.
+  A deadline exactly seven days away qualifies here. Each entry retains
+  the measured result and a suggested `argv`. Inspect the command and add
+  the intended evidence directory before running it. A new report alone
+  cannot extend a deadline.
+- An expiring pass leaves `current` and triggers exit 1. At expiry its
+  request moves to `refresh`. Failures stay in `investigate` until stale
+  or replaced. They never receive an early renewal command. A fresh plan
+  cannot clear a warning on a TCP or UDP receipt.
+- Use `--warn-days 0` to see deadlines without early warnings. A negative
+  period exits 2. Supplying a warning period selects `replicant-refresh-2`.
+  Omit the option to keep the original `replicant-refresh-1` format.
+
 This inventory cannot identify techniques that were never run or recover
 extra assertions from a regression suite. Rerun the original suite when
 you need those assertions.

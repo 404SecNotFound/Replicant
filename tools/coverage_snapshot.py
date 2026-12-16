@@ -41,7 +41,13 @@ from replicant.validation.sources import file as parser
 from replicant.validation.verdict import ValidationResult
 from tools.evidence_json import load_evidence
 
+DAY = 86400
 RUN = re.compile(r"RUN-\d{8}T\d{6}Z-[a-f0-9]{6}")
+
+
+def expires_at(ended: int, days: int) -> int:
+    """First stale Unix second, after the inclusive final second of the age limit."""
+    return ended + days * DAY + 1
 
 
 def latest_run(rows: list[dict[str, Any]], *dimensions: str) -> dict[str, Any]:
@@ -193,7 +199,7 @@ def _run(
     reasons: list[str] = []
     artifacts: list[str] = []
     components: list[str] = []
-    if ended > now or now - ended > days * 86400:
+    if ended > now or now >= expires_at(ended, days):
         reasons.append("age")
     if recipe.schema_version != "1.1":
         reasons.append("unverifiable recipe")
@@ -216,7 +222,7 @@ def _run(
             reasons == ["age"]
             and recheck_since is not None
             and ended <= now
-            and ended + days * 86400 + 1 >= recheck_since
+            and expires_at(ended, days) >= recheck_since
         ):
             started = datetime.fromisoformat(manifest.started_at)
             if started.utcoffset() is None or started > date:
@@ -307,7 +313,7 @@ def pilot_status(
     ):
         return dict(stale, reason="baseline")
     ended = min(s["ended"] for s in sides)
-    if now - ended > days * 86400:
+    if now >= expires_at(ended, days):
         return dict(stale, reason="age")
     return dict(
         ended=ended,

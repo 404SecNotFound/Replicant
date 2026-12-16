@@ -397,6 +397,8 @@ and untested entries. [Export a regression suite](tools/attack_gaps.md#export-th
 for missing plans or TCP receipts, optionally limited to selected IDs.
 A newer stale result blocks an older pass. Inspect its reasons in the
 [refresh plan](tools/coverage_snapshot.md#plan-a-targeted-refresh).
+[Set a warning period](tools/coverage_snapshot.md#plan-ahead-of-expiry)
+to see which passing checks to repeat before they expire.
 
 ## Offline detection validation
 

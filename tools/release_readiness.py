@@ -145,7 +145,7 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         observed is None
         or observed <= 0
         or max(observations) > now
-        or now - observed > args.max_days * 86400
+        or now >= coverage_snapshot.expires_at(observed, args.max_days)
     ):
         gaps["freshness"] = "supply fresh exports and their oldest observation time"
     if not args.parser or "plan" in gaps or "plan" in failed or "freshness" in gaps:
@@ -181,7 +181,7 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         # The last second of the selected age limit is still current.
         times = {"plan": report["plan"]["ended"], "exports": observed}
         earliest = min(times.values())
-        report["expires_at"] = earliest + args.max_days * 86400 + 1
+        report["expires_at"] = coverage_snapshot.expires_at(earliest, args.max_days)
         report["expires_first"] = [
             name for name, timestamp in times.items() if timestamp == earliest
         ]

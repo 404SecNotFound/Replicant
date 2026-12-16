@@ -27,6 +27,8 @@ precedence, then stale evidence, then a pass. The
 [ATT&CK backlog](attack_gaps.md) follows the same rule per check.
 The [refresh planner](coverage_snapshot.md#plan-a-targeted-refresh)
 applies it separately to each validation tier and transport.
+Use the same `--max-days` and `--warn-days` there to
+[see the commands for expiring requests](coverage_snapshot.md#plan-ahead-of-expiry).
 
 | Entry status | What to inspect |
 | --- | --- |

@@ -50,11 +50,14 @@ def change(pack, **updates):
     path.write_text(json.dumps(recipe))
 
 
-def run(root, monkeypatch, capsys, now, days=30):
+def run(root, monkeypatch, capsys, now, days=30, warn=None):
     from tools import refresh_plan
 
     monkeypatch.setattr(time, "time", lambda: now)
-    monkeypatch.setattr(sys, "argv", ["refresh_plan", str(root), "--max-days", str(days)])
+    argv = ["refresh_plan", str(root), "--max-days", str(days)]
+    if warn is not None:
+        argv.extend(["--warn-days", str(warn)])
+    monkeypatch.setattr(sys, "argv", argv)
     capsys.readouterr()
     code = refresh_plan.main()
     io = capsys.readouterr()
@@ -171,3 +174,103 @@ def test_empty_invalid_and_unreadable_are_distinct(tmp_path, monkeypatch, capsys
     (pack / "replay.json").write_text('{"seed": 1, "seed": 2}')
     code, data = run(tmp_path, monkeypatch, capsys, now)
     assert code == 1 and data["invalid"] == [pack.name] and not data["refresh"]
+
+
+def capture_at(root, monkeypatch, second, **options):
+    with monkeypatch.context() as ctx:
+        ctx.setattr(
+            "replicant.core.orchestrator.now_dubai_iso",
+            lambda: datetime.fromtimestamp(second, UTC).isoformat(),
+        )
+        return generate(root, **options)
+
+
+def test_deadline_boundaries_match_the_scorecard(tmp_path, monkeypatch, capsys):
+    from tests.test_scorecard import check
+
+    end = 1800000000
+    pack = capture_at(tmp_path, monkeypatch, end, transport="tcp")
+    expiry = end + 2 * 86400 + 1
+    hashes = {p: file_digest(p) for p in pack.iterdir() if p.is_file()}
+    monkeypatch.setattr(Orchestrator, "validate", lambda *a, **kw: pytest.fail("ran advice"))
+    for age, warning, group in [
+        (86400, 1, "current"),
+        (86401, 1, "expiring"),
+        (172800, 1, "expiring"),
+        (172800, 0, "current"),
+        (172801, 1, "refresh"),
+    ]:
+        now = end + age
+        code, data = run(tmp_path, monkeypatch, capsys, now, days=2, warn=warning)
+        assert code == (0 if group == "current" else 1)
+        assert data["schema"] == "replicant-refresh-2" and data["warn_days"] == warning
+        score = check(
+            tmp_path,
+            monkeypatch,
+            capsys,
+            "--technique",
+            "REP-011",
+            "--max-days",
+            "2",
+            "--warn-days",
+            str(warning),
+            code=code,
+            now=now,
+        )
+        assert score["next_expiry"] == data["next_expiry"]
+        assert sum(len(data[k]) for k in ("current", "expiring", "refresh")) == 1
+        [item] = data[group]
+        if group == "refresh":
+            assert data["next_expiry"] is None and "expires_at" not in item
+            assert item["history"][0]["stale"] == ["age"]
+        else:
+            assert data["next_expiry"] == item["expires_at"] == expiry
+            assert item["run"] == pack.name and item["received"] == "pass"
+        if group == "current":
+            assert "argv" not in item
+        else:
+            assert item["argv"][-4:] == ["--tier", "ingest", "--transport", "tcp"]
+    assert hashes == {p: file_digest(p) for p in hashes}
+
+
+def test_only_latest_pass_of_each_kind_can_expire(tmp_path, monkeypatch, capsys):
+    now = 1800000000
+    capture_at(tmp_path, monkeypatch, now - 120, transport="tcp")
+    renewal = capture_at(tmp_path, monkeypatch, now, transport="tcp")
+    plan = capture_at(tmp_path, monkeypatch, now - 40)
+    udp = capture_at(tmp_path, monkeypatch, now - 20, transport="udp")
+    code, result = run(tmp_path, monkeypatch, capsys, now, days=2, warn=2)
+    assert code == 1 and not result["refresh"]
+    assert [i["run"] for i in result["current"]] == [renewal.name]
+    first, second = result["expiring"]
+    assert first["run"] == plan.name and first["argv"][-2:] == ["--tier", "plan"]
+    assert second["run"] == udp.name and second["argv"][-2:] == ["--transport", "udp"]
+    assert result["next_expiry"] == first["expires_at"] < second["expires_at"]
+
+
+def test_failures_and_uncertain_requests_do_not_get_renewal_commands(tmp_path, monkeypatch, capsys):
+    now = 1800000000
+    for drop in (True, False):
+        capture_at(tmp_path, monkeypatch, now - 30, transport="tcp", drop=drop)
+    capture_at(tmp_path, monkeypatch, now - 40)
+    stale = capture_at(tmp_path, monkeypatch, now - 20)
+    (stale / "telemetry.cef").write_text("private-value")
+    capture_at(tmp_path, monkeypatch, now + 1, seed=3)
+    capture_at(tmp_path, monkeypatch, now - 50, seed=4, param_overrides={"logins": 2})
+    code, result = run(tmp_path, monkeypatch, capsys, now, days=1, warn=2)
+    assert code == 1 and not result["current"] and not result["expiring"]
+    [failure] = result["investigate"]
+    assert failure["received"] == "fail_no_events" and "argv" not in failure
+    assert failure["expires_at"] == result["next_expiry"] == now - 30 + 86401
+    assert result["refresh"][0]["history"][0]["run"] == stale.name
+    assert len(result["review"]) == 2 and all("argv" not in i for i in result["review"])
+
+
+def test_deadlines_are_opt_in_and_negative_warning_is_invalid(tmp_path, monkeypatch, capsys):
+    now = 1800000000
+    capture_at(tmp_path, monkeypatch, now - 5)
+    code, data = run(tmp_path, monkeypatch, capsys, now)
+    assert code == 0 and data["schema"] == "replicant-refresh-1"
+    assert not {"expiring", "warn_days", "next_expiry"} & data.keys()
+    assert "expires_at" not in data["current"][0]
+    assert run(tmp_path, monkeypatch, capsys, now, warn=-1)[0] == 2

@@ -27,7 +27,7 @@ from replicant.config.settings import VENDORS
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools import specificity
-from tools.coverage_snapshot import snapshot
+from tools.coverage_snapshot import DAY, expires_at, snapshot
 
 LABELS = {
     "pass": "Passed",
@@ -59,7 +59,7 @@ def _benchmark(args: argparse.Namespace, now: int) -> dict[str, Any]:
     observed = args.observed_at
     if not observed or not 0 < observed <= now:
         return dict(status="inconclusive")
-    if now - observed > args.max_days * 86400:
+    if now >= expires_at(observed, args.max_days):
         return dict(status="stale")
     try:
         _, truth, expected = specificity._fixture(args.seed)
@@ -108,11 +108,6 @@ def _passed(row: dict[str, Any]) -> bool:
     return bool(row["generated"] == "pass" and (row["tier"] == "plan" or row["received"] == "pass"))
 
 
-def _expiry(ended: int, days: int) -> int:
-    # Coverage includes the final whole second of the age limit.
-    return ended + days * 86400 + 1
-
-
 def _deadlines(data: dict[str, Any], benchmark: dict[str, Any], warn_days: int) -> tuple[str, bool]:
     """Count every current observation once, even when it failed."""
     observations: dict[str, list[int]] = {"Plan only": [], "Ingest": []}
@@ -125,12 +120,12 @@ def _deadlines(data: dict[str, Any], benchmark: dict[str, Any], warn_days: int) 
     if "ended" in data["pilot"]:
         observations["Lab pair"] = [data["pilot"]["ended"]]
 
-    horizon = data["as_of"] + warn_days * 86400
+    horizon = data["as_of"] + warn_days * DAY
     rows = []
     due = False
     for label, times in observations.items():
         if times:
-            deadlines = [_expiry(t, data["max_days"]) for t in times]
+            deadlines = [expires_at(t, data["max_days"]) for t in times]
             n = sum(deadline <= horizon for deadline in deadlines)
             due = due or bool(n)
             rows.append([label, str(len(times)), str(n), _utc(min(deadlines))])
@@ -177,7 +172,7 @@ def _inventory(data: dict[str, Any]) -> str:
                     if item["tier"] == "plan"
                     else ("Stale" if stale else item["received"])
                 ),
-                "Already stale" if stale else _utc(_expiry(item["ended"], data["max_days"])),
+                "Already stale" if stale else _utc(expires_at(item["ended"], data["max_days"])),
                 action,
             ]
         )

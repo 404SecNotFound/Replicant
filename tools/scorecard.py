@@ -27,9 +27,7 @@ from replicant.config.settings import VENDORS
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools.attack_gaps import ACTIONS, _priority
-from tools.coverage_snapshot import latest_run, snapshot
-
-DAY = 86400
+from tools.coverage_snapshot import DAY, expires_at, latest_run, snapshot
 
 
 def latest(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
@@ -88,7 +86,7 @@ def _history(
                 stop = (
                     observations[index + 1]["ended"] if index + 1 < len(observations) else now + 1
                 )
-                expires = at + max_days * DAY + 1
+                expires = expires_at(at, max_days)
                 events = [(at, obs["status"])]
                 if obs["status"] == "pass" and warn_days:
                     warning = max(at, expires - warn_days * DAY)
@@ -162,7 +160,7 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
         if "ended" not in measurement or measurement.get("status") == "stale":
             return
         # Coverage includes the final whole second of the age limit.
-        expires = measurement["ended"] + args.max_days * DAY + 1
+        expires = expires_at(measurement["ended"], args.max_days)
         measurement.update(expires_at=expires, expiring=expires <= now + args.warn_days * DAY)
         deadlines.append(expires)
 
