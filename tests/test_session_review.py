@@ -191,3 +191,134 @@ def test_unrelated_or_incompatible_requests_are_rejected(tmp_path, fixture):
         parser_check.check(source, None, sessions=True, baseline=tmp_path / "before")
     with pytest.raises(parser_check.Inconclusive):
         parser_check.check(pack(tmp_path, technique="REP-011"), None, sessions=True)
+
+
+def compare(fixture, monkeypatch, capsys, update, code):
+    from copy import deepcopy
+
+    source, candidate = fixture
+    baseline = dict(deepcopy(candidate), parser_revision="v1")
+    update(baseline, candidate)
+    baseline["events"].reverse()
+    before, after = (source.parent / name for name in ("before", "after"))
+    before.write_text(json.dumps(baseline))
+    after.write_text(json.dumps(candidate))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["parser_check", str(source), "--session-review", "--compare", str(before), str(after)],
+    )
+    capsys.readouterr()
+    assert parser_check.main() == code
+    output = capsys.readouterr()
+    assert not output.err
+    assert all(x not in output.out for x in ("private-group", "CEF:", "10.20.", str(source)))
+    return json.loads(output.out)
+
+
+@pytest.mark.parametrize("case", ["renamed", "recovered", "persistent", "moved"])
+def test_compare_session_faults_by_pair(fixture, monkeypatch, capsys, case):
+    def change(old, new):
+        if case != "renamed":
+            old["events"][2]["fields"]["session_id"] = old["events"][1]["fields"]["session_id"]
+        if case in {"persistent", "moved"}:
+            index = 2 if case == "persistent" else 4
+            new["events"][index]["fields"]["session_id"] = new["events"][1]["fields"]["session_id"]
+        for row in new["events"]:
+            row["fields"]["session_id"] = int(
+                row["fields"]["session_id"].removeprefix("private-group-")
+            )
+
+    failed = case in {"persistent", "moved"}
+    data = compare(fixture, monkeypatch, capsys, change, int(failed))
+    assert data["delivery"] == data["detection"] == "not_run"
+    assert data["verdict"] == ("fail" if failed else "pass")
+    assert data["regression"] == (case == "moved")
+    assert not any(data["changes"].values())
+    assert data["candidate"]["session_review"]["observed_groups"] == 2
+    pairs = data["session_changes"]
+    if case == "moved":
+        assert pairs["split"]["newly_broken"]["first_lines"] == [1, 5]
+        assert pairs["split"]["persistent"] == dict(pairs=1, first_lines=[3, 5])
+        assert pairs["merge"]["recovered"]["first_lines"] == [2, 3]
+        assert pairs["merge"]["newly_broken"]["first_lines"] == [2, 5]
+    for kind in pairs.values():
+        assert (kind["newly_broken"]["pairs"] > 0) == (case == "moved")
+        assert (kind["recovered"]["pairs"] > 0) == (case in {"moved", "recovered"})
+        if case == "persistent":
+            assert kind["persistent"]["pairs"] > 0
+        if case == "renamed":
+            assert all(v == dict(pairs=0, first_lines=None) for v in kind.values())
+
+
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+@pytest.mark.parametrize(
+    "fault", ["missing_id", "mixed", "duplicate", "tuple", "digest", "revision", "parser"]
+)
+def test_unusable_comparison_cannot_claim_session_recovery(
+    fixture, monkeypatch, capsys, side, fault
+):
+    def change(old, new):
+        export = old if side == "baseline" else new
+        rows = export["events"]
+        fields = rows[0]["fields"]
+        if fault == "missing_id":
+            fields.pop("session_id")
+        elif fault == "mixed":
+            fields["session_id"] = 9
+        elif fault == "duplicate":
+            rows.append(rows[0])
+        elif fault == "tuple":
+            fields["spt"] += 1
+        elif fault == "digest":
+            export["telemetry_sha256"] = "0" * 64
+        elif fault == "revision":
+            new["parser_revision"] = old["parser_revision"]
+        else:
+            export["parser"] = "another"
+
+    invalid = fault in {"digest", "revision", "parser"}
+    data = compare(fixture, monkeypatch, capsys, change, 2 if invalid or side == "baseline" else 1)
+    assert data.get("session_changes") is None
+    if not invalid:
+        assert data["regression"] is (
+            True if side == "candidate" and fault in {"tuple", "duplicate"} else None
+        )
+
+
+def test_session_change_counts_match_exhaustive_pairs():
+    from random import Random
+    from types import SimpleNamespace
+
+    from tools import session_review
+
+    rng = Random(1337)
+    for _ in range(80):
+        labels = [tuple(rng.randrange(3) for _ in range(3)) for _ in range(19)]
+        events = [SimpleNamespace(session_id=p) for p, _, _ in labels]
+
+        def rows(index, labels=labels):
+            return [
+                parser_check.Row(line=i, fields={"session_id": item[index]})
+                for i, item in enumerate(labels, 1)
+            ]
+
+        actual = session_review.compare(events, rows(1), rows(2))
+        expected = {
+            kind: {key: [] for key in ("newly_broken", "recovered", "persistent")}
+            for kind in ("split", "merge")
+        }
+        for j, right in enumerate(labels):
+            for i, left in enumerate(labels[:j]):
+                same, old, new = (x == y for x, y in zip(left, right, strict=True))
+                if same == old == new:
+                    continue
+                change = (
+                    "persistent" if old == new else "recovered" if new == same else "newly_broken"
+                )
+                expected["split" if same else "merge"][change].append([i + 1, j + 1])
+        for kind, groups in expected.items():
+            for key, pairs in groups.items():
+                assert actual[kind][key] == dict(
+                    pairs=len(pairs), first_lines=pairs[0] if pairs else None
+                )

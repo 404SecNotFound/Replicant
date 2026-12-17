@@ -294,7 +294,7 @@ Supply `src` and `dst` as strings, and `spt`, `dpt`, `proto` and
 a nonblank string or an integer. Use one type throughout. Labels can be
 opaque and differ from the plan. Preserve missing values. Never copy
 identifiers from the answer key. Keep parser and revision names
-non-sensitive. This mode accepts one parser at a time.
+non-sensitive.
 
 - `network_verdict` and `matched` cover the tuple and whole-second
   event time on each original line. Missing or duplicate rows and
@@ -312,6 +312,30 @@ non-sensitive. This mode accepts one parser at a time.
 The usual exit codes apply to the overall verdict. A pass establishes
 grouping only within the supplied plan. Native identifier provenance,
 cross-run joins, live receipt and detection remain unverified.
+
+### Compare session membership across revisions
+
+Use two complete exports from distinct revisions of one parser on the
+same verified input. Labels can differ between revisions.
+
+```sh
+python -m tools.parser_check "$dir"/RUN-*/ --session-review --compare before.json after.json
+```
+
+Read each revision's `session_review` first. Then inspect `session_changes`
+for pairs of lines that belong together in the plan but were separated
+(`split`), or belong apart but were joined (`merge`). Each unordered pair
+counts once. Each category shows `newly_broken`, `recovered` and
+`persistent` pair counts and the first example by ending line, then
+starting line. A grouping change can affect many pairs. A new fault sets
+`regression` even when another pair recovers and totals stay flat.
+
+The candidate must pass for exit 0. Any candidate fault exits 1, including
+persistent faults. If a network or ID check prevents comparison,
+`session_changes` is null. A passing candidate with an unassessable
+baseline exits 2. In these cases `regression` is unknown (null) unless
+the line-level network comparison establishes a new fault. No session
+labels appear in the report.
 
 ## Check count thresholds
 

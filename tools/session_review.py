@@ -82,3 +82,62 @@ def evaluate(events: list[EventRecord], rows: list[Row]) -> dict[str, Any]:
     if repeated:
         result["continuity"] = "fail" if split else "pass"
     return result
+
+
+def compare(events: list[EventRecord], baseline: list[Row], candidate: list[Row]) -> dict[str, Any]:
+    """Count changed line pairs after both network and ID checks, without enumerating pairs."""
+    before = {row.line: row.fields["session_id"] for row in baseline}
+    after = {row.line: row.fields["session_id"] for row in candidate}
+    # Each pattern says whether the two lines share a label in the plan,
+    # baseline and candidate respectively. Ignore pairs correct in both.
+    patterns = {
+        (True, True, False): ("split", "newly_broken"),
+        (True, False, True): ("split", "recovered"),
+        (True, False, False): ("split", "persistent"),
+        (False, False, True): ("merge", "newly_broken"),
+        (False, True, False): ("merge", "recovered"),
+        (False, True, True): ("merge", "persistent"),
+    }
+    result: dict[str, Any] = {"split": {}, "merge": {}}
+    for kind, change in patterns.values():
+        result[kind][change] = dict(pairs=0, first_lines=None)
+
+    # Count earlier rows sharing each intersection of the three partitions.
+    # For example, new splits share plan and baseline but not all three.
+    counts: Counter[tuple[Any, ...]] = Counter()
+    for line, event in enumerate(events, 1):
+        p, b, c = event.session_id, before[line], after[line]
+        keys = (
+            ("p", p),
+            ("b", b),
+            ("c", c),
+            ("pb", p, b),
+            ("pc", p, c),
+            ("bc", b, c),
+            ("all", p, b, c),
+        )
+        plan, old, new, pb, pc, bc, all_three = (counts[k] for k in keys)
+        increments = {
+            (True, True, False): pb - all_three,
+            (True, False, True): pc - all_three,
+            (True, False, False): plan - pb - pc + all_three,
+            (False, False, True): new - pc - bc + all_three,
+            (False, True, False): old - pb - bc + all_three,
+            (False, True, True): bc - all_three,
+        }
+        for pattern, increment in increments.items():
+            if not increment:
+                continue
+            kind, change = patterns[pattern]
+            bucket = result[kind][change]
+            bucket["pairs"] += increment
+            # At most six scans over earlier rows, one per nonempty bucket.
+            if bucket["first_lines"] is None:
+                first = next(
+                    i
+                    for i in range(1, line)
+                    if (events[i - 1].session_id == p, before[i] == b, after[i] == c) == pattern
+                )
+                bucket["first_lines"] = [first, line]
+        counts.update(keys)
+    return result
