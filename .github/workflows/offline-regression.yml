@@ -106,6 +106,20 @@ jobs:
           test -s out/renewal.yaml
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes
         run: python -m tools.specificity out/cadence --seed 1337 --exercise
+      - name: Check that stale synthetic rule history cannot pass as current
+        run: |
+          status=0
+          python -m tools.quality_trends --max-days 30 --warn-days 7 \
+            --point 1700000000 out/cadence/reference.json \
+            --point 1700259200 out/cadence/unchanged.json > out/trends.json || status=$?
+          test "$status" -eq 2
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("out/trends.json").read_text())
+          assert report["freshness"] == "stale"
+          assert report["trend_verdict"] == "no_regression"
+          PYTHON
       - name: Verify multi-stage alert scoring on deliberately constructed examples
         run: |
           mkdir -p out/alerts

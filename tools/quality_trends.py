@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from tools import specificity
+from tools.coverage_snapshot import DAY, expires_at
 
 
 def _delta(pair: dict[str, Any]) -> dict[str, Any]:
@@ -57,9 +58,20 @@ def _point(observed: int, digest: str, metrics: dict[str, Any]) -> dict[str, Any
     )
 
 
-def trends(seed: int, observations: list[list[str]], now: int) -> dict[str, Any]:
+def trends(
+    seed: int,
+    observations: list[list[str]],
+    now: int,
+    *,
+    max_days: int | None = None,
+    warn_days: int | None = None,
+) -> dict[str, Any]:
     """Validate every consecutive pair. Never bridge an invalid point or publish partial results."""
     unknown: dict[str, Any] = dict(verdict="inconclusive", detection="not_run")
+    if max_days is not None and (type(max_days) is not int or max_days < 1):
+        return dict(unknown, reason="provide a positive maximum age in days")
+    if warn_days is not None and (max_days is None or type(warn_days) is not int or warn_days < 0):
+        return dict(unknown, reason="warnings require a maximum age and nonnegative warning days")
     if len(observations) < 2:
         return dict(unknown, reason="provide at least two observations")
     if not 0 <= seed < 2**32:
@@ -101,7 +113,7 @@ def trends(seed: int, observations: list[list[str]], now: int) -> dict[str, Any]
 
     latest = points[-1]
     worse = any(latest[key]["verdict"] == "regression" for key in ("vs_previous", "vs_first"))
-    return dict(
+    report: dict[str, Any] = dict(
         schema="replicant-trends-1",
         scope="Synthetic REP-001 only",
         detection="not_run",
@@ -116,6 +128,28 @@ def trends(seed: int, observations: list[list[str]], now: int) -> dict[str, Any]
         points=points,
         verdict="regression" if worse else "no_regression",
     )
+    if max_days is not None:
+        # Keep historical baselines in both comparisons, even after they expire.
+        for point in points:
+            expiry = expires_at(point["observed_at"], max_days)
+            freshness = "current"
+            if now >= expiry:
+                freshness = "stale"
+            elif warn_days is not None and expiry <= now + warn_days * DAY:
+                freshness = "expiring"
+            point.update(expires_at=expiry, freshness=freshness)
+        report.update(
+            schema="replicant-trends-2",
+            checked_at=now,
+            max_days=max_days,
+            warn_days=warn_days,
+            trend_verdict=report["verdict"],
+            freshness=latest["freshness"],
+            expires_at=latest["expires_at"],
+        )
+        if latest["freshness"] == "stale":
+            report.update(verdict="inconclusive", reason="latest observation expired")
+    return report
 
 
 def main() -> int:
@@ -129,8 +163,25 @@ def main() -> int:
         metavar=("EPOCH", "EXPORT"),
         help="actual observation time in Unix seconds and export, oldest first",
     )
+    cli.add_argument(
+        "--max-days", type=int, action="append", help="Maximum age of the latest observation"
+    )
+    cli.add_argument(
+        "--warn-days", type=int, action="append", help="Flag approaching expiry with --max-days"
+    )
     args = cli.parse_args()
-    result = trends(args.seed, args.point, int(time.time()))
+    if len(args.max_days or []) > 1 or len(args.warn_days or []) > 1:
+        result = dict(
+            verdict="inconclusive", detection="not_run", reason="provide each age option once"
+        )
+    else:
+        result = trends(
+            args.seed,
+            args.point,
+            int(time.time()),
+            max_days=args.max_days[0] if args.max_days else None,
+            warn_days=args.warn_days[0] if args.warn_days else None,
+        )
     print(json.dumps(result, indent=2))
     return {"no_regression": 0, "regression": 1, "inconclusive": 2}[result["verdict"]]
 
