@@ -29,7 +29,7 @@ from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
-from tools.coverage_snapshot import RUN, latest_run, snapshot
+from tools.coverage_snapshot import DAY, RUN, expires_at, latest_run, snapshot
 from tools.regression import Case, Suite
 
 ACTIONS = {
@@ -37,6 +37,7 @@ ACTIONS = {
     "stale": "review drift and repeat stale measurement",
     "missing_plan": "validate plan",
     "missing_receipt": "validate local receipt",
+    "expiring": "repeat local receipt before expiry",
     "current": "review field and transferability limits",
 }
 
@@ -62,6 +63,8 @@ def _priority(plan: str, receipt: str) -> str:
 
 def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
     focus = set(args.focus)
+    if args.warn_days is not None and args.warn_days < 0:
+        raise ValueError("invalid warning period")
     if args.seed < 0 or any(
         not re.fullmatch(r"T(?:A[0-9]{4}|[0-9]{4}(?:\.[0-9]{3})?)", key) for key in focus
     ):
@@ -85,6 +88,7 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
             continue
         grouped[row["technique"]].append(row)
 
+    deadlines: list[int] = []
     entries: list[dict[str, Any]] = []
     tactics: dict[str, Counter[str]] = defaultdict(Counter)
     techniques: dict[str, list[str]] = defaultdict(list)
@@ -93,6 +97,19 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
         plan = _measurement(runs, "generated")
         receipt = _measurement([r for r in runs if r["tier"] == "ingest"], "received")
         priority = _priority(plan["status"], receipt["status"])
+        timing = {}
+        if args.warn_days is not None:
+            for measurement in (plan, receipt):
+                if measurement["status"] == "pass":
+                    measurement["expires_at"] = expires_at(measurement["ended"], args.max_days)
+            if priority == "current":
+                # One ingest case renews both measurements, even when a newer
+                # plan-only run has a different deadline from the receipt.
+                deadline = min(plan["expires_at"], receipt["expires_at"])
+                deadlines.append(deadline)
+                timing["expires_at"] = deadline
+                if deadline <= now + args.warn_days * DAY:
+                    priority = "expiring"
         tags = sorted({label.split()[0] for label in t.attack.tactics})
         mappings = sorted(set(t.attack.techniques))
         for tag in tags:
@@ -119,11 +136,19 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
                 field_gaps=gaps,
                 transferability=t.transferability,
                 limitation=t.transferability_note,
+                **timing,
             )
         )
     order = list(ACTIONS)
-    entries.sort(key=lambda r: (order.index(r["priority"]), not r["focus"], r["technique"]))
-    return dict(
+    entries.sort(
+        key=lambda r: (
+            order.index(r["priority"]),
+            not r["focus"],
+            r.get("expires_at", 0),
+            r["technique"],
+        )
+    )
+    result: dict[str, Any] = dict(
         schema="replicant-attack-gaps-1",
         detection="not_run",
         scope="Catalog mappings and local measurements only",
@@ -141,10 +166,17 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
         techniques=techniques,
         entries=entries,
     )
+    if args.warn_days is not None:
+        result.update(
+            schema="replicant-attack-gaps-2",
+            warn_days=args.warn_days,
+            next_pair_expiry=min(deadlines, default=None),
+        )
+    return result
 
 
 def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, Any]:
-    """Propose one missing measurement per entry. Never rerun an observed failure."""
+    """Propose one missing or expiring check per entry. Never rerun an observed failure."""
     path: Path = args.write_suite
     if (
         args.transport != "tcp"
@@ -162,6 +194,8 @@ def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, An
         "missing_plan": "plan",
         "missing_receipt": "ingest",
     }
+    if args.expiring_only:
+        tiers = {"expiring": "ingest"}
     pending = [
         row
         for row in data["entries"]
@@ -197,6 +231,11 @@ def main() -> int:
     cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
     cli.add_argument("--seed", type=int, default=1337)
     cli.add_argument("--max-days", type=int, default=30)
+    cli.add_argument(
+        "--warn-days",
+        type=int,
+        help="Flag passing plan and receipt pairs due within this many days",
+    )
     cli.add_argument("--transport", choices=("tcp", "udp"), default="tcp")
     cli.add_argument(
         "--focus", action="append", default=[], help="prioritize a tactic or technique ID"
@@ -204,10 +243,17 @@ def main() -> int:
     cli.add_argument(
         "--write-suite", type=Path, help="new YAML file for missing plan or TCP checks"
     )
+    cli.add_argument(
+        "--expiring-only",
+        action="store_true",
+        help="Export only expiring pairs as TCP checks with --write-suite and --warn-days",
+    )
     cli.add_argument("--limit", type=int, help="maximum number of cases to export")
     cli.add_argument("--only-focus", action="store_true", help="export only exact focus matches")
     args = cli.parse_args()
     try:
+        if args.expiring_only and (args.warn_days is None or not args.write_suite):
+            raise ValueError("expiry export needs a warning period and a destination")
         if not args.write_suite and (args.only_focus or args.limit is not None):
             raise ValueError("export option without suite")
         data = report(args, int(time.time()))
@@ -219,7 +265,7 @@ def main() -> int:
                 dict(
                     verdict="inconclusive",
                     detection="not_run",
-                    reason="check evidence, scope, TCP suite options and a new output file",
+                    reason="check evidence, age limits, scope, TCP suite options and output path",
                 )
             )
         )
