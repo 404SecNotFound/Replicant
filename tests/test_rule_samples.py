@@ -151,3 +151,98 @@ def test_truncated_second_plan_withholds_entire_review(monkeypatch, capsys):
     monkeypatch.setattr(Orchestrator, "build_plan", truncate)
     data = run(monkeypatch, capsys, "REP-001", SRC, "--seed", "42", code=2)
     assert "samples" not in data and "profiles" not in data
+
+
+SEPARATE = "--require-separate-controls"
+DST = "traffic:forward/dst"
+DPT = "traffic:forward/dpt"
+
+
+def test_valid_fields_can_put_both_controls_in_every_group(monkeypatch, capsys):
+    args = ("REP-003", DST, "--group-by", DPT, "--optional", SRC)
+    default = run(monkeypatch, capsys, *args)
+    assert all("control_groups" not in p for p in default["profiles"].values())
+    data = run(monkeypatch, capsys, *args, SEPARATE, code=1)
+    for profile in data["profiles"].values():
+        assert all(field["verdict"] == "direct" for field in profile["fields"].values())
+        assert profile["control_groups"] == dict(
+            verdict="blocked",
+            reason="shared_groups",
+            positive_groups=256,
+            benign_groups=256,
+            shared_groups=256,
+            first_shared_lines=dict(positive=1, benign=2),
+        )
+    md = run(monkeypatch, capsys, *args, SEPARATE, code=1, markdown=True)
+    assert "256 shared" in md and "positive line 1, benign line 2" in md
+
+
+def test_required_tuple_can_separate_controls_per_seed(monkeypatch, capsys):
+    args = ("REP-003", SRC, "--group-by", DST, "--seed", "42", SEPARATE)
+    data = run(monkeypatch, capsys, *args)
+    for vendor, profile in data["profiles"].items():
+        rows = profile["control_groups_by_seed"]
+        assert [r["seed"] for r in rows] == [1337, 42]
+        for sample, row in zip(data["samples"], rows, strict=True):
+            assert row == dict(sample["profiles"][vendor]["control_groups"], seed=sample["seed"])
+            assert row["shared_groups"] == 0 and row["first_shared_lines"] is None
+            assert row["positive_groups"] == row["benign_groups"] == 256
+            assert row["verdict"] == "direct"
+    md = run(monkeypatch, capsys, *args, markdown=True)
+    assert "Control groups · seed 42" in md and "0 shared" in md
+
+
+def test_repeated_collisions_count_once_and_cannot_be_hidden_by_optional_keys(monkeypatch, capsys):
+    data = run(
+        monkeypatch,
+        capsys,
+        "REP-001",
+        SRC,
+        "--group-by",
+        DPT,
+        "--optional",
+        DST,
+        "--seed",
+        "42",
+        SEPARATE,
+        code=1,
+    )
+    for profile in data["profiles"].values():
+        assert profile["verdict"] == "blocked"
+        for row in profile["control_groups_by_seed"]:
+            assert row["positive_groups"] == row["benign_groups"] == row["shared_groups"] == 1
+
+
+def test_action_scope_withholds_results_for_ambiguous_filters(monkeypatch, capsys):
+    key = "utm:ips@block/FTNTFGTattackid"
+    data = run(monkeypatch, capsys, "REP-022", key, SEPARATE, code=1)
+    pan = data["profiles"]["paloalto"]["control_groups"]
+    assert pan["first_shared_lines"] == {"benign": 3, "positive": 28}
+    assert pan["shared_groups"] == 2
+    assert data["profiles"]["checkpoint"]["control_groups"] == {
+        "verdict": "blocked",
+        "reason": "check_required_fields",
+    }
+
+
+def test_no_benign_stream_is_inconclusive(monkeypatch, capsys):
+    data = run(monkeypatch, capsys, "REP-017", SRC, SEPARATE, code=2)
+    for profile in data["profiles"].values():
+        row = profile["control_groups"]
+        assert row["benign_groups"] == 0
+        assert row["verdict"] == "inconclusive" and row["reason"] == "missing_control"
+
+
+@pytest.mark.parametrize("other", ["traffic:forward@accept/dst", "event:vpn/duser"])
+def test_incompatible_required_scopes_withhold_results(monkeypatch, capsys, other):
+    data = run(monkeypatch, capsys, "REP-018", SRC, "--group-by", other, SEPARATE, code=2)
+    assert "profiles" not in data
+
+
+def test_unmapped_required_key_withholds_group_counts(monkeypatch, capsys):
+    args = ("REP-001", DST, "--vendor", "checkpoint", SEPARATE)
+    key = "traffic:forward/externalId"
+    d = run(monkeypatch, capsys, *args, "--group-by", key, code=1)
+    assert "shared_groups" not in d["profiles"]["checkpoint"]["control_groups"]
+    d = run(monkeypatch, capsys, *args, "--optional", key)
+    assert d["profiles"]["checkpoint"]["control_groups"]["reason"] == "separate"

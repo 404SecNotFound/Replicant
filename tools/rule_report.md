@@ -22,8 +22,9 @@ required with `--group-by`. The review will then exit 1.
 
 Repeat `--vendor` to restrict the profiles. Specify each logical selector
 once, using the [grouping syntax](portability.md). Every required key
-must preserve its own distinctions. The tool does not test a composite
-join or evaluate thresholds, time windows or detection logic.
+must preserve its own distinctions. Optionally check the combined key
+within one family and action scope. Cross-family joins, thresholds,
+time windows and detection logic remain outside this review.
 
 ## Investigate a blocker
 
@@ -114,3 +115,45 @@ Otherwise too few groups leave that field inconclusive. Optional fields
 have their own results and never decide the overall verdict. The
 combined JSON uses `replicant-rule-samples-1`. One seed without an
 explicit minimum keeps the original report format.
+
+## Check whether controls share a group
+
+Use `--require-separate-controls` if your rule assumes that positive
+and benign events belong to distinct groups. For example, a rule might
+count all records with the same destination and port. Both fields can
+survive parsing perfectly while that count still includes benign records.
+
+```sh
+python -m tools.rule_report REP-003 --seed 1337 --intensity low \
+  --group-by traffic:forward/dst --group-by traffic:forward/dpt \
+  --require-separate-controls
+```
+
+This example returns exit 1 on all three profiles. Each of 256 groups
+contains a positive record and a benign one. Lines 1 and 2 are the
+first pair to inspect. To check a different grouping across two seeds,
+use the following command.
+
+```sh
+python -m tools.rule_report REP-003 --seed 1337 --seed 42 \
+  --group-by traffic:forward/src --group-by traffic:forward/dst \
+  --require-separate-controls --json
+```
+
+The second example returns exit 0. Each seed has 256 positive groups,
+256 benign groups and no overlap. Separating the populations alone
+cannot establish that a group is large enough to satisfy a count rule.
+[Test rolling thresholds](count_windows.md) separately.
+
+- All required fields must share one family and action scope. Each
+  selected row contributes the tuple of parsed native values. Optional
+  fields never enter the tuple. The action filter and every required
+  field must pass their own checks before group counts are reported.
+- Read `control_groups` for one plan or `control_groups_by_seed` in a
+  combined report. A shared tuple counts once even when many lines
+  repeat it. `first_shared_lines` gives the earliest conflicting pair
+  in that plan. Reports omit the values. Independent seeds never share
+  control groups. `--min-groups` still applies per field across seeds.
+- A shared group blocks this requirement. A missing population or
+  incompatible scopes make the check inconclusive. Leave the flag off
+  for rules designed to compare both populations in the same group.
