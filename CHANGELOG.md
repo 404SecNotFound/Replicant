@@ -230,6 +230,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Quality trends](tools/specificity.md#track-changes-across-revisions)
   show recall, false alerts by role, repeats and delays across dated
   synthetic rule exports. Incomparable observations stop the series.
+- [Optional limits](tools/specificity.md#check-limits-across-revisions)
+  expose repeated misses and false alerts in a flat series. Each limit
+  tracks consecutive failures independently.
 
 ### Compare REP-001 rule revisions offline
 

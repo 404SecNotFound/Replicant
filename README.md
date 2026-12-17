@@ -504,6 +504,8 @@ python -m tools.regression --suite tools/regression.yaml --out out/smoke
 to compare each revision with its predecessor and the first observation.
 [Set an age limit](tools/specificity.md#check-the-age-of-the-latest-observation)
 to flag an overdue retest while keeping the historical results.
+[Apply absolute limits](tools/specificity.md#check-limits-across-revisions)
+to catch persistent misses and noise even when the totals stay flat.
 
 [Track plan and receipt regressions](tools/scorecard.md#review-regressions-and-recoveries)
 with `--history-days 30` on retained evidence packs. The timeline keeps

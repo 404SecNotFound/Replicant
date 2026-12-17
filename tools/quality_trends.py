@@ -40,10 +40,12 @@ def _delta(pair: dict[str, Any]) -> dict[str, Any]:
     )
 
 
-def _point(observed: int, digest: str, metrics: dict[str, Any]) -> dict[str, Any]:
+def _point(
+    observed: int, digest: str, metrics: dict[str, Any], limits: dict[str, int]
+) -> dict[str, Any]:
     misses = len(metrics["missed_positive_cases"])
     positives = metrics["positive_cases"]
-    return dict(
+    point: dict[str, Any] = dict(
         observed_at=observed,
         export_sha256=digest,
         revision=metrics["rule_revision"],
@@ -56,6 +58,26 @@ def _point(observed: int, digest: str, metrics: dict[str, Any]) -> dict[str, Any
         vs_previous=None,
         vs_first=None,
     )
+    if limits:
+        point["checks"] = specificity._candidate_checks(metrics, limits)
+    return point
+
+
+def _failure_history(points: list[dict[str, Any]]) -> str:
+    """Count adjacent failed observations independently for each absolute limit."""
+    previous: dict[str, Any] = {}
+    for point in points:
+        for name, check in point["checks"].items():
+            prior = previous.get(name, {})
+            if check["passed"]:
+                check.update(consecutive_failures=0, failing_since=None)
+            else:
+                check.update(
+                    consecutive_failures=prior.get("consecutive_failures", 0) + 1,
+                    failing_since=prior.get("failing_since") or point["observed_at"],
+                )
+        previous = point["checks"]
+    return "pass" if all(check["passed"] for check in previous.values()) else "fail"
 
 
 def trends(
@@ -65,6 +87,8 @@ def trends(
     *,
     max_days: int | None = None,
     warn_days: int | None = None,
+    max_missed_positives: int | None = None,
+    max_false_alerts: int | None = None,
 ) -> dict[str, Any]:
     """Validate every consecutive pair. Never bridge an invalid point or publish partial results."""
     unknown: dict[str, Any] = dict(verdict="inconclusive", detection="not_run")
@@ -72,6 +96,10 @@ def trends(
         return dict(unknown, reason="provide a positive maximum age in days")
     if warn_days is not None and (max_days is None or type(warn_days) is not int or warn_days < 0):
         return dict(unknown, reason="warnings require a maximum age and nonnegative warning days")
+    try:
+        limits = specificity._limits(None, None, max_missed_positives, max_false_alerts)
+    except ValueError:
+        return dict(unknown, reason="alert limits must be nonnegative integers")
     if len(observations) < 2:
         return dict(unknown, reason="provide at least two observations")
     if not 0 <= seed < 2**32:
@@ -100,21 +128,24 @@ def trends(
                 continue
             step = specificity.compare(truth, expected, previous, current)
             if index == 2:
-                points.append(_point(int(observations[0][0]), first_digest, step["baseline"]))
+                points.append(
+                    _point(int(observations[0][0]), first_digest, step["baseline"], limits)
+                )
                 cumulative = step
             else:
                 cumulative = specificity.compare(truth, expected, first, current)
         except (OSError, ValueError, OverflowError, RecursionError):
             return dict(unknown, point=index, reason="check export completeness, fixture and scope")
-        point = _point(last_time, digest, step["candidate"])
+        point = _point(last_time, digest, step["candidate"], limits)
         point.update(vs_previous=_delta(step), vs_first=_delta(cumulative))
         points.append(point)
         previous = current
 
     latest = points[-1]
     worse = any(latest[key]["verdict"] == "regression" for key in ("vs_previous", "vs_first"))
+    schema = "replicant-trends-2" if max_days is not None else "replicant-trends-1"
     report: dict[str, Any] = dict(
-        schema="replicant-trends-1",
+        schema="replicant-trends-3" if limits else schema,
         scope="Synthetic REP-001 only",
         detection="not_run",
         seed=seed,
@@ -128,6 +159,15 @@ def trends(
         points=points,
         verdict="regression" if worse else "no_regression",
     )
+    if limits or max_days is not None:
+        report["trend_verdict"] = report["verdict"]
+    if limits:
+        report.update(
+            limits=limits,
+            limits_verdict=_failure_history(points),
+        )
+        if not worse and report["limits_verdict"] == "fail":
+            report["verdict"] = "limits_exceeded"
     if max_days is not None:
         # Keep historical baselines in both comparisons, even after they expire.
         for point in points:
@@ -139,11 +179,9 @@ def trends(
                 freshness = "expiring"
             point.update(expires_at=expiry, freshness=freshness)
         report.update(
-            schema="replicant-trends-2",
             checked_at=now,
             max_days=max_days,
             warn_days=warn_days,
-            trend_verdict=report["verdict"],
             freshness=latest["freshness"],
             expires_at=latest["expires_at"],
         )
@@ -169,10 +207,17 @@ def main() -> int:
     cli.add_argument(
         "--warn-days", type=int, action="append", help="Flag approaching expiry with --max-days"
     )
+    cli.add_argument(
+        "--max-missed-positives", type=int, action="append", help="Maximum missed positive cases"
+    )
+    cli.add_argument(
+        "--max-false-alerts", type=int, action="append", help="Maximum alerts on benign entities"
+    )
     args = cli.parse_args()
-    if len(args.max_days or []) > 1 or len(args.warn_days or []) > 1:
+    options = (args.max_days, args.warn_days, args.max_missed_positives, args.max_false_alerts)
+    if any(values and len(values) > 1 for values in options):
         result = dict(
-            verdict="inconclusive", detection="not_run", reason="provide each age option once"
+            verdict="inconclusive", detection="not_run", reason="provide each policy option once"
         )
     else:
         result = trends(
@@ -181,9 +226,15 @@ def main() -> int:
             int(time.time()),
             max_days=args.max_days[0] if args.max_days else None,
             warn_days=args.warn_days[0] if args.warn_days else None,
+            max_missed_positives=(
+                args.max_missed_positives[0] if args.max_missed_positives else None
+            ),
+            max_false_alerts=args.max_false_alerts[0] if args.max_false_alerts else None,
         )
     print(json.dumps(result, indent=2))
-    return {"no_regression": 0, "regression": 1, "inconclusive": 2}[result["verdict"]]
+    return {"no_regression": 0, "regression": 1, "limits_exceeded": 1, "inconclusive": 2}[
+        result["verdict"]
+    ]
 
 
 if __name__ == "__main__":
