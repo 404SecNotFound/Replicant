@@ -34,7 +34,7 @@ from replicant.profiles.base import VendorProfile
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.sources.file import parse_cef_line
 from replicant.validation.verdict import ValidationResult, Verdict
-from tools import dns_review, session_review
+from tools import count_windows, dns_review, session_review
 from tools.evidence_json import load_evidence
 
 # Each reference currently covers one logical family. Compare only its documented pivots.
@@ -46,6 +46,7 @@ FIELDS = {
     "REP-020": (*_NETWORK, "qname"),
 }
 _LOGICAL = {
+    "action": "act",
     "eventtime": "rt",
     "session_id": "externalId",
     "out_bytes": "out",
@@ -110,6 +111,13 @@ def _local(
     keys: tuple[str, ...],
 ) -> list[Row]:
     mappings: dict[tuple[str, str], dict[str, str | None]] = {}
+    actions = {}
+    if "action" in keys:
+        for action in ("accept", "deny"):
+            native_action = profile.detection_metadata("traffic", "forward", "", action).action
+            if not native_action or native_action in actions:
+                raise Inconclusive("ambiguous traffic action mapping")
+            actions[native_action] = action
     rows = []
     for number, line in enumerate(lines, 1):
         event = events[number - 1]
@@ -135,6 +143,8 @@ def _local(
                 value = None
             if key == "cn1" and record.get("cn1Label") != "SessionID":
                 value = None
+            if field == "action" and value and value.strip():
+                value = actions.get(value, "unknown")
             fields[field] = _normalize(field, value, vendor)
         rows.append(Row(line=number, fields=fields))
     return rows
@@ -286,31 +296,35 @@ def check(
     baseline: Path | None = None,
     dns: dns_review.Options | None = None,
     sessions: bool = False,
+    counts: count_windows.Options | None = None,
 ) -> dict[str, Any]:
     """Use the original typed plan as the oracle and hash the exact parser input."""
     recipe = read_recipe(pack / "replay.json")
+    if sum((sessions, dns is not None, counts is not None, baseline is not None)) > 1:
+        raise Inconclusive("select only one review or comparison")
     if sessions and (
-        dns is not None
-        or baseline is not None
-        or recipe.technique_id not in {"REP-005", "REP-014", "REP-017"}
+        recipe.technique_id not in {"REP-005", "REP-014", "REP-017"}
         or recipe.controls != "both"
         or recipe.duration is not None
         or recipe.param_overrides
     ):
         raise Inconclusive("session review needs one complete REP-005, REP-014 or REP-017 preset")
     if dns is not None:
-        if (
-            baseline is not None
-            or recipe.controls != "both"
-            or recipe.duration
-            or recipe.param_overrides
-        ):
+        if recipe.controls != "both" or recipe.duration or recipe.param_overrides:
             raise Inconclusive("DNS review needs one complete default preset with both controls")
         try:
             dns.validate(recipe.technique_id)
         except ValueError:
             raise Inconclusive("check DNS technique and threshold options") from None
     keys = (*_NETWORK, "spt") if sessions else FIELDS.get(recipe.technique_id)
+    if counts is not None:
+        if recipe.controls != "both" or recipe.duration is not None or recipe.param_overrides:
+            raise Inconclusive("count review needs a complete preset with both controls")
+        try:
+            counts.validate(recipe.technique_id)
+        except ValueError:
+            raise Inconclusive("check count technique, windows and threshold") from None
+        keys = (*_NETWORK, "action")
     if keys is None:
         raise Inconclusive("unsupported technique")
     if recipe.schema_version != "1.1" or recipe.event_count <= 0:
@@ -424,6 +438,11 @@ def check(
             if report["network_verdict"] == "pass":
                 report["session_review"] = session_review.evaluate(events, rows)
                 report["verdict"] = report["session_review"]["verdict"]
+        if counts is not None:
+            report.update(parser_verdict=report["verdict"], delivery="not_run")
+            if report["parser_verdict"] == "pass":
+                report["count_review"] = count_windows.evaluate(plan, rows, counts)
+                report["verdict"] = report["count_review"]["verdict"]
         if dns is not None:
             report["parser_verdict"] = report["verdict"]
             if report["parser_verdict"] == "pass":
@@ -467,6 +486,11 @@ def main() -> int:
         "--full-cef", type=Path, help="complete file-only render, required for a sampled plan"
     )
     cli.add_argument(
+        "--count-review", action="store_true", help="Check REP-002, REP-003 or REP-010 counts"
+    )
+    cli.add_argument("--window-seconds", type=int, action="append", help="Repeat for count windows")
+    cli.add_argument("--threshold", type=int, action="append", help="One minimum count to match")
+    cli.add_argument(
         "--session-review",
         action="store_true",
         help="Check session membership on REP-005, REP-014 or REP-017",
@@ -485,6 +509,15 @@ def main() -> int:
     args = cli.parse_args()
     try:
         baseline, export = args.compare or (None, args.export)
+        counts = None
+        if args.count_review:
+            if args.threshold and len(args.threshold) > 1:
+                raise Inconclusive("choose one count threshold")
+            counts = count_windows.Options(
+                tuple(args.window_seconds or [60]), args.threshold[0] if args.threshold else None
+            )
+        elif args.window_seconds or args.threshold:
+            raise Inconclusive("count options require --count-review")
         dns = None
         if args.dns_review:
             dns = dns_review.Options(args.min_nx_ratio, args.history_seconds)
@@ -497,6 +530,7 @@ def main() -> int:
             baseline=baseline,
             dns=dns,
             sessions=args.session_review,
+            counts=counts,
         )
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid or unreadable evidence"

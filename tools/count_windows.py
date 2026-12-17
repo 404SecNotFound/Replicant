@@ -18,17 +18,22 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from itertools import product
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import EventRecord, RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.evidence.pack import plan_digest
 from replicant.resources import TECHNIQUE_CATALOG
+from replicant.scenario.engine import ScenarioPlan
 from replicant.validation.evaluator import _value
 from replicant.validation.sources.file import event_epoch, parse_cef_line
 from tools.value_review import _matches
+
+if TYPE_CHECKING:
+    from tools.parser_check import Row
 
 # Count distinct values for REP-002/003 and individual denials for REP-010.
 # Default thresholds are one above the stated per-minute benign ceilings.
@@ -156,6 +161,53 @@ def _score(
         first_match_line=first,
         false_groups=len(false),
         first_false_line=min(false, default=None),
+    )
+
+
+@dataclass(frozen=True)
+class Options:
+    windows: tuple[int, ...] = (60,)
+    threshold: int | None = None
+
+    def validate(self, technique: str) -> None:
+        if (
+            technique not in _CASES
+            or not self.windows
+            or min(self.windows) < 1
+            or len(set(self.windows)) != len(self.windows)
+            or (self.threshold is not None and self.threshold < 1)
+        ):
+            raise ValueError("invalid count review scope")
+
+
+def evaluate(plan: ScenarioPlan, rows: list[Row], options: Options) -> dict[str, Any]:
+    """Score complete parser rows after the line-by-line comparison has passed."""
+    technique = plan.technique_id
+    axis, default = _CASES[technique]
+    threshold = default if options.threshold is None else options.threshold
+    target = _target(technique, plan.events, int(plan.effective_params[axis]))
+    groups: dict[Key, list[Hit]] = defaultdict(list)
+    for row in rows:
+        src, dst = row.fields["src"], row.fields["dst"]
+        port, when = row.fields["dpt"], row.fields["eventtime"]
+        if not (
+            isinstance(src, str)
+            and isinstance(dst, str)
+            and isinstance(port, int)
+            and isinstance(when, int)
+        ):
+            raise ValueError("incomplete count fields")
+        key, value = _group(technique, src, dst, port, row.line)
+        groups[key].append((when, row.line, value))
+    windows = [
+        dict(window_seconds=seconds, **_score(groups, target, seconds, threshold))
+        for seconds in options.windows
+    ]
+    return dict(
+        axis=axis,
+        threshold=threshold,
+        windows=windows,
+        verdict="pass" if all(w["verdict"] == "pass" for w in windows) else "fail",
     )
 
 

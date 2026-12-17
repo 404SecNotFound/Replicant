@@ -153,6 +153,16 @@ jobs:
           python -m tools.count_windows REP-003 --seed 1337 --seed 42 \
             --intensity low --intensity medium --window-seconds 60 --window-seconds 300 \
             --threshold 52 > out/counts/comparison.json
+      - name: Check count windows on verified parser input
+        run: |
+          mkdir -p out/parser-counts
+          for vendor in fortigate paloalto checkpoint; do
+            dir="$RUNNER_TEMP/parser-counts-$vendor"
+            python -m replicant.cli.app validate REP-003 --tier plan --vendor "$vendor" \
+              --intensity low --seed 1337 --evidence-dir "$dir" --json > /dev/null
+            python -m tools.parser_check "$dir"/RUN-*/ --local --count-review \
+              --window-seconds 60 --window-seconds 300 --threshold 52 > "out/parser-counts/$vendor.json"
+          done
       - name: Check typed signal values and reviewed native mappings
         shell: bash
         run: |

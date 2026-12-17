@@ -312,3 +312,37 @@ non-sensitive. This mode accepts one parser at a time.
 The usual exit codes apply to the overall verdict. A pass establishes
 grouping only within the supplied plan. Native identifier provenance,
 cross-run joins, live receipt and detection remain unverified.
+
+## Check count thresholds
+
+Use `--count-review` to test REP-002, REP-003 or REP-010 on a complete
+passing plan pack with both controls, an unmodified preset and no duration
+override. Check the local CEF first, then run the same comparison with
+`--export parsed.json` in place of `--local` for a normalized parser export.
+
+```sh
+dir=$(mktemp -d)
+replicant validate REP-003 --vendor fortigate --tier plan --seed 1337 \
+  --intensity low --evidence-dir "$dir" --json > "$dir/plan.json"
+python -m tools.parser_check "$dir"/RUN-*/ --local --count-review \
+  --threshold 11 --window-seconds 60
+```
+
+Include exactly `src`, `dst`, `dpt`, `proto`, `eventtime` and `action` in
+each export row's `fields`. Use the integer and line conventions above.
+Normalize the observed traffic action to `accept` or `deny`. FortiGate
+uses those values directly. PAN-OS uses `allow` and `deny`. Check Point
+uses `Accept` and `Drop`. Preserve missing or unexpected values as such.
+
+The default window is 60 seconds. The minimum count defaults to 11 for
+REP-002 and REP-003 or 6 for REP-010. Supply one positive threshold and
+repeat `--window-seconds` with distinct positive values to compare windows.
+Use this mode separately from DNS, session and parser revision comparisons.
+
+Read `parser_verdict` first. Any line or field mismatch withholds
+`count_review`. On a clean parse, each entry in `count_review.windows`
+gives the [peaks, ranges and source lines](count_windows.md#read-a-threshold-test)
+computed from the parsed rows. The example passes with peaks of 52 and 9.
+Adding a one-second window misses the positive group. Adding a 300-second
+window also matches benign groups. Either addition produces exit 1 even
+with a passing parser. These are synthetic checks only. No rule runs.
