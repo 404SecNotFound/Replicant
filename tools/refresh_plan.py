@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Suggest targeted validation for stale local evidence without running any commands."""
+"""Suggest targeted validation for stale or expiring local evidence without running any commands."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ from typing import Any
 from replicant.config.settings import VENDORS
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
-from tools.coverage_snapshot import inventory, latest_run
+from tools.coverage_snapshot import DAY, expires_at, inventory, latest_run
 
 
 def _failed(row: dict[str, Any]) -> bool:
@@ -34,8 +34,12 @@ def _failed(row: dict[str, Any]) -> bool:
     )
 
 
-def plan(root: Path, vendor: str, now: int, days: int) -> dict[str, Any]:
+def plan(
+    root: Path, vendor: str, now: int, days: int, warn_days: int | None = None
+) -> dict[str, Any]:
     """Group equivalent default requests. Do not reuse stale verdicts."""
+    if warn_days is not None and warn_days < 0:
+        raise ValueError("negative warning period")
     rows, invalid = inventory(
         root, load_catalog(TECHNIQUE_CATALOG), vendor, now, days, details=True
     )
@@ -51,6 +55,9 @@ def plan(root: Path, vendor: str, now: int, days: int) -> dict[str, Any]:
         review=[],
         invalid=invalid,
     )
+    deadlines: list[int] = []
+    if warn_days is not None:
+        report.update(schema="replicant-refresh-2", warn_days=warn_days, expiring=[])
     groups: dict[tuple[str, str, int, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         if row["reason"]:
@@ -78,10 +85,17 @@ def plan(root: Path, vendor: str, now: int, days: int) -> dict[str, Any]:
         if latest["reason"]:
             # Only manual review is safe if the latest request cannot be verified.
             continue
+        action = "refresh"
         if not latest["stale"]:
             item.update({k: latest[k] for k in ("run", "ended", "generated", "received")})
-            report["investigate" if _failed(latest) else "current"].append(item)
-        else:
+            action = "investigate" if _failed(latest) else "current"
+            if warn_days is not None:
+                expiry = expires_at(latest["ended"], days)
+                deadlines.append(expiry)
+                item["expires_at"] = expiry
+                if action == "current" and expiry <= now + warn_days * DAY:
+                    action = "expiring"
+        if action in ("expiring", "refresh"):
             argv = [
                 "replicant",
                 "validate",
@@ -97,10 +111,14 @@ def plan(root: Path, vendor: str, now: int, days: int) -> dict[str, Any]:
             ]
             if tier == "ingest":
                 argv.extend(["--transport", transport])
-            report["refresh"].append(dict(item, argv=argv))
+            item["argv"] = argv
+        report[action].append(item)
+    if warn_days is not None:
+        report["expiring"].sort(key=lambda r: r["expires_at"])
+        report["next_expiry"] = min(deadlines, default=None)
     if not rows and not invalid:
         report.update(verdict="inconclusive", reason="no matching local evidence")
-    elif any(report[k] for k in ("invalid", "investigate", "review", "refresh")):
+    elif any(report.get(k) for k in ("invalid", "investigate", "review", "refresh", "expiring")):
         report["verdict"] = "action_required"
     else:
         report["verdict"] = "current"
@@ -112,11 +130,18 @@ def main() -> int:
     cli.add_argument("directory", type=Path)
     cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
     cli.add_argument("--max-days", type=int, default=30)
+    cli.add_argument(
+        "--warn-days",
+        type=int,
+        help="Include deadlines and flag passes expiring within this many days",
+    )
     args = cli.parse_args()
     try:
-        report = plan(args.directory, args.vendor, int(time.time()), args.max_days)
+        report = plan(args.directory, args.vendor, int(time.time()), args.max_days, args.warn_days)
     except (OSError, ValueError, KeyError, TypeError, OverflowError):
-        report = dict(verdict="inconclusive", detection="not_run", reason="cannot read inventory")
+        report = dict(
+            verdict="inconclusive", detection="not_run", reason="check the inventory and age limits"
+        )
     print(json.dumps(report, indent=2))
     return {"current": 0, "action_required": 1, "inconclusive": 2}[report["verdict"]]
 
