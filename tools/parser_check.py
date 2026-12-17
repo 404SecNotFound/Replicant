@@ -241,7 +241,7 @@ def _compare(
                 faults[line, key] = status
             fields[key].setdefault("first_line", line)
         matched += int(clean)
-    return dict(
+    result: dict[str, Any] = dict(
         verdict="pass" if matched == len(events) else "fail",
         expected=len(events),
         observed=len(rows),
@@ -250,6 +250,16 @@ def _compare(
         duplicate_lines=duplicates,
         fields=fields,
     )
+    if sessions:
+        result.update(
+            network_verdict=result["verdict"],
+            native_session_id="not_established",
+            delivery="not_run",
+        )
+        if result["network_verdict"] == "pass":
+            result["session_review"] = session_review.evaluate(events, rows)
+            result["verdict"] = result["session_review"]["verdict"]
+    return result
 
 
 def _changes(before: Faults, after: Faults) -> dict[str, list[dict[str, Any]]]:
@@ -300,7 +310,7 @@ def check(
 ) -> dict[str, Any]:
     """Use the original typed plan as the oracle and hash the exact parser input."""
     recipe = read_recipe(pack / "replay.json")
-    if sum((sessions, dns is not None, counts is not None, baseline is not None)) > 1:
+    if sum((sessions or baseline is not None, dns is not None, counts is not None)) > 1:
         raise Inconclusive("select only one review or comparison")
     if sessions and (
         recipe.technique_id not in {"REP-005", "REP-014", "REP-017"}
@@ -429,15 +439,6 @@ def check(
         if export is not None:
             report.update(parser_revision=candidate.parser_revision, export_sha256=digest_after)
         report.update(_compare(events, rows, keys, sessions=sessions))
-        if sessions:
-            report.update(
-                network_verdict=report["verdict"],
-                native_session_id="not_established",
-                delivery="not_run",
-            )
-            if report["network_verdict"] == "pass":
-                report["session_review"] = session_review.evaluate(events, rows)
-                report["verdict"] = report["session_review"]["verdict"]
         if counts is not None:
             report.update(parser_verdict=report["verdict"], delivery="not_run")
             if report["parser_verdict"] == "pass":
@@ -455,8 +456,8 @@ def check(
         raise Inconclusive("expected two distinct revisions of the same parser")
     before: Faults = {}
     after: Faults = {}
-    old = _compare(events, original.events, keys, before)
-    new = _compare(events, candidate.events, keys, after)
+    old = _compare(events, original.events, keys, before, sessions=sessions)
+    new = _compare(events, candidate.events, keys, after, sessions=sessions)
     changes = _changes(before, after)
     report.update(
         source="comparison",
@@ -466,6 +467,18 @@ def check(
         regression=bool(changes["newly_broken"]),
         verdict=new["verdict"],
     )
+    if sessions:
+        report.update(delivery="not_run", native_session_id="not_established")
+        if all("observed_groups" in side.get("session_review", {}) for side in (old, new)):
+            pairs = session_review.compare(events, original.events, candidate.events)
+            report["session_changes"] = pairs
+            report["regression"] = any(group["newly_broken"]["pairs"] for group in pairs.values())
+        else:
+            report.update(session_changes=None, reason="session comparison unassessed")
+            if not report["regression"]:
+                report["regression"] = None
+            if new["verdict"] == "pass":
+                report["verdict"] = "inconclusive"
     return report
 
 
