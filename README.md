@@ -448,6 +448,8 @@ with the first failing line and a next step for each field.
 [Review multiple seeds](tools/rule_report.md#check-several-seeds-together)
 to check that a key distinguishes enough values and flag plans that
 never exercised a required action.
+[Check a combined key](tools/rule_report.md#check-whether-controls-share-a-group)
+to find the first positive and benign records grouped together.
 
 [Check IPS stage order](tools/ips_sequence.md) on the parsed REP-022 stream.
 Measure the shortest complete sequence on one pair and test a time window

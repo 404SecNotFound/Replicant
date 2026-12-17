@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from replicant.config.settings import VENDORS, Settings
@@ -84,12 +84,52 @@ class _AcrossPlans:
     first_fault: dict[str, int] | None = None
 
 
+@dataclass
+class _ControlGroups:
+    """Group by the native tuple before inspecting the source control label."""
+
+    family: str
+    action: str
+    native: tuple[str, ...]
+    positive: dict[tuple[str, ...], int] = field(default_factory=dict)
+    benign: dict[tuple[str, ...], int] = field(default_factory=dict)
+    first_shared: dict[str, int] | None = None
+
+    def observe(self, line: int, event: EventRecord, record: dict[str, str]) -> None:
+        if self.family != f"{event.log_type}:{event.subtype}" or (
+            self.action and event.action != self.action
+        ):
+            return
+        key = tuple(record.get(name, "") for name in self.native)
+        groups = self.positive if event.control == "positive" else self.benign
+        groups.setdefault(key, line)
+        if self.first_shared is None and key in self.positive and key in self.benign:
+            self.first_shared = dict(positive=self.positive[key], benign=self.benign[key])
+
+    def result(self, fields_verdict: str) -> dict[str, Any]:
+        if fields_verdict in ("blocked", "inconclusive"):
+            return dict(verdict=fields_verdict, reason="check_required_fields")
+        shared = len(self.positive.keys() & self.benign.keys())
+        counts = dict(
+            positive_groups=len(self.positive),
+            benign_groups=len(self.benign),
+            shared_groups=shared,
+            first_shared_lines=self.first_shared,
+        )
+        if not self.positive or not self.benign:
+            return dict(counts, verdict="inconclusive", reason="missing_control")
+        if shared:
+            return dict(counts, verdict="blocked", reason="shared_groups")
+        return dict(counts, verdict=fields_verdict, reason="separate")
+
+
 def _profile(
     orch: Orchestrator,
     events: list[EventRecord],
     selectors: dict[str, bool],
     *,
     pool: dict[str, _AcrossPlans] | None = None,
+    separate_controls: bool = False,
     seed: int,
 ) -> dict[str, Any]:
     # Run the grouping audit unchanged. An independent pass on the same plan
@@ -114,6 +154,17 @@ def _profile(
                 )
             )
 
+    groups = None
+    if separate_controls:
+        required = [key for key, needed in selectors.items() if needed]
+        scopes = {key.split("/")[0] for key in required}
+        if len(scopes) != 1:
+            raise ValueError("grouping requires one common family and action")
+        family, _, action = scopes.pop().partition("@")
+        groups = _ControlGroups(
+            family, action, tuple(fields[key]["native"] or "" for key in required)
+        )
+
     for line, event in enumerate(events, 1):
         selected = families.get(f"{event.log_type}:{event.subtype}")
         if not selected:
@@ -121,6 +172,8 @@ def _profile(
         record = parse_cef_line(orch.render_line(event))
         if record["device_vendor"] != _VENDORS[vendor]:
             raise ValueError("unexpected vendor")
+        if groups is not None:
+            groups.observe(line, event, record)
         for key, logical, action in selected:
             # Track equality across the entire set, including out-of-scope
             # actions that could collide with a filter on another seed.
@@ -168,7 +221,11 @@ def _profile(
             if first is not None:
                 pool[key].first_fault = dict(seed=seed, line=first)
 
-    return dict(fields=fields, verdict=_verdict([r for r in fields.values() if r["required"]]))
+    verdict = _verdict([r for r in fields.values() if r["required"]])
+    if groups is None:
+        return dict(fields=fields, verdict=verdict)
+    controls = groups.result(verdict)
+    return dict(fields=fields, control_groups=controls, verdict=controls["verdict"])
 
 
 def review(
@@ -197,6 +254,7 @@ def review(
             plan.events,
             selectors,
             seed=args.seed,
+            separate_controls=args.require_separate_controls,
             pool=pools[vendor] if pools is not None else None,
         )
         for vendor in (args.vendor or VENDORS)
@@ -274,9 +332,16 @@ def review_samples(args: argparse.Namespace) -> dict[str, Any]:
         fields = {
             key: _combined_field(item, samples, vendor, key, minimum) for key, item in pool.items()
         }
-        profiles[vendor] = dict(
-            fields=fields, verdict=_verdict([r for r in fields.values() if r["required"]])
-        )
+        checks = [r for r in fields.values() if r["required"]]
+        profile: dict[str, Any] = dict(fields=fields)
+        if args.require_separate_controls:
+            # Never join independent synthetic runs, even if addresses recur.
+            controls = [
+                dict(s["profiles"][vendor]["control_groups"], seed=s["seed"]) for s in samples
+            ]
+            profile["control_groups_by_seed"] = controls
+            checks.extend(controls)
+        profiles[vendor] = dict(profile, verdict=_verdict(checks))
     first = samples[0]
     return dict(
         schema="replicant-rule-samples-1",
@@ -291,6 +356,22 @@ def review_samples(args: argparse.Namespace) -> dict[str, Any]:
         profiles=profiles,
         verdict=_verdict(list(profiles.values())),
     )
+
+
+def _control_markdown(seed: int, controls: dict[str, Any]) -> str:
+    prefix = f"Control groups · seed {seed} · **{controls['verdict']}**"
+    if controls["reason"] == "check_required_fields":
+        return prefix + " · withheld pending required field checks"
+    details = (
+        f" · {controls['positive_groups']} positive · {controls['benign_groups']} benign"
+        f" · {controls['shared_groups']} shared"
+    )
+    if controls["reason"] == "missing_control":
+        details += " · missing control"
+    pair = controls["first_shared_lines"]
+    if pair:
+        details += f" · positive line {pair['positive']}, benign line {pair['benign']}"
+    return prefix + details
 
 
 def _sample_markdown(data: dict[str, Any]) -> list[str]:
@@ -328,6 +409,8 @@ def _sample_markdown(data: dict[str, Any]) -> list[str]:
                 f"| {row['logical_groups']} / {row['native_groups']} | {absent} "
                 f"| **{row['verdict']}**{issue}{location} | {row['next_step']} |"
             )
+        for controls in profile.get("control_groups_by_seed", []):
+            lines.extend(["", _control_markdown(controls["seed"], controls)])
     return lines
 
 
@@ -376,6 +459,8 @@ def markdown(data: dict[str, Any]) -> str:
                 f"| {row['matched']}/{n} | {row['logical_groups']} / {row['native_groups']} "
                 f"| **{row['verdict']}**{reason} | {row['next_step']} |"
             )
+        if "control_groups" in profile:
+            lines.extend(["", _control_markdown(data["seed"], profile["control_groups"])])
     return "\n".join(lines)
 
 
@@ -397,6 +482,11 @@ def main() -> int:
         type=int,
         help="Require this many distinct groups per required key across all plans",
     )
+    cli.add_argument(
+        "--require-separate-controls",
+        action="store_true",
+        help="Require disjoint positive and benign groups on the combined required key per seed",
+    )
     cli.add_argument("--json", action="store_true")
     args = cli.parse_args()
     try:
@@ -404,7 +494,7 @@ def main() -> int:
     except (KeyError, ValueError, OverflowError, OSError):
         data = dict(
             verdict="inconclusive",
-            reason="Check selectors, unique seeds, group minimum, preset and rendered CEF.",
+            reason="Check selector scopes, unique seeds, group minimum, preset and CEF.",
         )
     data.update(delivery="not_run", detection="not_run")
     print(json.dumps(data, indent=2) if args.json else markdown(data))
