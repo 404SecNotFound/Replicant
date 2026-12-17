@@ -73,7 +73,7 @@ def test_exercise_all_profiles(tmp_path, monkeypatch, capsys, scenario, vendor):
 
 @pytest.fixture
 def compare(tmp_path, monkeypatch, capsys):
-    def invoke(change, code=1, scenario="SCEN-004", strict=False):
+    def invoke(change, code=1, scenario="SCEN-004", strict=False, limit=None):
         from tools.scenario_check import check
 
         root = tmp_path / "fixture"
@@ -98,6 +98,8 @@ def compare(tmp_path, monkeypatch, capsys):
         for key, d in (("a", old), ("b", new)):
             (root / key).write_text(json.dumps(d) if isinstance(d, dict) else d)
         flags = ["--require-clean"] if strict else []
+        if limit is not None:
+            flags.extend(["--max-delay-seconds", limit])
         return run(
             monkeypatch,
             capsys,
@@ -241,6 +243,72 @@ def test_unusable_exports_withhold_metrics(compare, fault):
 
     d = compare(change, code=2)
     assert d["verdict"] == "inconclusive" and "candidate" not in d and "baseline" not in d
+
+
+@pytest.mark.parametrize(("limit", "code"), [(None, 0), (10, 0), (9, 1), (0, 1)])
+def test_delay_uses_first_complete_chain_on_common_clock(compare, limit, code):
+    def change(a, b, p):
+        for export, offsets in ((a, [30, 0]), (b, [50, 10])):
+            for offset in offsets:
+                add(export, [446, 1])
+                export["alerts"][-1]["fired_at"] = 1752625875 + offset
+            # An earlier partial or mixed alert cannot earn a faster time.
+            for lines in ([1], [1, 10, 446]):
+                add(export, lines)
+                export["alerts"][-1]["fired_at"] = 1752625875
+
+    d = compare(change, code=code, limit=limit)
+    assert d["chain_ready_at"] == 1752625875
+    assert d["baseline"]["delay_seconds"] == 0
+    assert d["candidate"]["first_chain_at"] == 1752625885
+    assert d["candidate"]["delay_seconds"] == d["delay_delta_seconds"] == 10
+    assert d["max_delay_seconds"] == limit
+    assert d["regressions"] == (["max_delay_seconds"] if code else [])
+
+
+def test_later_cited_transfer_does_not_restart_clock(compare):
+    def change(a, b, p):
+        add(a, [1, 446])
+        add(b, [83, 564])
+
+    d = compare(change, limit=5257, strict=True)
+    assert d["candidate"]["clean"] and d["candidate"]["delay_seconds"] == 5258
+    assert d["delay_delta_seconds"] == 0
+    assert d["regressions"] == ["max_delay_seconds"]
+
+
+@pytest.mark.parametrize("limit", [-1, 5259])
+def test_invalid_budget_or_short_observation_withholds_delay(compare, limit):
+    d = compare(lambda *args: None, limit=limit, code=2)
+    assert d["verdict"] == "inconclusive" and "baseline" not in d
+
+
+def test_missed_alert_never_satisfies_budget(compare):
+    d = compare(lambda *args: None, limit=0)
+    assert d["candidate"]["delay_seconds"] is d["delay_delta_seconds"] is None
+    assert d["regressions"] == ["max_delay_seconds"]
+
+
+def test_first_possible_full_path_and_recovery(compare):
+    def change(a, b, p):
+        from tools.scenario_alerts import _plan, _streams
+
+        groups, _ = _streams(_plan("SCEN-005", 1337))
+        add(b, [1, *groups[1], 234])
+        b["alerts"][0]["fired_at"] = 1752640885
+
+    d = compare(change, scenario="SCEN-005", limit=0, code=0)
+    assert d["chain_ready_at"] == 1752640885
+    assert d["candidate"]["delay_seconds"] == 0
+    assert d["baseline"]["first_chain_at"] is d["delay_delta_seconds"] is None
+
+
+@pytest.mark.parametrize("limits", [[0], [0, 1]])
+def test_budget_cannot_change_the_exercise(tmp_path, monkeypatch, capsys, limits):
+    root = tmp_path / "fixture"
+    flags = [arg for value in limits for arg in ("--max-delay-seconds", value)]
+    run(monkeypatch, capsys, "SCEN-004", "--exercise", root, *flags, code=2)
+    assert not root.exists()
 
 
 def test_workflow_exercises_both():
