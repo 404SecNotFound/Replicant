@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter, defaultdict
+from itertools import product
 from typing import Any
 
 from replicant.config.settings import VENDORS, Settings
@@ -35,29 +36,45 @@ _DIRECTION = {"fortigate": "FTNTFGTdirection", "paloalto": "cn2", "checkpoint": 
 _FIELDS = ("src", "dst", "rt", "FTNTFGTattackid", "FTNTFGTattack", "FTNTFGTseverity")
 Pair = tuple[str, str]
 Hit = tuple[int, int]  # epoch seconds and zero-based stage
+LocatedHit = tuple[int, int, int]  # plus one-based CEF line
 
 
 def shortest_span(hits: list[Hit], stages: int) -> int | None:
     """Shortest strictly increasing subsequence covering stages 0 through stages - 1."""
-    # For each prefix keep the latest feasible start. Process higher stages
-    # first at a tied timestamp so two simultaneous hits cannot advance it.
-    starts: dict[int, int] = {}
+    match = _shortest([(t, s, i) for i, (t, s) in enumerate(hits, 1)], stages)
+    return match[0] if match else None
+
+
+def _shortest(hits: list[LocatedHit], stages: int) -> tuple[int, tuple[int, ...]] | None:
+    """Retain one source line per stage to explain a limiting span."""
+    # Keep the latest feasible start for each prefix. Higher stages go
+    # first on ties so simultaneous hits cannot advance the sequence.
+    starts: dict[int, tuple[int, tuple[int, ...]]] = {}
+    prefix: tuple[int, ...]
     best = None
-    for when, stage in sorted(hits, key=lambda hit: (hit[0], -hit[1])):
+    for when, stage, line in sorted(hits, key=lambda hit: (hit[0], -hit[1], hit[2])):
         if stage == 0:
-            starts[stage] = when
+            start, prefix = when, ()
         elif stage - 1 in starts:
-            starts[stage] = starts[stage - 1]
+            start, prefix = starts[stage - 1]
         else:
             continue
-        if stage == stages - 1:
-            span = when - starts[stage]
-            best = span if best is None else min(best, span)
+        chain = (*prefix, line)
+        if stage not in starts or start > starts[stage][0]:
+            starts[stage] = (start, chain)
+        if stage == stages - 1 and (best is None or when - start < best[0]):
+            best = (when - start, chain)
     return best
 
 
 def _profile(
-    orch: Orchestrator, events: list[EventRecord], stages: int, target: Pair, window: int | None
+    orch: Orchestrator,
+    events: list[EventRecord],
+    stages: int,
+    target: Pair,
+    window: int | None,
+    *,
+    include_lines: bool = False,
 ) -> dict[str, Any]:
     profile = orch.profile
     vendor = profile.name
@@ -76,7 +93,7 @@ def _profile(
         for signature, identifier in signatures:
             lookup[signature, identifier, native_level, name == "exfil"] = i
 
-    pairs: dict[Pair, list[Hit]] = defaultdict(list)
+    pairs: dict[Pair, list[LocatedHit]] = defaultdict(list)
     faults: Counter[str] = Counter()
     first = None
     outgoing_rows = 0
@@ -121,7 +138,7 @@ def _profile(
             )
         )
         if stage is not None:
-            pairs[pair].append((event_epoch(record), stage))
+            pairs[pair].append((event_epoch(record), stage, line))
 
     if faults:
         return dict(
@@ -131,17 +148,18 @@ def _profile(
             first_fault_line=first,
             native=keys,
         )
-    spans = {pair: shortest_span(hits, stages) for pair, hits in pairs.items()}
+    sequences = {pair: _shortest(hits, stages) for pair, hits in pairs.items()}
     matched = {
         pair
-        for pair, span in spans.items()
-        if span is not None and (window is None or span <= window)
+        for pair, match in sequences.items()
+        if match is not None and (window is None or match[0] <= window)
     }
     reverse = sum(
-        shortest_span([(t, stages - 1 - s) for t, s in hits], stages) is not None
+        shortest_span([(t, stages - 1 - s) for t, s, _ in hits], stages) is not None
         for hits in pairs.values()
     )
-    minimum = spans.get(target)
+    sequence = sequences.get(target)
+    minimum = sequence[0] if sequence else None
     reason = None
     if minimum is None:
         reason = "missing_sequence"
@@ -151,7 +169,7 @@ def _profile(
         reason = "unexpected_reverse_count"
     elif target not in matched:
         reason = "window_too_short"
-    return dict(
+    result: dict[str, Any] = dict(
         verdict="blocked" if reason else "pass",
         reason=reason,
         native=keys,
@@ -160,19 +178,27 @@ def _profile(
         ordered_pairs=len(matched),
         other_ordered_pairs=len(matched - {target}),
         reverse_pairs=reverse,
-        all_stages_pairs=sum(len({s for _, s in hits}) == stages for hits in pairs.values()),
+        all_stages_pairs=sum(len({s for _, s, _ in hits}) == stages for hits in pairs.values()),
     )
+    if include_lines and sequence:
+        result["stage_lines"] = list(sequence[1])
+    return result
 
 
-def review(args: argparse.Namespace) -> dict[str, Any]:
-    if args.window_seconds is not None and args.window_seconds < 1:
-        raise ValueError("invalid window")
-    catalog = load_catalog(TECHNIQUE_CATALOG)
-    plan = Orchestrator(catalog, Settings()).build_plan(
+def _sample(
+    planner: Orchestrator,
+    renderers: dict[str, Orchestrator],
+    seed: int,
+    intensity: str,
+    window: int | None,
+    *,
+    include_lines: bool,
+) -> dict[str, Any]:
+    plan = planner.build_plan(
         RunRequest(
             technique_id="REP-022",
-            seed=args.seed,
-            intensity=args.intensity,
+            seed=seed,
+            intensity=intensity,
             controls="both",
             no_send=True,
         )
@@ -191,37 +217,109 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     target = (positive[0].src, positive[0].dst)
     stages = int(plan.effective_params["stages"])
     profiles = {
-        vendor: _profile(
-            Orchestrator(catalog, Settings(vendor=vendor)),
-            plan.events,
-            stages,
-            target,
-            args.window_seconds,
-        )
-        for vendor in (args.vendor or VENDORS)
+        vendor: _profile(renderer, plan.events, stages, target, window, include_lines=include_lines)
+        for vendor, renderer in renderers.items()
     }
     return dict(
-        schema="replicant-ips-sequence-1",
-        technique=plan.technique_id,
-        scope="Local ordered IPS stages only, independent of action filters",
-        intensity=args.intensity,
-        seed=args.seed,
+        intensity=intensity,
+        seed=seed,
         events=len(plan.events),
         plan_sha256=plan_digest(plan.events),
         stages=stages,
-        window_seconds=args.window_seconds,
         profiles=profiles,
         verdict="pass" if all(p["verdict"] == "pass" for p in profiles.values()) else "blocked",
     )
 
 
+def _comparison(plans: list[dict[str, Any]], windows: list[int]) -> dict[str, Any]:
+    """Only estimate a common minimum when every unbounded control check passes."""
+    samples = [
+        dict(
+            seed=p["seed"],
+            intensity=p["intensity"],
+            vendor=vendor,
+            minimum_seconds=row["minimum_seconds"],
+        )
+        for p in plans
+        for vendor, row in p["profiles"].items()
+        if row["verdict"] == "pass"
+    ]
+    total = sum(len(p["profiles"]) for p in plans)
+    report: dict[str, Any] = dict(
+        schema="replicant-ips-windows-1",
+        plans=plans,
+        samples=total,
+        minimum_seconds=None,
+        limiting_samples=[],
+        windows=[],
+        verdict="blocked",
+    )
+    if len(samples) != total:
+        return dict(report, reason="incomplete_measurements", blocked_samples=total - len(samples))
+    minimum = max(s["minimum_seconds"] for s in samples)
+    report.update(
+        minimum_seconds=minimum,
+        limiting_samples=[s for s in samples if s["minimum_seconds"] == minimum],
+        verdict="pass",
+    )
+    for window in windows:
+        misses = [s for s in samples if s["minimum_seconds"] > window]
+        report["windows"].append(
+            dict(
+                window_seconds=window,
+                matched_samples=total - len(misses),
+                missed_samples=misses,
+                verdict="blocked" if misses else "pass",
+            )
+        )
+        if misses:
+            report["verdict"] = "blocked"
+    return report
+
+
+def _selections(value: Any) -> list[Any]:
+    """Older Python callers supply scalars. The CLI permits multiple selections."""
+    if value is None:
+        return []
+    return value if isinstance(value, list) else [value]
+
+
+def review(args: argparse.Namespace) -> dict[str, Any]:
+    seeds = _selections(args.seed) or [1337]
+    levels = _selections(args.intensity) or ["low"]
+    windows = _selections(args.window_seconds)
+    vendors = args.vendor or VENDORS
+    if (
+        min(seeds) < 0
+        or any(w < 1 for w in windows)
+        or any(len(items) != len(set(items)) for items in (seeds, levels, windows, vendors))
+    ):
+        raise ValueError("invalid selection")
+    catalog = load_catalog(TECHNIQUE_CATALOG)
+    planner = Orchestrator(catalog, Settings())
+    renderers = {v: Orchestrator(catalog, Settings(vendor=v)) for v in vendors}
+    single = len(seeds) == len(levels) == 1 and len(windows) <= 1
+    window = windows[0] if single and windows else None
+    plans = [
+        _sample(planner, renderers, seed, level, window, include_lines=not single)
+        for seed, level in product(seeds, levels)
+    ]
+    common = dict(
+        technique="REP-022",
+        scope="Local ordered IPS stages only, independent of action filters",
+    )
+    if single:
+        return dict(common, schema="replicant-ips-sequence-1", window_seconds=window, **plans[0])
+    return dict(common, **_comparison(plans, windows))
+
+
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--vendor", action="append", choices=VENDORS)
-    cli.add_argument("--seed", type=int, default=1337)
-    cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
+    cli.add_argument("--seed", type=int, action="append", help="Repeat for additional seeds")
+    cli.add_argument("--intensity", choices=("low", "medium", "high"), action="append")
     cli.add_argument(
-        "--window-seconds", type=int, help="Inclusive maximum span from first to last stage"
+        "--window-seconds", type=int, action="append", help="Repeat to compare inclusive spans"
     )
     try:
         data = review(cli.parse_args())

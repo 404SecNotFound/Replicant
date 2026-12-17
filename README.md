@@ -450,6 +450,8 @@ never exercised a required action.
 [Check IPS stage order](tools/ips_sequence.md) on the parsed REP-022 stream.
 Measure the shortest complete sequence on one pair and test a time window
 against the reversed control and noise.
+[Compare seeds and presets](tools/ips_sequence.md#compare-seeds-and-presets)
+to find which sequences need the longest window and see their source lines.
 
 For a review meeting, [create a printable validation brief and analyst report](tools/validation_report.md).
 The reports separate current runs, stale evidence, synthetic rule results and paired lab observations.
