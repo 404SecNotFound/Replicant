@@ -98,6 +98,7 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str) -> dict[str, Any
     positive, negative = _streams(plan)
     false_by_stage = dict.fromkeys(negative, 0)
     chain = false = mixed = partial = 0
+    first_chain_at = None
     ids = set()
     for alert in revision.alerts:
         lines = set(alert.lines)
@@ -122,10 +123,13 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str) -> dict[str, Any
             plan.scenario_id != "SCEN-005" or lines.issuperset(positive[1])
         ):
             chain += 1
+            if first_chain_at is None or alert.fired_at < first_chain_at:
+                first_chain_at = alert.fired_at
         else:
             partial += 1
     return dict(
         chain_alerts=chain,
+        first_chain_at=first_chain_at,
         missed=not chain,
         repeats=max(0, chain - 1),
         false_alerts=false,
@@ -136,7 +140,22 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str) -> dict[str, Any
     )
 
 
-def _compare(plan: ComposedPlan, digest: str, paths: list[Path], strict: bool) -> dict[str, Any]:
+def _ready_at(plan: ComposedPlan) -> int:
+    """Earliest possible complete support, independent of which rows a rule cites."""
+    positive, _ = _streams(plan)
+    if not all(positive):
+        raise ValueError("missing stage support")
+    # SCEN-005 needs every login leg. Other stages need one positive
+    # observation each. _streams already excludes SCEN-004 history.
+    required = [lines[0] for lines in positive]
+    if plan.scenario_id == "SCEN-005":
+        required[1] = positive[1][-1]
+    return max(plan.events[line - 1].eventtime for line in required)
+
+
+def _compare(
+    plan: ComposedPlan, digest: str, paths: list[Path], strict: bool, max_delay: int | None = None
+) -> dict[str, Any]:
     raw = [p.read_bytes() for p in paths]
     a, b = [Revision.model_validate(load_evidence(r)) for r in raw]
     if (
@@ -146,6 +165,13 @@ def _compare(plan: ComposedPlan, digest: str, paths: list[Path], strict: bool) -
     ):
         raise ValueError("incompatible revisions")
     before, after = (_score(plan, rev, digest) for rev in (a, b))
+    ready = _ready_at(plan)
+    if max_delay is not None and (max_delay < 0 or a.observed_through < ready + max_delay):
+        raise ValueError("invalid delay or incomplete observation window")
+    for score in (before, after):
+        first = score["first_chain_at"]
+        score["delay_seconds"] = None if first is None else first - ready
+    old, new = before["delay_seconds"], after["delay_seconds"]
     regressions = [
         k for k in ("missed", "repeats", "mixed", "partial", "false_alerts") if after[k] > before[k]
     ]
@@ -154,9 +180,14 @@ def _compare(plan: ComposedPlan, digest: str, paths: list[Path], strict: bool) -
         for tid, count in after["false_by_stage"].items()
         if count > before["false_by_stage"][tid]
     )
+    if max_delay is not None and (new is None or new > max_delay):
+        regressions.append("max_delay_seconds")
     if strict and not after["clean"]:
         regressions.append("require_clean")
     return dict(
+        chain_ready_at=ready,
+        max_delay_seconds=max_delay,
+        delay_delta_seconds=None if old is None or new is None else new - old,
         baseline=before,
         candidate=after,
         regressions=regressions,
@@ -228,12 +259,21 @@ def main() -> int:
     cli.add_argument("--seed", type=int, default=1337)
     cli.add_argument("--parsed", type=Path)
     cli.add_argument("--require-clean", action="store_true")
+    cli.add_argument(
+        "--max-delay-seconds",
+        type=int,
+        action="append",
+        help="Require the first complete candidate alert within this many synthetic seconds",
+    )
     mode = cli.add_mutually_exclusive_group(required=True)
     mode.add_argument("--compare", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
     mode.add_argument("--exercise", type=Path, help="new directory for synthetic examples")
     args = cli.parse_args()
     try:
-        if args.exercise and (args.parsed or args.require_clean):
+        limits = args.max_delay_seconds or []
+        if len(limits) > 1 or (limits and limits[0] < 0):
+            raise ValueError("one nonnegative delay required")
+        if args.exercise and (args.parsed or args.require_clean or limits):
             raise ValueError("exercise scope")
         report = scenario_check.check(
             args.vendor, args.seed, args.exercise, args.parsed, args.scenario
@@ -245,7 +285,9 @@ def main() -> int:
         result = (
             _exercise(args.exercise, plan, digest)
             if args.exercise
-            else _compare(plan, digest, args.compare, args.require_clean)
+            else _compare(
+                plan, digest, args.compare, args.require_clean, limits[0] if limits else None
+            )
         )
         result.update(
             schema="replicant-scenario-alerts-1",
@@ -260,7 +302,7 @@ def main() -> int:
     except (KeyError, ValueError, OSError, OverflowError, RecursionError, TypeError):
         result = dict(
             verdict="inconclusive",
-            reason="Check parsed rows, observation bounds, revisions and alert evidence.",
+            reason="Check parsed rows, query bounds, delay limit, revisions and alerts.",
         )
     print(json.dumps(dict(result, delivery="not_run", detection="not_run"), indent=2))
     return {"pass": 0, "no_regression": 0, "regression": 1, "fail": 1, "inconclusive": 2}[

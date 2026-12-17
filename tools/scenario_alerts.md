@@ -70,3 +70,38 @@ attribution remain the reviewer's responsibility.
   metrics for incomplete or inconsistent evidence. Review the parser
   export first. Reports omit raw lines, labels and alert identifiers.
   Delivery and live detection remain unmeasured.
+
+## Check alert delay
+
+Both revisions share one start time on the synthetic event clock.
+`chain_ready_at` is the first second when a complete chain could be
+supported. SCEN-004 needs staging and the first current transfer after
+the history. SCEN-005 needs a VPN event, the last required login leg
+and a share flow. Citing a later event cannot restart the clock.
+
+Each revision reports the earliest complete `first_chain_at` and the
+elapsed `delay_seconds`, regardless of export order. Mixed, partial and
+benign alerts never start or stop this timer. A miss has no delay.
+`delay_delta_seconds` is candidate minus baseline, or null if either
+revision missed. A positive delta means the candidate was slower.
+Timing alone does not affect the default verdict.
+
+To require a timely candidate alert, give one nonnegative
+`--max-delay-seconds` with `--compare`. Both observation windows must
+cover the entire deadline or the tool returns exit 2 without metrics.
+A miss or delay above the inclusive limit returns exit 1, even when
+the baseline has the same problem. Add `--require-clean` to also
+exclude repeat alerts and noise.
+
+```sh
+dir=out/timing
+python -m tools.scenario_alerts --scenario SCEN-005 --seed 1337 --exercise "$dir"
+python -m tools.scenario_alerts --scenario SCEN-005 --seed 1337 \
+  --parsed "$dir/local.json" --compare "$dir/baseline.json" "$dir/unchanged.json" \
+  --require-clean --max-delay-seconds 812
+```
+
+The exercise places its fabricated alerts at the end of the fixture,
+812 seconds after the chain became observable. A limit of 811 fails.
+This measures synthetic event time only. Live processing latency requires
+independent lab timestamps.

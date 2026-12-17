@@ -105,6 +105,10 @@ jobs:
             python -m tools.scenario_alerts --scenario "$scenario" --seed 1337 \
               --exercise "out/alerts/$scenario" > "out/alerts/$scenario.json"
           done
+          dir=out/alerts/SCEN-005
+          python -m tools.scenario_alerts --scenario SCEN-005 --seed 1337 \
+            --parsed "$dir/local.json" --compare "$dir/baseline.json" "$dir/unchanged.json" \
+            --require-clean --max-delay-seconds 812 > "$dir/delay.json"
       - name: Check normalized fields for the four reference specs
         run: |
           for vendor in fortigate paloalto checkpoint; do
