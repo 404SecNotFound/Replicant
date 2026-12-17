@@ -97,6 +97,8 @@ jobs:
           python -m tools.ips_sequence --seed 1337 --seed 42 \
             --intensity low --intensity medium --intensity high \
             --window-seconds 1524 > out/ips-windows.json
+          python -m tools.ips_sequence --seed 1337 --intensity low \
+            --max-gap-seconds 560 --window-seconds 1061 > out/ips-gaps.json
       - name: Paired checks and TCP loopback
         run: python -m tools.regression --suite tools/regression.yaml --out out/smoke
       - name: Export a renewal suite from the passing FortiGate smoke checks

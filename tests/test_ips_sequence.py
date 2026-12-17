@@ -302,3 +302,92 @@ def test_shortest_source_lines_are_strict_and_stable_at_ties():
     hits = [(9, 2, 6), (1, 0, 1), (5, 0, 2), (5, 1, 3), (7, 1, 5), (7, 1, 4)]
     assert _shortest(hits, 3) == (4, (2, 4, 6))
     assert _shortest(hits[:4], 3) == (8, (1, 3, 6))
+
+
+def test_gap_and_total_span_must_hold_on_the_same_lines(monkeypatch, capsys):
+    ok = run(monkeypatch, capsys, "--max-gap-seconds", "560", "--window-seconds", "1061")
+    assert ok["max_gap_seconds"] == 560
+    for profile in ok["profiles"].values():
+        assert profile["minimum_gap_seconds"] == 560
+        assert profile["stage_lines"] == [5, 18, 28]
+        assert profile["stage_gaps_seconds"] == [560, 501]
+        assert profile["minimum_seconds"] == 1061
+        assert profile["reverse_pairs"] == 1
+    short = run(monkeypatch, capsys, "--max-gap-seconds", "559", "--window-seconds", "9999", code=1)
+    for profile in short["profiles"].values():
+        assert profile["reason"] == "gap_too_short"
+        assert profile["minimum_gap_seconds"] == 560
+        assert profile["minimum_seconds"] is None
+        assert profile["ordered_pairs"] == 0 and profile["reverse_pairs"] == 1
+        assert "stage_lines" not in profile and "stage_gaps_seconds" not in profile
+    span = run(monkeypatch, capsys, "--max-gap-seconds", "560", "--window-seconds", "1060", code=1)
+    assert all(p["reason"] == "window_too_short" for p in span["profiles"].values())
+
+
+def test_common_window_requires_feasible_gaps_for_every_sample(monkeypatch, capsys):
+    flags = [
+        "--seed",
+        "42",
+        "--intensity",
+        "low",
+        "--intensity",
+        "high",
+        "--window-seconds",
+        "1524",
+    ]
+    data = run(monkeypatch, capsys, *flags, "--max-gap-seconds", "769")
+    assert data["minimum_seconds"] == 1524 and data["windows"][0]["matched_samples"] == 12
+    for plan in data["plans"]:
+        for profile in plan["profiles"].values():
+            assert len(profile["stage_gaps_seconds"]) == plan["stages"] - 1
+            assert max(profile["stage_gaps_seconds"]) <= 769
+            assert sum(profile["stage_gaps_seconds"]) == profile["minimum_seconds"]
+    blocked = run(monkeypatch, capsys, *flags, "--max-gap-seconds", "768", code=1)
+    assert blocked["minimum_seconds"] is None and blocked["windows"] == []
+    assert blocked["blocked_samples"] == 3
+    assert blocked["plans"][2]["profiles"]["checkpoint"]["minimum_gap_seconds"] == 769
+
+
+@pytest.mark.parametrize("gaps", [("0",), ("-1",), ("1", "2")])
+def test_invalid_gap_limit(monkeypatch, capsys, gaps):
+    flags = [flag for g in gaps for flag in ("--max-gap-seconds", g)]
+    assert "profiles" not in run(monkeypatch, capsys, *flags, code=2)
+
+
+def test_gap_limit_can_require_a_longer_sequence():
+    from tools.ips_sequence import _shortest
+
+    hits = [(0, 0, 1), (1, 1, 2), (7, 2, 3), (20, 0, 4), (24, 1, 5), (28, 2, 6)]
+    assert _shortest(hits, 3) == (7, (1, 2, 3))
+    assert _shortest(hits, 3, 4) == (8, (4, 5, 6))
+    assert _shortest(hits, 3, 3) is None
+
+
+def test_gap_search_matches_all_strict_subsequences():
+    from itertools import pairwise, product
+    from random import Random
+
+    from tools.ips_sequence import _minimum_gap, _shortest
+
+    rng = Random(1337)
+    for stages in (3, 4, 5):
+        for _ in range(50):
+            hits = [(rng.randrange(12), s, i + 1) for i, s in enumerate(list(range(stages)) * 3)]
+            choices = [[(t, line) for t, s, line in hits if s == i] for i in range(stages)]
+            valid = {}
+            for chain in product(*choices):
+                gaps = [b[0] - a[0] for a, b in pairwise(chain)]
+                if min(gaps) > 0:
+                    valid[tuple(line for _, line in chain)] = (sum(gaps), max(gaps))
+            if valid:
+                assert _minimum_gap(hits, stages, min(valid.values())[0]) == min(
+                    g for _, g in valid.values()
+                )
+            for limit in (1, 2, 3, 5, 10):
+                expected = min((span for span, g in valid.values() if g <= limit), default=None)
+                match = _shortest(hits, stages, limit)
+                if expected is None:
+                    assert match is None
+                else:
+                    assert match and match[0] == valid[match[1]][0] == expected
+                    assert valid[match[1]][1] <= limit

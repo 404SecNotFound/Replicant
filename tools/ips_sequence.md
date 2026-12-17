@@ -45,7 +45,7 @@ to check a separate requirement on `utm:ips/act`.
 | Field | Meaning |
 | --- | --- |
 | `minimum_seconds` | Shortest complete span on the expected pair before applying the window. |
-| `ordered_pairs` | Pairs satisfying order and the requested span, or order alone if the window is omitted. |
+| `ordered_pairs` | Pairs satisfying order and all requested timing limits. |
 | `other_ordered_pairs` | Matching pairs outside the expected target. |
 | `all_stages_pairs`, `reverse_pairs` | Pairs with all stages in any order, and pairs with a complete reversed sequence. Both check the whole sample independent of the time limit. |
 | `outgoing_rows` | All outbound alerts including controls. |
@@ -64,7 +64,7 @@ production threshold, external parser behavior, delivery or detection.
 Repeat an option with different values to compare the full combination
 of seeds, presets and profiles. Each profile parses each plan once.
 A comparison checks the reversed control and all other pairs over the
-whole plan before testing any time limit.
+whole plan before testing the requested total windows.
 
 ```sh
 python -m tools.ips_sequence --seed 1337 --seed 42 \
@@ -88,15 +88,42 @@ plan digest and inspect `stage_lines` in the selected profile. Here the
 three stages occur on lines 9, 16 and 28 of the plan's CEF, in order.
 Only one shortest sequence is shown per profile.
 
-- Read `plans` for the measurements before applying a time limit. A
+- Read `plans` for the measurements before applying a total window. A
   field or control blocker withholds the common minimum and all window
   comparisons. An incomplete plan makes the entire request inconclusive.
 - Read `windows` for how many samples matched and which ones missed each
   limit. Omitting the windows measures the common minimum alone.
   Exit 0 requires every requested window to work on every sample.
 - The comparison uses `replicant-ips-windows-1`. One seed, one preset
-  and at most one time limit keep the original report format.
+  and at most one total window keep the original report format.
   Duplicate selections, negative seeds and nonpositive windows exit 2.
 
 The offline workflow retains `ips-windows.json` for the 1,524-second
 boundary in this example. A different seed can require a longer span.
+
+## Limit time between stages
+
+Set one positive `--max-gap-seconds` to cap the time between consecutive
+stages. The cap is inclusive. Events from other pairs and unrelated rows
+do not reset the clock. All gaps and the total window must hold on the
+same strictly increasing sequence.
+
+```sh
+python -m tools.ips_sequence --seed 1337 --intensity low \
+  --max-gap-seconds 560 --window-seconds 1061
+```
+
+In this sample, lines 5, 15 and 28 span 1,061 seconds but have a
+573-second gap. Lines 5, 18 and 28 meet both limits with gaps of 560
+and 501 seconds. Reducing the gap limit to 559 blocks the match even
+with a longer total window.
+
+- `minimum_gap_seconds` is the smallest possible maximum gap on the
+  target before imposing a total window. It can come from a longer chain.
+- `minimum_seconds` is the shortest span under the requested gap cap.
+  Inspect `stage_lines` and `stage_gaps_seconds` to see that chain. With
+  `gap_too_short` there is no such chain and the span is null.
+- For several samples, the same cap applies before comparing windows.
+  A blocked sample withholds the common span and window results.
+  Reverse controls still cover the whole sample. Omitting the cap keeps
+  the original reports.

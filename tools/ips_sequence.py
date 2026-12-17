@@ -18,7 +18,7 @@ from __future__ import annotations
 import argparse
 import json
 from collections import Counter, defaultdict
-from itertools import product
+from itertools import pairwise, product
 from typing import Any
 
 from replicant.config.settings import VENDORS, Settings
@@ -45,26 +45,51 @@ def shortest_span(hits: list[Hit], stages: int) -> int | None:
     return match[0] if match else None
 
 
-def _shortest(hits: list[LocatedHit], stages: int) -> tuple[int, tuple[int, ...]] | None:
+def _shortest(
+    hits: list[LocatedHit], stages: int, max_gap: int | None = None
+) -> tuple[int, tuple[int, ...]] | None:
     """Retain one source line per stage to explain a limiting span."""
     # Keep the latest feasible start for each prefix. Higher stages go
     # first on ties so simultaneous hits cannot advance the sequence.
-    starts: dict[int, tuple[int, tuple[int, ...]]] = {}
+    # For a bounded gap, refresh equal-start prefixes when they end later.
+    # Feasible starts per stage never decrease as we advance through time.
+    # A later end with an equal or later start dominates for all future hits.
+    starts: dict[int, tuple[int, int, tuple[int, ...]]] = {}
     prefix: tuple[int, ...]
     best = None
     for when, stage, line in sorted(hits, key=lambda hit: (hit[0], -hit[1], hit[2])):
         if stage == 0:
             start, prefix = when, ()
         elif stage - 1 in starts:
-            start, prefix = starts[stage - 1]
+            start, end, prefix = starts[stage - 1]
+            if max_gap is not None and when - end > max_gap:
+                continue
         else:
             continue
         chain = (*prefix, line)
-        if stage not in starts or start > starts[stage][0]:
-            starts[stage] = (start, chain)
+        prior = starts.get(stage)
+        if (
+            prior is None
+            or start > prior[0]
+            or (max_gap is not None and start == prior[0] and when > prior[1])
+        ):
+            starts[stage] = (start, when, chain)
         if stage == stages - 1 and (best is None or when - start < best[0]):
             best = (when - start, chain)
     return best
+
+
+def _minimum_gap(hits: list[LocatedHit], stages: int, span: int) -> int:
+    """Smallest feasible adjacent gap before imposing any total window."""
+    # Any complete span is an upper bound. Loosening a gap preserves feasibility.
+    low, high = 1, span
+    while low < high:
+        mid = (low + high) // 2
+        if _shortest(hits, stages, mid) is None:
+            low = mid + 1
+        else:
+            high = mid
+    return low
 
 
 def _profile(
@@ -75,6 +100,7 @@ def _profile(
     window: int | None,
     *,
     include_lines: bool = False,
+    max_gap: int | None = None,
 ) -> dict[str, Any]:
     profile = orch.profile
     vendor = profile.name
@@ -148,7 +174,7 @@ def _profile(
             first_fault_line=first,
             native=keys,
         )
-    sequences = {pair: _shortest(hits, stages) for pair, hits in pairs.items()}
+    sequences = {pair: _shortest(hits, stages, max_gap) for pair, hits in pairs.items()}
     matched = {
         pair
         for pair, match in sequences.items()
@@ -161,8 +187,13 @@ def _profile(
     sequence = sequences.get(target)
     minimum = sequence[0] if sequence else None
     reason = None
+    gap_floor = None
+    if max_gap is not None and target in pairs:
+        unrestricted = _shortest(pairs[target], stages)
+        if unrestricted:
+            gap_floor = _minimum_gap(pairs[target], stages, unrestricted[0])
     if minimum is None:
-        reason = "missing_sequence"
+        reason = "gap_too_short" if gap_floor is not None else "missing_sequence"
     elif matched - {target}:
         reason = "ordered_control"
     elif reverse != 1:
@@ -180,7 +211,12 @@ def _profile(
         reverse_pairs=reverse,
         all_stages_pairs=sum(len({s for _, s, _ in hits}) == stages for hits in pairs.values()),
     )
-    if include_lines and sequence:
+    if max_gap is not None:
+        result["minimum_gap_seconds"] = gap_floor
+        if sequence:
+            times = {line: t for t, _, line in pairs[target]}
+            result["stage_gaps_seconds"] = [times[b] - times[a] for a, b in pairwise(sequence[1])]
+    if (include_lines or max_gap is not None) and sequence:
         result["stage_lines"] = list(sequence[1])
     return result
 
@@ -193,6 +229,7 @@ def _sample(
     window: int | None,
     *,
     include_lines: bool,
+    max_gap: int | None,
 ) -> dict[str, Any]:
     plan = planner.build_plan(
         RunRequest(
@@ -217,7 +254,15 @@ def _sample(
     target = (positive[0].src, positive[0].dst)
     stages = int(plan.effective_params["stages"])
     profiles = {
-        vendor: _profile(renderer, plan.events, stages, target, window, include_lines=include_lines)
+        vendor: _profile(
+            renderer,
+            plan.events,
+            stages,
+            target,
+            window,
+            include_lines=include_lines,
+            max_gap=max_gap,
+        )
         for vendor, renderer in renderers.items()
     }
     return dict(
@@ -232,7 +277,7 @@ def _sample(
 
 
 def _comparison(plans: list[dict[str, Any]], windows: list[int]) -> dict[str, Any]:
-    """Only estimate a common minimum when every unbounded control check passes."""
+    """Only estimate a common minimum when all controls pass before applying the total window."""
     samples = [
         dict(
             seed=p["seed"],
@@ -288,6 +333,10 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     seeds = _selections(args.seed) or [1337]
     levels = _selections(args.intensity) or ["low"]
     windows = _selections(args.window_seconds)
+    gaps = _selections(getattr(args, "max_gap_seconds", None))
+    if len(gaps) > 1 or any(type(g) is not int or g < 1 for g in gaps):
+        raise ValueError("choose one positive maximum gap")
+    max_gap = gaps[0] if gaps else None
     vendors = args.vendor or VENDORS
     if (
         min(seeds) < 0
@@ -301,13 +350,15 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     single = len(seeds) == len(levels) == 1 and len(windows) <= 1
     window = windows[0] if single and windows else None
     plans = [
-        _sample(planner, renderers, seed, level, window, include_lines=not single)
+        _sample(planner, renderers, seed, level, window, include_lines=not single, max_gap=max_gap)
         for seed, level in product(seeds, levels)
     ]
-    common = dict(
+    common: dict[str, Any] = dict(
         technique="REP-022",
         scope="Local ordered IPS stages only, independent of action filters",
     )
+    if max_gap is not None:
+        common["max_gap_seconds"] = max_gap
     if single:
         return dict(common, schema="replicant-ips-sequence-1", window_seconds=window, **plans[0])
     return dict(common, **_comparison(plans, windows))
@@ -321,10 +372,18 @@ def main() -> int:
     cli.add_argument(
         "--window-seconds", type=int, action="append", help="Repeat to compare inclusive spans"
     )
+    cli.add_argument(
+        "--max-gap-seconds",
+        type=int,
+        action="append",
+        help="One inclusive limit between consecutive stages on the same sequence",
+    )
     try:
         data = review(cli.parse_args())
     except (KeyError, ValueError, OverflowError, OSError):
-        data = dict(verdict="inconclusive", reason="Check the window, controls and CEF rendering.")
+        data = dict(
+            verdict="inconclusive", reason="Check the gaps, window, controls and CEF rendering."
+        )
     print(json.dumps(dict(data, delivery="not_run", detection="not_run"), indent=2))
     return {"pass": 0, "blocked": 1, "inconclusive": 2}[data["verdict"]]
 

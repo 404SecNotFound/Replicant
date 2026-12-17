@@ -458,6 +458,8 @@ Measure the shortest complete sequence on one pair and test a time window
 against the reversed control and noise.
 [Compare seeds and presets](tools/ips_sequence.md#compare-seeds-and-presets)
 to find which sequences need the longest window and see their source lines.
+[Limit the gap between stages](tools/ips_sequence.md#limit-time-between-stages)
+to check whether one sequence meets both timing requirements.
 
 For a review meeting, [create a printable validation brief and analyst report](tools/validation_report.md).
 The reports separate current runs, stale evidence, synthetic rule results and paired lab observations.
