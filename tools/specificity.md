@@ -235,6 +235,40 @@ the changed denominator.
   tool never skips a gap to connect the surrounding points.
 
 The report omits event and alert rows. Keep labels non-sensitive and
-reports private. Observation times are supplied by the reviewer. The
-report measures synthetic history and cannot establish evidence freshness,
-live rule execution or production alert rates.
+reports private. Without an age limit, the report compares historical
+observations regardless of age.
+
+## Check the age of the latest observation
+
+Supply `--max-days` to require a recent final observation. Add
+`--warn-days` for advance notice. This example uses the exercise files
+above with deliberately old timestamps. It should exit 2.
+
+```sh
+python -m tools.quality_trends --seed 1337 --max-days 30 --warn-days 7 \
+  --point 1700000000 out/exercise/reference.json \
+  --point 1700259200 out/exercise/unchanged.json
+```
+
+Age uses the reviewer-supplied observation time. The synthetic event
+clock, query bounds and file modification times do not establish when
+a rule was tested. Record the actual observation time for each export.
+A new review of the same files does not renew them.
+
+- The age limit must be a positive number of whole days. Each day is
+  86,400 seconds. An observation exactly at the limit is still current.
+  `expires_at` is the first stale Unix second.
+- The optional warning period is a nonnegative number of whole days.
+  A current observation whose deadline falls within that period,
+  including the boundary, is `expiring`. This warning preserves the
+  comparison exit code.
+- `replicant-trends-2` records the check time, policy, expiry and
+  `freshness` for the latest observation. Each point has its own status
+  and deadline. Only the latest point controls the age check.
+- When the latest point is stale, the verdict is `inconclusive` (exit 2).
+  Read `trend_verdict` for the historical comparison, including any
+  regression. Older points still contribute to both comparisons.
+  An invalid export anywhere still withholds the series.
+
+The tool cannot authenticate observation times or verify live SIEM
+execution. These results describe synthetic rule tests only.

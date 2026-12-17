@@ -30,10 +30,10 @@ def history(tmp_path_factory):
     return root
 
 
-def run(monkeypatch, capsys, *paths, times=None, seed=1337):
+def run(monkeypatch, capsys, *paths, times=None, seed=1337, options=()):
     from tools.quality_trends import main
 
-    args = ["quality_trends", "--seed", str(seed)]
+    args = ["quality_trends", "--seed", str(seed), *options]
     for i, path in enumerate(paths):
         args.extend(["--point", str(times[i] if times else 1700000000 + i), str(path)])
     monkeypatch.setattr(sys, "argv", args)
@@ -149,3 +149,87 @@ def test_no_series_from_incompatible_points(history, tmp_path, monkeypatch, caps
     paths = [first] if fault == "one" else [first, mid, last]
     code, result = run(monkeypatch, capsys, *paths, **options)
     assert code == 2 and result["verdict"] == "inconclusive" and "points" not in result
+
+
+@pytest.mark.parametrize(
+    ("age", "state", "status"),
+    [
+        (0, "current", 0),
+        (23 * 86400, "current", 0),
+        (23 * 86400 + 1, "expiring", 0),
+        (30 * 86400, "expiring", 0),
+        (30 * 86400 + 1, "stale", 2),
+    ],
+)
+def test_freshness_uses_the_observation_clock(history, monkeypatch, capsys, age, state, status):
+    from tools import quality_trends
+
+    last = 1700000000
+    monkeypatch.setattr(quality_trends.time, "time", lambda: last + age)
+    code, report = run(
+        monkeypatch,
+        capsys,
+        history / "reference.json",
+        history / "unchanged.json",
+        times=[last - 40 * 86400, last],
+        options=["--max-days", "30", "--warn-days", "7"],
+    )
+    assert code == status
+    assert report["schema"] == "replicant-trends-2"
+    assert report["max_days"] == 30 and report["warn_days"] == 7
+    assert report["checked_at"] == last + age
+    first, latest = report["points"]
+    assert first["freshness"] == "stale"
+    assert first["expires_at"] == last - 10 * 86400 + 1
+    assert report["freshness"] == latest["freshness"] == state
+    assert report["expires_at"] == latest["expires_at"] == last + 30 * 86400 + 1
+    assert report["trend_verdict"] == latest["vs_first"]["verdict"] == "no_regression"
+    assert report["verdict"] == ("inconclusive" if status else "no_regression")
+
+
+def test_historical_regression_remains_visible_at_expiry(history):
+    from tools.quality_trends import trends
+
+    series = [["100", str(history / "reference.json")], ["200", str(history / "missed.json")]]
+    original = trends(1337, series, 999999)
+    assert original["verdict"] == "regression" and original["schema"] == "replicant-trends-1"
+    assert "freshness" not in original and "expires_at" not in original["points"][0]
+    for warn in (None, 0, 2):
+        fresh = trends(1337, series, 200 + 86400, max_days=1, warn_days=warn)
+        assert fresh["verdict"] == "regression"
+        assert fresh["freshness"] == ("expiring" if warn else "current")
+        stale = trends(1337, series, 201 + 86400, max_days=1, warn_days=warn)
+        assert stale["trend_verdict"] == "regression" and stale["verdict"] == "inconclusive"
+        assert stale["points"][-1]["vs_first"]["new_misses"] == 6
+        assert stale["points"][-1]["vs_previous"] == original["points"][-1]["vs_previous"]
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--max-days", "0"],
+        ["--max-days", "-1"],
+        ["--warn-days", "1"],
+        ["--max-days", "1", "--warn-days", "-1"],
+        ["--max-days", "1", "--max-days", "2"],
+        ["--max-days", "1", "--warn-days", "0", "--warn-days", "1"],
+    ],
+)
+def test_invalid_policy_withholds_history(history, monkeypatch, capsys, options):
+    code, report = run(
+        monkeypatch, capsys, history / "reference.json", history / "unchanged.json", options=options
+    )
+    assert code == 2 and "points" not in report and "freshness" not in report
+
+
+def test_cannot_skip_invalid_expired_history(history, monkeypatch, capsys):
+    code, report = run(
+        monkeypatch,
+        capsys,
+        history / "reference.json",
+        history / "incomplete.json",
+        history / "unchanged.json",
+        options=["--max-days", "1"],
+    )
+    assert code == 2 and report["point"] == 2 and "trend_verdict" not in report
+    assert "points" not in report and "freshness" not in report
