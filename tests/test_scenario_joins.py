@@ -106,6 +106,7 @@ def test_dns_includes_last_control_and_rejects_a_broken_reference(tmp_path, monk
     assert result["checks"]["contact_to_dns"]["checked"] == 96003
     assert result["checks"]["benign"]["checked"] == 97000
     data = json.loads((root / "local.json").read_bytes())
+    data["parser_revision"] = "lost-dns"
     assert data["events"][-1]["fields"].pop("qname")
     path = tmp_path / "private.json"
     path.write_text(json.dumps(data))
@@ -113,6 +114,13 @@ def test_dns_includes_last_control_and_rejects_a_broken_reference(tmp_path, monk
     result = checker.check("paloalto", 1337, None, path, "SCEN-002")
     assert result["problems"] == [{"line": 194073, "fields": ["qname"]}]
     assert result["checks"]["benign"]["failed"] == 1
+    comparison = checker.check(
+        "paloalto", 1337, None, path, "SCEN-002", baseline=root / "local.json"
+    )
+    [lost] = comparison["changes"]["newly_broken"]
+    assert lost == dict(
+        line=194073, field="qname", before="pass", after="missing", checks=["benign"]
+    )
     plan.events[2070].dst = plan.events[2000].dst
     with pytest.raises(checker.Inconclusive):
         checker.check("paloalto", 1337, tmp_path / "wrong", None, "SCEN-002")
