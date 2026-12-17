@@ -24,6 +24,7 @@ IDs independently against the ATT&CK release your team uses.
 | `stale` | Inspect the stale reasons, review changed components or artifacts and repeat the affected check. |
 | `missing_plan` | Validate the technique at the selected preset. |
 | `missing_receipt` | The plan passed. Check local receipt for the selected transport. |
+| `expiring` | With `--warn-days`, repeat a passing pair before its first deadline. |
 | `current` | Both local checks passed. Review any limits on interpreting the result. |
 
 For example, after reviewing a missing plan for the Collection entry,
@@ -69,7 +70,7 @@ for one profile. The inventory still covers all entries. Export takes
 one next step per eligible entry, in report order. Missing plans produce
 `plan` cases. A passing plan with no matching receipt produces an `ingest`
 case. Failed and stale measurements need investigation first. Current
-entries are omitted. The exporter never runs the cases.
+and expiring entries are omitted by default. The exporter never runs the cases.
 
 For a small rehearsal, start with an empty directory and select Collection.
 
@@ -111,3 +112,37 @@ The YAML contains case definitions only. Rebuild after changing evidence.
 - Invalid packs withhold the entire suite and return 1. Incompatible
   options or a destination error return 2. Discard any incomplete output
   after an I/O error. Existing files are never replaced.
+
+## Renew passing checks by ATT&CK mapping
+
+To review which checks expire in the next week, add `--warn-days 7`.
+The inventory still includes gaps. To export only the passing pairs
+due for renewal, add `--expiring-only` with a new suite path.
+
+```sh
+python -m tools.attack_gaps manifests/evidence --vendor fortigate \
+  --seed 1337 --intensity low --transport tcp --max-days 30 --warn-days 7 \
+  --focus TA0009 --only-focus --expiring-only --write-suite collection.yaml
+```
+
+This command selects Collection. If no eligible pair exists, it returns
+an empty queue without creating a file. To rehearse with the fresh
+receipt in the previous example, use its evidence directory and a
+31-day warning period. Review any generated YAML before running it.
+
+- The warning option selects `replicant-attack-gaps-2`. Each passing
+  measurement gets an `expires_at` Unix second. The last second of the
+  configured age limit still counts as current. The next second is stale.
+  Use zero warning days to see deadlines without early warnings. Omit
+  the option for the original inventory format.
+- A passing pair expires when the first of its plan and receipt expires.
+  A newer plan alone cannot renew a receipt. The entry is `expiring` if
+  its deadline falls within the warning period, including the boundary.
+  `next_pair_expiry` covers all passing pairs in the inventory, even
+  outside the export focus. It is null when none qualify.
+- The renewal suite has one local TCP ingest case per expiring pair.
+  That case checks plan and receipt together. Focus matches come first,
+  then the earliest deadline and finally catalog ID. The normal
+  `--limit`, `--only-focus`, destination and invalid-pack checks apply.
+  Failed, missing and stale entries never enter this suite. Without
+  `--expiring-only`, export still proposes missing checks only.

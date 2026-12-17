@@ -93,6 +93,11 @@ jobs:
           python -m tools.ips_sequence --intensity high --seed 1337 | tee out/ips-sequence.json
       - name: Paired checks and TCP loopback
         run: python -m tools.regression --suite tools/regression.yaml --out out/smoke
+      - name: Export a renewal suite from the passing FortiGate smoke checks
+        run: |
+          python -m tools.attack_gaps out/smoke/evidence --warn-days 31 --expiring-only \
+            --write-suite out/renewal.yaml > out/renewal.json
+          test -s out/renewal.yaml
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes
         run: python -m tools.specificity out/cadence --seed 1337 --exercise
       - name: Verify multi-stage alert scoring on deliberately constructed examples

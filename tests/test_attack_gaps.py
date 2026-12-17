@@ -282,3 +282,130 @@ def test_suite_cannot_be_written_inside_a_pack(tmp_path, monkeypatch, capsys):
     path = generate(tmp_path) / "suite.yaml"
     code, _ = run(tmp_path, monkeypatch, capsys, "--write-suite", str(path))
     assert code == 2 and not path.exists()
+
+
+def at(root, monkeypatch, second, **options):
+    with monkeypatch.context() as clock:
+        clock.setattr(
+            "replicant.core.orchestrator.now_dubai_iso",
+            lambda: datetime.fromtimestamp(second, UTC).isoformat(),
+        )
+        return generate(root, **options)
+
+
+def test_early_warning_matches_scorecard_and_keeps_default_schema(tmp_path, monkeypatch, capsys):
+    from tests.test_scorecard import check
+
+    end = 1800000000
+    at(tmp_path, monkeypatch, end, transport="tcp")
+    monkeypatch.setattr(Orchestrator, "validate", lambda *a, **kw: pytest.fail("unexpected send"))
+    monkeypatch.setattr(time, "time", lambda: end + 1)
+    code, original = run(tmp_path, monkeypatch, capsys)
+    assert code == 0 and original["schema"] == "replicant-attack-gaps-1"
+    assert "expires_at" not in json.dumps(original) and "warn_days" not in original
+
+    for age, days, priority in (
+        (86400, 1, "current"),
+        (86401, 1, "expiring"),
+        (172800, 1, "expiring"),
+        (172800, 0, "current"),
+        (172801, 1, "stale"),
+        (-1, 2, "stale"),
+    ):
+        args = ("--max-days", "2", "--warn-days", str(days))
+        monkeypatch.setattr(time, "time", lambda age=age: end + age)
+        code, d = run(tmp_path, monkeypatch, capsys, *args)
+        assert code == 0 and d["schema"] == "replicant-attack-gaps-2"
+        assert d["warn_days"] == days and d["detection"] == "not_run"
+        score = check(
+            tmp_path,
+            monkeypatch,
+            capsys,
+            *args,
+            "--technique",
+            "REP-011",
+            code=int(priority != "current"),
+        )
+        row = next(r for r in d["entries"] if r["technique"] == "REP-011")
+        assert row["priority"] == score["entries"][0]["status"] == priority
+        assert d["next_pair_expiry"] == score["next_expiry"]
+        if priority == "stale":
+            assert "expires_at" not in row and d["next_pair_expiry"] is None
+        else:
+            assert row["expires_at"] == row["plan"]["expires_at"] == end + 172801
+
+
+def test_only_expiring_pairs_in_order_and_one_ingest_per_pair(tmp_path, monkeypatch, capsys):
+    now = 1800000000
+    receipt = at(tmp_path, monkeypatch, now - 100, technique="REP-054", transport="tcp")
+    plan = at(tmp_path, monkeypatch, now, technique="REP-054")
+    at(tmp_path, monkeypatch, now - 10, transport="tcp")
+    at(tmp_path, monkeypatch, now - 50, technique="REP-001")
+    at(tmp_path, monkeypatch, now, technique="REP-018", transport="tcp")
+    monkeypatch.setattr(time, "time", lambda: now)
+    path = tmp_path / "next.yaml"
+    flags = ("--warn-days", "30", "--expiring-only", "--limit", "1", "--write-suite", str(path))
+    code, data = run(tmp_path, monkeypatch, capsys, *flags)
+    assert code == 0 and data["suite"] == {"status": "written", "cases": 1, "remaining": 1}
+    rows = [r for r in data["entries"] if r["priority"] == "expiring"]
+    assert [r["technique"] for r in rows] == ["REP-054", "REP-011"]
+    first = rows[0]
+    assert first["receipt"]["run"] == receipt.name and first["plan"]["run"] == plan.name
+    assert first["expires_at"] == data["next_pair_expiry"] == first["receipt"]["expires_at"]
+    assert first["expires_at"] < first["plan"]["expires_at"]
+    assert data["tactics"]["TA0009"] == {"expiring": 1}
+    assert data["totals"]["current"] == data["totals"]["missing_receipt"] == 1
+    (case,) = regression.Suite.model_validate(yaml.safe_load(path.read_bytes())).cases
+    assert (case.tier, case.technique) == ("ingest", "REP-054")
+    assert "RUN-" not in path.read_text()
+
+
+def test_expiring_is_explicit_and_focus_is_preserved(tmp_path, monkeypatch, capsys):
+    generate(tmp_path, technique="REP-054", transport="tcp")
+    generate(tmp_path, transport="tcp")
+    flags = ("--warn-days", "31", "--only-focus", "--focus", "TA0009", "--write-suite")
+    path = tmp_path / "collection.yaml"
+    code, default = run(tmp_path, monkeypatch, capsys, *flags, str(path))
+    assert code == 0 and default["suite"]["status"] == "empty" and not path.exists()
+    code, renew = run(tmp_path, monkeypatch, capsys, "--expiring-only", *flags, str(path))
+    assert code == 0 and renew["suite"]["remaining"] == 0
+    suite = regression.Suite.model_validate(yaml.safe_load(path.read_bytes()))
+    assert [(c.technique, c.tier) for c in suite.cases] == [("REP-054", "ingest")]
+    assert regression.run(suite, tmp_path / "renewal") == 0
+
+
+def test_expiry_does_not_retry_failures_drift_or_other_presets(tmp_path, monkeypatch, capsys):
+    now = 1800000000
+    for drop in (True, False):
+        at(tmp_path, monkeypatch, now - 20, transport="tcp", drop=drop)
+    at(tmp_path, monkeypatch, now - 30, technique="REP-001", transport="tcp")
+    stale = at(tmp_path, monkeypatch, now - 10, technique="REP-001", transport="tcp")
+    (stale / "REPORT.md").write_text("private-value")
+    at(tmp_path, monkeypatch, now - 10, technique="REP-054", seed=42, transport="tcp")
+    at(tmp_path, monkeypatch, now - 10, technique="REP-018", transport="udp")
+    path = tmp_path / "unused.yaml"
+    monkeypatch.setattr(time, "time", lambda: now)
+    flags = ("--warn-days", "31", "--expiring-only", "--write-suite", str(path))
+    code, data = run(tmp_path, monkeypatch, capsys, *flags)
+    assert code == 0 and data["totals"]["failed"] == data["totals"]["stale"] == 1
+    assert data["next_pair_expiry"] is None and len(data["outside_scope"]) == 2
+    assert data["suite"]["status"] == "empty" and not path.exists()
+    (stale / "result.json").write_text("{}")
+    code, data = run(tmp_path, monkeypatch, capsys, *flags)
+    assert code == 1 and data["suite"]["status"] == "withheld" and not path.exists()
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("--warn-days", "-1"),
+        ("--expiring-only", "--write-suite", "out.yaml"),
+        ("--expiring-only", "--warn-days", "1"),
+        ("--expiring-only", "--warn-days", "1", "--write-suite", "out.yaml", "--transport", "udp"),
+    ],
+)
+def test_invalid_expiry_options_never_write(tmp_path, monkeypatch, capsys, args):
+    monkeypatch.chdir(tmp_path)
+    code, data = run(tmp_path, monkeypatch, capsys, *args)
+    assert code == 2 and data["verdict"] == "inconclusive"
+    assert not (tmp_path / "out.yaml").exists()
