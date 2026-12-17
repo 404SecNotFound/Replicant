@@ -60,6 +60,9 @@ Claims that have not been validated against a live vendor build or a real host a
   a primed name history. The report separates field faults from missed
   conditions and false matches. Tests now verify the REP-016 draft’s
   minimum mean entropy against seeds 1 through 20 at every preset.
+- Reports now include the passing NXDOMAIN share interval and the
+  shortest passing history with the source lines that set it. Repeated
+  DNS thresholds return an inconclusive result.
 
 ### Check parsed values against the plan
 

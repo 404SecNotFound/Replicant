@@ -445,7 +445,7 @@ def check(
                 report["count_review"] = count_windows.evaluate(plan, rows, counts)
                 report["verdict"] = report["count_review"]["verdict"]
         if dns is not None:
-            report["parser_verdict"] = report["verdict"]
+            report.update(parser_verdict=report["verdict"], delivery="not_run")
             if report["parser_verdict"] == "pass":
                 report["dns_review"] = dns_review.evaluate(plan, rows, dns)
                 report["verdict"] = report["dns_review"]["verdict"]
@@ -514,10 +514,16 @@ def main() -> int:
         help="Check draft DNS conditions on a passing REP-016 or REP-020 parse",
     )
     cli.add_argument(
-        "--min-nx-ratio", type=float, help="REP-016 minimum NXDOMAIN share (default 0.25)"
+        "--min-nx-ratio",
+        action="append",
+        type=float,
+        help="REP-016 minimum NXDOMAIN share (default 0.25)",
     )
     cli.add_argument(
-        "--history-seconds", type=int, help="REP-020 lookback in seconds (default 30 days)"
+        "--history-seconds",
+        action="append",
+        type=int,
+        help="REP-020 lookback in seconds (default 30 days)",
     )
     args = cli.parse_args()
     try:
@@ -533,7 +539,12 @@ def main() -> int:
             raise Inconclusive("count options require --count-review")
         dns = None
         if args.dns_review:
-            dns = dns_review.Options(args.min_nx_ratio, args.history_seconds)
+            if len(args.min_nx_ratio or []) > 1 or len(args.history_seconds or []) > 1:
+                raise Inconclusive("provide each DNS threshold once")
+            dns = dns_review.Options(
+                args.min_nx_ratio[0] if args.min_nx_ratio else None,
+                args.history_seconds[0] if args.history_seconds else None,
+            )
         elif args.min_nx_ratio is not None or args.history_seconds is not None:
             raise Inconclusive("threshold options require --dns-review")
         report = check(

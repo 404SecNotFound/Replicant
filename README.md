@@ -453,6 +453,10 @@ never exercised a required action.
 [Check a combined key](tools/rule_report.md#check-whether-controls-share-a-group)
 to find the first positive and benign records grouped together.
 
+[Review DNS thresholds](tools/parser_check.md#review-dns-conditions)
+to find the range of NXDOMAIN shares that separates REP-016 controls
+and the shortest history that avoids false REP-020 contacts.
+
 [Check IPS stage order](tools/ips_sequence.md) on the parsed REP-022 stream.
 Measure the shortest complete sequence on one pair and test a time window
 against the reversed control and noise.
