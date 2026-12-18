@@ -407,6 +407,8 @@ A newer stale result blocks an older pass. Inspect its reasons in the
 [refresh plan](tools/coverage_snapshot.md#plan-a-targeted-refresh).
 [Set a warning period](tools/coverage_snapshot.md#plan-ahead-of-expiry)
 to see which passing checks to repeat before they expire.
+[Export a refresh suite](tools/coverage_snapshot.md#export-a-refresh-suite)
+to repeat stale or expiring checks with their original local transport.
 
 ## Offline detection validation
 

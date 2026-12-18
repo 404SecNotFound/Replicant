@@ -174,7 +174,9 @@ def test_catalog_receipt_command_uses_only_tcp_cases(tmp_path, monkeypatch):
     monkeypatch.setattr(regression, "run", collect)
     assert regression.main() == 0
     original = regression.catalog_suite(load_catalog(TECHNIQUE_CATALOG))
-    assert seen == [case.model_copy(update={"tier": "ingest"}) for case in original.cases]
+    assert seen == [
+        case.model_copy(update={"tier": "ingest", "transport": "tcp"}) for case in original.cases
+    ]
 
 
 def test_full_receipts_are_required_on_schedule_and_dispatch_only():

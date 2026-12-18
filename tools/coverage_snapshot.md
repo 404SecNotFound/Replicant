@@ -138,6 +138,36 @@ A strictly newer pass can clear a refresh suggestion. An uncertain
 request identity or a future clock requires manual review. Custom
 settings stay separate from standard requests.
 
+### Export a refresh suite
+
+Use `--write-suite` to turn repeatable requests into a
+[regression suite](regression.md). The planner only writes the YAML.
+Choose a new file outside run folders and inspect the JSON before running it.
+
+```sh
+python -m tools.refresh_plan manifests/evidence --vendor fortigate \
+  --warn-days 7 --write-suite refresh.yaml --limit 25
+```
+
+Exit 1 is expected when action is required. Check for `suite.status`
+equal to `written` and review the cases. Then run the selected requests
+in a fresh directory.
+
+```sh
+python -m tools.regression --suite refresh.yaml --out out/retest
+```
+
+- The suite places stale requests first, then expiring passes in deadline
+  order. Each case keeps the vendor, preset, seed, tier and original
+  loopback transport. The runner creates new evidence under `out/retest/evidence`.
+  Include the new packs in the inventory before exporting another batch.
+- `cases` counts exported requests. `remaining` counts eligible requests
+  beyond the limit (1 to 500, default 500). Use each option once.
+- Current passes, known current failures and manual review items stay
+  outside the suite. An invalid pack withholds the whole export
+  (`withheld`). An empty queue gives `empty`. Neither writes a file.
+  Option or destination errors return 2. Discard any partial file on error.
+
 ### Plan ahead of expiry
 
 Add `--warn-days` to get a deadline for each latest verified measurement
