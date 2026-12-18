@@ -213,7 +213,7 @@ Start with a new directory. Read `parser_verdict` first. A parser fault
 returns exit 1 and withholds `dns_review`. A complete parse with a missed
 condition or a benign match also returns 1, with the measurements in
 `dns_review`. Exit 0 requires both checks to pass. Incomplete evidence,
-unsupported options or `--compare` with this flag return 2.
+unsupported options, repeated thresholds or `--compare` with this flag return 2.
 
 ### REP-016 response clusters
 
@@ -236,6 +236,15 @@ positive stream clears 90%.
 python -m tools.parser_check out/dns/REP-016/RUN-*/ --local --dns-review --min-nx-ratio 0.90
 ```
 
+Read `passing_nx_ratio` even on a failed condition. Each window's
+`eligible` flag checks label count and entropy alone. The smaller
+eligible positive or mixed share sets the inclusive upper bound.
+If the benign window also meets both fixed conditions, its share is a
+strict lower bound. Otherwise zero is allowed. A null interval means
+no share threshold separates these controls. For low seed 1337, try
+`--min-nx-ratio 0.5025` and then `0.5026`. The second loses the mixed
+window. These bounds describe this exact fixture.
+
 ### REP-020 first contacts
 
 The [draft](../docs/detection-specs/REP-020.md) learns complete DNS
@@ -255,6 +264,15 @@ counts the paired known name. Inspect `first_false_line` in the source file.
 ```sh
 python -m tools.parser_check out/dns/REP-020/RUN-*/ --local --dns-review --history-seconds 300
 ```
+
+Use `minimum_history_seconds` to find the shortest passing lookback.
+The tool measures from the start of evaluation to the most recent
+primer observation of each known name that could trigger a false
+contact. The longest such interval sets the minimum. Inspect
+`limiting_pair.primer_line` and `evaluation_line` in the original CEF.
+Names never queried again do not set the minimum. If no known name
+needs retention the minimum is one second and the pair is null.
+A missed novel name leaves both null since retention cannot fix it.
 
 CI checks both low presets and the full high REP-016 input on all three
 profiles. These measurements exercise parser-only fixtures. They establish

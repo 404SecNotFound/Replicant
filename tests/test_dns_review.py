@@ -160,3 +160,85 @@ def test_normalize_and_count_each_failed_label_once():
     result = _window(rows, 0.25)
     assert result["distinct_failed_labels"] == 2 and result["mean_entropy"] == 1
     assert result["nx_ratio"] == 1 and not result["matched"]
+
+
+@pytest.mark.parametrize("vendor", VENDORS)
+def test_dns_ratio_interval_includes_exact_ceiling(tmp_path, monkeypatch, capsys, vendor):
+    import math
+
+    pack = plan(tmp_path, "REP-016", vendor)
+    ceiling = 201 / 400
+    for threshold, code in [(0, 0), (ceiling, 0), (math.nextafter(ceiling, 1), 1)]:
+        report = review(pack, monkeypatch, capsys, "--min-nx-ratio", str(threshold), code=code)
+        assert report["dns_review"]["passing_nx_ratio"] == dict(
+            lower=0, lower_inclusive=True, upper=ceiling, limiting_windows=["mixed"]
+        )
+        assert report["dns_review"]["windows"]["benign"]["eligible"] is False
+        assert report["delivery"] == "not_run"
+
+
+def test_fixed_conditions_and_benign_share_can_preclude_separation():
+    from tools import dns_review
+
+    windows = {
+        "positive": dict(eligible=True, nx_ratio=0.8),
+        "mixed": dict(eligible=True, nx_ratio=0.8),
+        "benign": dict(eligible=True, nx_ratio=0.7),
+    }
+    assert dns_review._passing_ratio(windows) == dict(
+        lower=0.7, lower_inclusive=False, upper=0.8, limiting_windows=["positive", "mixed"]
+    )
+    windows["benign"]["nx_ratio"] = 0.8
+    assert dns_review._passing_ratio(windows) is None
+    windows["benign"]["eligible"] = False
+    for key in ("positive", "mixed"):
+        windows[key]["eligible"] = False
+        assert dns_review._passing_ratio(windows) is None
+        windows[key]["eligible"] = True
+
+
+@pytest.mark.parametrize("intensity", ["low", "medium", "high"])
+def test_minimum_history_uses_repeated_names_only(tmp_path, monkeypatch, capsys, intensity):
+    from replicant.config.settings import Settings
+    from replicant.core.models import RunRequest
+    from replicant.core.orchestrator import Orchestrator
+    from tests.test_parser_check import CATALOG
+
+    orch = Orchestrator(CATALOG, Settings(manifest_dir=str(tmp_path)))
+    result = orch.validate(
+        RunRequest(technique_id="REP-020", intensity=intensity, seed=1337, no_send=True)
+    )
+    pack = Path(result.evidence_path)
+    events = json.loads((pack / "telemetry.json").read_bytes())["events"]
+    report = review(pack, monkeypatch, capsys)["dns_review"]
+    start = report["evaluation_start"]
+    primer = {}
+    pairs = []
+    for line, event in enumerate(events, 1):
+        name = event["extra"]["qname"]
+        if event["eventtime"] < start:
+            primer[name] = (line, event["eventtime"])
+        elif name in primer:
+            source, seen = primer[name]
+            pairs.append((start - seen, source, line))
+    age, source, line = min(pairs, key=lambda pair: (-pair[0], pair[2]))
+    assert age < max(start - seen for _, seen in primer.values())
+    for seconds, code in [(age, 0), (age - 1, 1)]:
+        measured = review(pack, monkeypatch, capsys, "--history-seconds", str(seconds), code=code)
+        dns = measured["dns_review"]
+        assert dns["minimum_history_seconds"] == age
+        assert dns["limiting_pair"] == dict(primer_line=source, evaluation_line=line)
+        assert dns["first_false_line"] == (line if code else None)
+
+
+@pytest.mark.parametrize("option", ["--history-seconds", "--min-nx-ratio"])
+def test_ambiguous_dns_threshold_is_inconclusive(tmp_path, monkeypatch, capsys, option):
+    technique, values = (
+        ("REP-020", ("1", "9999999"))
+        if option == "--history-seconds"
+        else ("REP-016", ("0.9", "0.25"))
+    )
+    report = review(
+        plan(tmp_path, technique), monkeypatch, capsys, option, values[0], option, values[1], code=2
+    )
+    assert "dns_review" not in report
