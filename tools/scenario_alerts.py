@@ -89,9 +89,12 @@ def _streams(plan: ComposedPlan) -> tuple[list[list[int]], dict[str, list[int]]]
 
 
 Support = Counter[tuple[int, str, str]]
+Groups = Counter[tuple[tuple[int, ...], tuple[int, ...]]]
 
 
-def _score(plan: ComposedPlan, revision: Revision, digest: str, support: Support) -> dict[str, Any]:
+def _score(
+    plan: ComposedPlan, revision: Revision, digest: str
+) -> tuple[dict[str, Any], Support, Groups]:
     if not (
         revision.complete
         and revision.parsed_sha256 == digest
@@ -101,6 +104,8 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str, support: Support
         raise ValueError("incomplete observation")
     positive, negative = _streams(plan)
     stage_by_line = {n: tid for tid, rows in negative.items() for n in rows}
+    support: Support = Counter()
+    groups: Groups = Counter()
     false_by_stage = dict.fromkeys(negative, 0)
     chain = false = mixed = partial = 0
     first_chain_at = None
@@ -121,6 +126,8 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str, support: Support
             is_mixed = len(benign) != len(lines)
             kind = "mixed" if is_mixed else "false_alerts"
             support.update((n, stage_by_line[n], kind) for n in benign)
+            # Preserve which records were cited together, independent of alert IDs and order.
+            groups[tuple(sorted(benign)), tuple(sorted(lines.difference(benign)))] += 1
             if is_mixed:
                 mixed += 1
             else:
@@ -135,7 +142,7 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str, support: Support
                 first_chain_at = alert.fired_at
         else:
             partial += 1
-    return dict(
+    metrics = dict(
         chain_alerts=chain,
         first_chain_at=first_chain_at,
         missed=not chain,
@@ -146,6 +153,7 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str, support: Support
         partial=partial,
         clean=chain == 1 and not (false or mixed or partial),
     )
+    return metrics, support, groups
 
 
 def _ready_at(plan: ComposedPlan) -> int:
@@ -169,6 +177,7 @@ def _compare(
     max_delay: int | None = None,
     *,
     no_new_benign_hits: bool = False,
+    no_new_benign_groups: bool = False,
 ) -> dict[str, Any]:
     raw = [p.read_bytes() for p in paths]
     a, b = [Revision.model_validate(load_evidence(r)) for r in raw]
@@ -178,10 +187,8 @@ def _compare(
         or (a.observed_from, a.observed_through) != (b.observed_from, b.observed_through)
     ):
         raise ValueError("incompatible revisions")
-    old_support: Support = Counter()
-    new_support: Support = Counter()
-    before = _score(plan, a, digest, old_support)
-    after = _score(plan, b, digest, new_support)
+    before, old_support, old_groups = _score(plan, a, digest)
+    after, new_support, new_groups = _score(plan, b, digest)
     # Matching on the original input line avoids relying on unstable alert IDs.
     benign_support = []
     for key in sorted(old_support.keys() | new_support.keys()):
@@ -196,6 +203,18 @@ def _compare(
                 delta=new_support[key] - old_support[key],
             )
         )
+    benign_groups = [
+        dict(
+            kind="mixed" if key[1] else "false_alerts",
+            benign_lines=list(key[0]),
+            other_lines=list(key[1]),
+            baseline=old_groups[key],
+            candidate=new_groups[key],
+            delta=new_groups[key] - old_groups[key],
+        )
+        for key in sorted(old_groups.keys() | new_groups.keys())
+        if old_groups[key] != new_groups[key]
+    ]
     ready = _ready_at(plan)
     if max_delay is not None and (max_delay < 0 or a.observed_through < ready + max_delay):
         raise ValueError("invalid delay or incomplete observation window")
@@ -215,10 +234,14 @@ def _compare(
         regressions.append("max_delay_seconds")
     if no_new_benign_hits and any(new_support[key] > old_support[key] for key in new_support):
         regressions.append("new_benign_hits")
+    if no_new_benign_groups and new_groups - old_groups:
+        regressions.append("new_benign_groups")
     if strict and not after["clean"]:
         regressions.append("require_clean")
     return dict(
         benign_support=benign_support,
+        benign_groups=benign_groups,
+        no_new_benign_groups=no_new_benign_groups,
         no_new_benign_hits=no_new_benign_hits,
         chain_ready_at=ready,
         max_delay_seconds=max_delay,
@@ -300,6 +323,11 @@ def main() -> int:
         help="Block any increase in false or mixed alerts citing a particular benign row",
     )
     cli.add_argument(
+        "--no-new-benign-groups",
+        action="store_true",
+        help="Block a new or repeated combination of cited lines that includes a benign row",
+    )
+    cli.add_argument(
         "--max-delay-seconds",
         type=int,
         action="append",
@@ -314,7 +342,11 @@ def main() -> int:
         if len(limits) > 1 or (limits and limits[0] < 0):
             raise ValueError("one nonnegative delay required")
         if args.exercise and (
-            args.parsed or args.require_clean or args.no_new_benign_hits or limits
+            args.parsed
+            or args.require_clean
+            or args.no_new_benign_hits
+            or args.no_new_benign_groups
+            or limits
         ):
             raise ValueError("exercise scope")
         report = scenario_check.check(
@@ -334,6 +366,7 @@ def main() -> int:
                 args.require_clean,
                 limits[0] if limits else None,
                 no_new_benign_hits=args.no_new_benign_hits,
+                no_new_benign_groups=args.no_new_benign_groups,
             )
         )
         result.update(
