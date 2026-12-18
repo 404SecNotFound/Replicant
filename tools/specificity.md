@@ -225,11 +225,11 @@ the changed denominator.
 - Exit 1 flags new misses or increased alerts on any benign entity in
   **either** comparison for the final point. Slower first alerts and
   extra repeats on retained positives are informational.
-- Exit 0 means neither final comparison regressed. In the example, the
+- Without limits, exit 0 means neither final comparison regressed. In the example, the
   second revision misses six positives. The third recovers them and
   alerts on six additional benign entities. The final revision returns
-  to the original six benign alerts. Apply [absolute limits](#set-absolute-limits-on-misses-and-false-alerts)
-  separately when those six alerts would be unacceptable.
+  to the original six benign alerts. Add [absolute limits](#check-limits-across-revisions)
+  when those six alerts would be unacceptable.
 - Exit 2 withholds the series for inconsistent, incomplete or unreadable
   evidence. Check the indicated point and its comparison partners. The
   tool never skips a gap to connect the surrounding points.
@@ -237,6 +237,41 @@ the changed denominator.
 The report omits event and alert rows. Keep labels non-sensitive and
 reports private. Without an age limit, the report compares historical
 observations regardless of age.
+
+## Check limits across revisions
+
+A rule can miss the same positives on every run or repeatedly alert on
+benign activity. Add either or both limits to check for these problems.
+Use each option once with a nonnegative integer. Equality passes.
+
+```sh
+python -m tools.quality_trends --seed 1337 \
+  --max-missed-positives 0 --max-false-alerts 5 \
+  --point 1700000000 out/exercise/reference.json \
+  --point 1700259200 out/exercise/unchanged.json
+```
+
+Both revisions have six false alerts. Expect exit 1 and
+`limits_exceeded`. Raise the false alert limit to six and this example
+passes. Choose limits for your own benchmark.
+
+With either limit, `replicant-trends-3` reports the following results.
+
+- Each point's `checks` compare observed totals with each maximum.
+  A pass resets that measure's `consecutive_failures` to zero and
+  `failing_since` to null. A failure records the time of the first
+  observation in the current sequence of failures. There is no
+  measurement between observations.
+- `limits_verdict` describes the latest point only. Older failures
+  remain visible after recovery. `trend_verdict` keeps the independent
+  comparison with the previous and first revisions.
+- A relative regression still returns `regression` and exit 1 even
+  within limits. Otherwise a failed final check returns
+  `limits_exceeded` and exit 1. With both checks satisfied the result
+  is `no_regression` and exit 0.
+- A stale final observation under `--max-days` takes precedence and
+  returns exit 2. Both historical verdicts remain visible. A missing
+  or invalid export still withholds the whole report.
 
 ## Check the age of the latest observation
 
@@ -262,7 +297,7 @@ A new review of the same files does not renew them.
   A current observation whose deadline falls within that period,
   including the boundary, is `expiring`. This warning preserves the
   comparison exit code.
-- `replicant-trends-2` records the check time, policy, expiry and
+- With age options alone, `replicant-trends-2` records the check time, policy, expiry and
   `freshness` for the latest observation. Each point has its own status
   and deadline. Only the latest point controls the age check.
 - When the latest point is stale, the verdict is `inconclusive` (exit 2).

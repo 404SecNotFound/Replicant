@@ -131,6 +131,21 @@ jobs:
           test -s out/renewal.yaml
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes
         run: python -m tools.specificity out/cadence --seed 1337 --exercise
+      - name: Reject a flat series above the synthetic false alert limit
+        run: |
+          status=0
+          python -m tools.quality_trends --max-missed-positives 0 --max-false-alerts 5 \
+            --point 1700000000 out/cadence/reference.json \
+            --point 1700259200 out/cadence/unchanged.json > out/trend-limits.json || status=$?
+          test "$status" -eq 1
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("out/trend-limits.json").read_bytes())
+          assert report["trend_verdict"] == "no_regression"
+          assert report["verdict"] == "limits_exceeded"
+          assert report["points"][-1]["checks"]["false_alerts"]["consecutive_failures"] == 2
+          PYTHON
       - name: Check that stale synthetic rule history cannot pass as current
         run: |
           status=0

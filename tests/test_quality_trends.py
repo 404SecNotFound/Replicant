@@ -233,3 +233,95 @@ def test_cannot_skip_invalid_expired_history(history, monkeypatch, capsys):
     )
     assert code == 2 and report["point"] == 2 and "trend_verdict" not in report
     assert "points" not in report and "freshness" not in report
+
+
+@pytest.mark.parametrize(
+    "fixture,measure,total",
+    [("reference", "false_alerts", 6), ("missed", "missed_positives", 6)],
+)
+def test_flat_results_can_still_exceed_limits(
+    history, tmp_path, monkeypatch, capsys, fixture, measure, total
+):
+    base = history / (fixture + ".json")
+    repeat = tmp_path / "repeat.json"
+    repeat.write_text(json.dumps(dict(json.loads(base.read_bytes()), rule_revision="repeat")))
+    option = "--max-" + measure.replace("_", "-")
+    for maximum, expected in [(total - 1, 1), (total, 0), (total + 1, 0)]:
+        code, result = run(monkeypatch, capsys, base, repeat, options=[option, str(maximum)])
+        assert code == expected
+        assert result["schema"] == "replicant-trends-3"
+        assert result["trend_verdict"] == "no_regression"
+        assert result["verdict"] == ("limits_exceeded" if expected else "no_regression")
+        assert result["limits_verdict"] == ("fail" if expected else "pass")
+        assert result["limits"] == {"max_" + measure: maximum}
+        for i, point in enumerate(result["points"], 1):
+            assert point["checks"] == {
+                measure: dict(
+                    maximum=maximum,
+                    observed=total,
+                    passed=not expected,
+                    consecutive_failures=i if expected else 0,
+                    failing_since=1700000000 if expected else None,
+                )
+            }
+
+
+def test_limits_track_each_measure_and_reset_after_recovery(history, tmp_path, monkeypatch, capsys):
+    repeat = tmp_path / "repeat.json"
+    missed = history / "missed.json"
+    repeat.write_text(json.dumps(dict(json.loads(missed.read_bytes()), rule_revision="repeat")))
+    limits = ["--max-missed-positives", "0", "--max-false-alerts", "6"]
+    code, result = run(
+        monkeypatch,
+        capsys,
+        missed,
+        history / "noisy.json",
+        repeat,
+        history / "unchanged.json",
+        options=limits,
+    )
+    assert code == 0 and result["limits_verdict"] == "pass"
+    series = [p["checks"] for p in result["points"]]
+    assert [p["missed_positives"]["consecutive_failures"] for p in series] == [1, 0, 1, 0]
+    assert [p["false_alerts"]["consecutive_failures"] for p in series] == [0, 1, 0, 0]
+    assert series[2]["missed_positives"]["failing_since"] == 1700000002
+
+
+@pytest.mark.parametrize("maximum,limits_verdict", [(6, "pass"), (5, "fail")])
+def test_relative_regression_survives_limits_and_expiry(history, maximum, limits_verdict):
+    from tools.quality_trends import trends
+
+    points = [["100", str(history / "reference.json")], ["200", str(history / "missed.json")]]
+    for age, expected in [(86400, "regression"), (86401, "inconclusive")]:
+        result = trends(1337, points, 200 + age, max_days=1, max_missed_positives=maximum)
+        assert result["verdict"] == expected
+        assert result["trend_verdict"] == "regression"
+        assert result["limits_verdict"] == limits_verdict
+        assert result["points"][-1]["vs_previous"]["new_misses"] == 6
+        assert result["points"][-1]["checks"]["missed_positives"]["observed"] == 6
+
+
+@pytest.mark.parametrize("option", ["--max-missed-positives", "--max-false-alerts"])
+def test_invalid_limits_withhold_history(history, monkeypatch, capsys, option):
+    for args in [[option, "-1"], [option, "1", option, "2"]]:
+        code, report = run(
+            monkeypatch,
+            capsys,
+            history / "reference.json",
+            history / "unchanged.json",
+            options=args,
+        )
+        assert code == 2 and "points" not in report and "limits_verdict" not in report
+
+
+def test_invalid_observation_withholds_limits(history, monkeypatch, capsys):
+    code, report = run(
+        monkeypatch,
+        capsys,
+        history / "reference.json",
+        history / "incomplete.json",
+        history / "unchanged.json",
+        options=["--max-false-alerts", "5"],
+    )
+    assert code == 2 and report["point"] == 2
+    assert "limits_verdict" not in report and "points" not in report
