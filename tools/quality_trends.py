@@ -80,6 +80,31 @@ def _failure_history(points: list[dict[str, Any]]) -> str:
     return "pass" if all(check["passed"] for check in previous.values()) else "fail"
 
 
+def _freshness_gaps(points: list[dict[str, Any]], now: int) -> dict[str, Any]:
+    """Measure elapsed time without an unexpired observation since the first test."""
+    intervals = []
+    for index, point in enumerate(points, 1):
+        start = point["expires_at"]
+        end = points[index]["observed_at"] if index < len(points) else None
+        # Replacement at expiry is seamless. An open gap starts at expiry even
+        # when the review occurs in that second and no time has elapsed yet.
+        if (end is not None and end <= start) or now < start:
+            continue
+        intervals.append(
+            dict(
+                after_point=index,
+                started_at=start,
+                ended_at=end,
+                seconds=(now if end is None else end) - start,
+            )
+        )
+    return dict(
+        intervals=intervals,
+        total_seconds=sum(gap["seconds"] for gap in intervals),
+        longest_seconds=max((gap["seconds"] for gap in intervals), default=0),
+    )
+
+
 def trends(
     seed: int,
     observations: list[list[str]],
@@ -87,6 +112,7 @@ def trends(
     *,
     max_days: int | None = None,
     warn_days: int | None = None,
+    max_gap_seconds: int | None = None,
     max_missed_positives: int | None = None,
     max_false_alerts: int | None = None,
 ) -> dict[str, Any]:
@@ -96,6 +122,10 @@ def trends(
         return dict(unknown, reason="provide a positive maximum age in days")
     if warn_days is not None and (max_days is None or type(warn_days) is not int or warn_days < 0):
         return dict(unknown, reason="warnings require a maximum age and nonnegative warning days")
+    if max_gap_seconds is not None and (
+        max_days is None or type(max_gap_seconds) is not int or max_gap_seconds < 0
+    ):
+        return dict(unknown, reason="gap limits require a maximum age and nonnegative seconds")
     try:
         limits = specificity._limits(None, None, max_missed_positives, max_false_alerts)
     except ValueError:
@@ -185,6 +215,18 @@ def trends(
             freshness=latest["freshness"],
             expires_at=latest["expires_at"],
         )
+        gaps = _freshness_gaps(points, now)
+        report["freshness_gaps"] = gaps
+        if max_gap_seconds is not None:
+            longest = gaps["longest_seconds"]
+            report.update(
+                schema="replicant-trends-4",
+                gap_check=dict(
+                    maximum=max_gap_seconds, observed=longest, passed=longest <= max_gap_seconds
+                ),
+            )
+            if longest > max_gap_seconds and report["verdict"] == "no_regression":
+                report["verdict"] = "gap_exceeded"
         if latest["freshness"] == "stale":
             report.update(verdict="inconclusive", reason="latest observation expired")
     return report
@@ -208,13 +250,25 @@ def main() -> int:
         "--warn-days", type=int, action="append", help="Flag approaching expiry with --max-days"
     )
     cli.add_argument(
+        "--max-gap-seconds",
+        type=int,
+        action="append",
+        help="Longest allowed interval without an unexpired observation, requires --max-days",
+    )
+    cli.add_argument(
         "--max-missed-positives", type=int, action="append", help="Maximum missed positive cases"
     )
     cli.add_argument(
         "--max-false-alerts", type=int, action="append", help="Maximum alerts on benign entities"
     )
     args = cli.parse_args()
-    options = (args.max_days, args.warn_days, args.max_missed_positives, args.max_false_alerts)
+    options = (
+        args.max_days,
+        args.warn_days,
+        args.max_gap_seconds,
+        args.max_missed_positives,
+        args.max_false_alerts,
+    )
     if any(values and len(values) > 1 for values in options):
         result = dict(
             verdict="inconclusive", detection="not_run", reason="provide each policy option once"
@@ -226,15 +280,20 @@ def main() -> int:
             int(time.time()),
             max_days=args.max_days[0] if args.max_days else None,
             warn_days=args.warn_days[0] if args.warn_days else None,
+            max_gap_seconds=args.max_gap_seconds[0] if args.max_gap_seconds else None,
             max_missed_positives=(
                 args.max_missed_positives[0] if args.max_missed_positives else None
             ),
             max_false_alerts=args.max_false_alerts[0] if args.max_false_alerts else None,
         )
     print(json.dumps(result, indent=2))
-    return {"no_regression": 0, "regression": 1, "limits_exceeded": 1, "inconclusive": 2}[
-        result["verdict"]
-    ]
+    return {
+        "no_regression": 0,
+        "regression": 1,
+        "limits_exceeded": 1,
+        "gap_exceeded": 1,
+        "inconclusive": 2,
+    }[result["verdict"]]
 
 
 if __name__ == "__main__":

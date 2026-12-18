@@ -247,6 +247,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Optional limits](tools/specificity.md#check-limits-across-revisions)
   expose repeated misses and false alerts in a flat series. Each limit
   tracks consecutive failures independently.
+- [Observation gaps](tools/specificity.md#find-gaps-between-observations)
+  show how long evidence stayed expired between tests. An optional
+  maximum gap can flag late retests even after the latest result is current.
 
 ### Compare REP-001 rule revisions offline
 

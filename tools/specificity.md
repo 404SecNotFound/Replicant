@@ -255,7 +255,7 @@ Both revisions have six false alerts. Expect exit 1 and
 `limits_exceeded`. Raise the false alert limit to six and this example
 passes. Choose limits for your own benchmark.
 
-With either limit, `replicant-trends-3` reports the following results.
+With either alert limit and no gap limit, `replicant-trends-3` reports the following results.
 
 - Each point's `checks` compare observed totals with each maximum.
   A pass resets that measure's `consecutive_failures` to zero and
@@ -268,7 +268,7 @@ With either limit, `replicant-trends-3` reports the following results.
 - A relative regression still returns `regression` and exit 1 even
   within limits. Otherwise a failed final check returns
   `limits_exceeded` and exit 1. With both checks satisfied the result
-  is `no_regression` and exit 0.
+  is `no_regression` and exit 0 unless an age or gap check intervenes.
 - A stale final observation under `--max-days` takes precedence and
   returns exit 2. Both historical verdicts remain visible. A missing
   or invalid export still withholds the whole report.
@@ -307,3 +307,41 @@ A new review of the same files does not renew them.
 
 The tool cannot authenticate observation times or verify live SIEM
 execution. These results describe synthetic rule tests only.
+
+## Find gaps between observations
+
+With `--max-days`, inspect `freshness_gaps` even when the latest test is
+current. The report starts at the first supplied observation. It lists
+intervals without an unexpired result, their combined `total_seconds`
+and the longest interval in `longest_seconds`. These gaps describe the
+dates of the supplied tests. They do not measure detection downtime.
+
+- `after_point` counts observations from 1. `started_at` is that point's
+  first stale second. `ended_at` is the next observation, or null if
+  still open. Elapsed `seconds` exclude the end of the interval and
+  stop at `checked_at` for an open gap.
+- A replacement at the deadline leaves no gap. Reviewing an expired
+  final result exactly at its deadline shows an open gap of zero seconds.
+  The stale result still returns exit 2.
+- Add `--max-gap-seconds N` once with `--max-days` to set the maximum
+  length of any single gap. Zero requires continuous freshness. Equality
+  passes. Without the option, past gaps are informational.
+
+Try a five-second gap with the generated exercise files. The dates in
+this rehearsal simulate two observations. Use actual observation times
+when reviewing real exports.
+
+```sh
+now=$(date +%s)
+python -m tools.quality_trends --seed 1337 --max-days 1 --max-gap-seconds 4 \
+  --point "$((now - 86406))" out/exercise/reference.json \
+  --point "$now" out/exercise/unchanged.json
+```
+
+The new observation is current. The earlier result expired five seconds
+before it, so the gap check fails. A limit of five seconds passes.
+With a gap limit, `replicant-trends-4` adds `gap_check` with the maximum,
+observed length and pass state. A failure returns `gap_exceeded` (exit 1)
+when the review otherwise passes. A regression, exceeded alert limit or
+stale final observation keeps its verdict and the separate gap check.
+Invalid evidence withholds the entire history.
