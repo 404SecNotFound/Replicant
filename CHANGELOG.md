@@ -449,6 +449,8 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 - [Export the next checks](tools/attack_gaps.md#export-the-next-checks)
   as reviewable regression YAML. Limit by exact IDs or batch size. Invalid
   evidence withholds export and failed or stale cases stay under review.
+- Missing and expiring receipt suites now honor the selected TCP or UDP
+  transport. Plan cases omit transport. Repeated transport options stop export.
 
 ### Reconcile Coverage claims with individual checks
 

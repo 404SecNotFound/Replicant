@@ -72,28 +72,30 @@ one next step per eligible entry, in report order. Missing plans produce
 case. Failed and stale measurements need investigation first. Current
 and expiring entries are omitted by default. The exporter never runs the cases.
 
-For a small rehearsal, start with an empty directory and select Collection.
+Choose one transport for the review and all exported ingest cases.
+TCP is the default. For a UDP rehearsal, start with an empty directory and
+select Collection.
 
 ```bash
 work=$(mktemp -d)
 mkdir "$work/packs"
-python -m tools.attack_gaps "$work/packs" --focus TA0009 --only-focus \
+python -m tools.attack_gaps "$work/packs" --transport udp --focus TA0009 --only-focus \
   --limit 1 --write-suite "$work/plan.yaml" > "$work/before.json"
 cat "$work/plan.yaml"
 ```
 
 After reviewing the YAML, run the plan. Scan its unpacked evidence to
-propose the local TCP check. The last scan reads the ingest pack, which
+propose the local UDP check. The last scan reads the ingest pack, which
 includes a plan measurement too.
 
 ```bash
 python -m tools.regression --suite "$work/plan.yaml" --out "$work/plan"
 python -m tools.attack_gaps "$work/plan/evidence" --focus TA0009 --only-focus \
-  --write-suite "$work/receipt.yaml" > "$work/next.json"
+  --transport udp --write-suite "$work/receipt.yaml" > "$work/next.json"
 cat "$work/receipt.yaml"
 python -m tools.regression --suite "$work/receipt.yaml" --out "$work/receipt"
 python -m tools.attack_gaps "$work/receipt/evidence" --focus TA0009 --only-focus \
-  --write-suite "$work/rest.yaml" > "$work/after.json"
+  --transport udp --write-suite "$work/rest.yaml" > "$work/after.json"
 ```
 
 The sample ends with `suite.status` equal to `empty` and no rest file.
@@ -104,8 +106,11 @@ The YAML contains case definitions only. Rebuild after changing evidence.
 - `--focus` prioritizes entries. Add `--only-focus` to restrict export
   to matching entries. Every requested ID must then have a mapping.
   `--limit N` caps the export at a positive number of cases. Both export
-  options require `--write-suite`. The ATT&CK exporter generates TCP suites only.
-  Use the [refresh planner](coverage_snapshot.md#export-a-refresh-suite) to repeat existing UDP checks.
+  options require `--write-suite`.
+- Plan cases omit transport. Keep the same `--transport` across scans.
+  An ingest pack for the other transport falls outside the selection.
+  Repeating the option returns 2. To repeat existing measurements across
+  transports use the [refresh planner](coverage_snapshot.md#export-a-refresh-suite).
 - Run a suite only after exit 0 and status `written`. Check `cases` and
   `remaining` for the selected scope. An empty queue can coexist with
   failures or stale packs. Review the inventory even when no file is written.
@@ -121,7 +126,7 @@ due for renewal, add `--expiring-only` with a new suite path.
 
 ```sh
 python -m tools.attack_gaps manifests/evidence --vendor fortigate \
-  --seed 1337 --intensity low --transport tcp --max-days 30 --warn-days 7 \
+  --seed 1337 --intensity low --transport udp --max-days 30 --warn-days 7 \
   --focus TA0009 --only-focus --expiring-only --write-suite collection.yaml
 ```
 
@@ -140,7 +145,7 @@ receipt in the previous example, use its evidence directory and a
   its deadline falls within the warning period, including the boundary.
   `next_pair_expiry` covers all passing pairs in the inventory, even
   outside the export focus. It is null when none qualify.
-- The renewal suite has one local TCP ingest case per expiring pair.
+- The renewal suite has one local ingest case per expiring pair on the selected transport.
   That case checks plan and receipt together. Focus matches come first,
   then the earliest deadline and finally catalog ID. The normal
   `--limit`, `--only-focus`, destination and invalid-pack checks apply.

@@ -179,8 +179,7 @@ def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, An
     """Propose one missing or expiring check per entry. Never rerun an observed failure."""
     path: Path = args.write_suite
     if (
-        args.transport != "tcp"
-        or (args.limit is not None and args.limit < 1)
+        (args.limit is not None and args.limit < 1)
         or (args.only_focus and (not args.focus or data["unmapped"]))
         or path.exists()
         or path.is_symlink()
@@ -214,11 +213,14 @@ def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, An
                 seed=args.seed,
                 intensity=args.intensity,
                 tier=tiers[row["priority"]],
+                transport=args.transport if tiers[row["priority"]] == "ingest" else None,
             )
             for row in pending[: args.limit]
         ],
     )
-    content = yaml.safe_dump(suite.model_dump(exclude_unset=True), sort_keys=False)
+    content = yaml.safe_dump(
+        suite.model_dump(exclude_unset=True, exclude_none=True), sort_keys=False
+    )
     with path.open("x", encoding="utf-8") as stream:
         stream.write(content)
     return dict(status="written", cases=len(suite.cases), remaining=len(pending) - len(suite.cases))
@@ -236,22 +238,30 @@ def main() -> int:
         type=int,
         help="Flag passing plan and receipt pairs due within this many days",
     )
-    cli.add_argument("--transport", choices=("tcp", "udp"), default="tcp")
+    cli.add_argument(
+        "--transport",
+        choices=("tcp", "udp"),
+        action="append",
+        help="Transport for receipt review and ingest cases (default tcp)",
+    )
     cli.add_argument(
         "--focus", action="append", default=[], help="prioritize a tactic or technique ID"
     )
     cli.add_argument(
-        "--write-suite", type=Path, help="new YAML file for missing plan or TCP checks"
+        "--write-suite", type=Path, help="new YAML file for missing plan or receipt checks"
     )
     cli.add_argument(
         "--expiring-only",
         action="store_true",
-        help="Export only expiring pairs as TCP checks with --write-suite and --warn-days",
+        help="Export only expiring pairs as ingest checks with --write-suite and --warn-days",
     )
     cli.add_argument("--limit", type=int, help="maximum number of cases to export")
     cli.add_argument("--only-focus", action="store_true", help="export only exact focus matches")
     args = cli.parse_args()
     try:
+        if args.transport and len(args.transport) > 1:
+            raise ValueError("choose one transport")
+        args.transport = args.transport[0] if args.transport else "tcp"
         if args.expiring_only and (args.warn_days is None or not args.write_suite):
             raise ValueError("expiry export needs a warning period and a destination")
         if not args.write_suite and (args.only_focus or args.limit is not None):
@@ -265,7 +275,7 @@ def main() -> int:
                 dict(
                     verdict="inconclusive",
                     detection="not_run",
-                    reason="check evidence, age limits, scope, TCP suite options and output path",
+                    reason="check evidence, age limits, scope, suite options and output path",
                 )
             )
         )

@@ -400,7 +400,7 @@ distinguishes resets and blocks in REP-022. Check Point combines them.
 [Prioritize ATT&CK evidence gaps](tools/attack_gaps.md) by tactic or technique,
 vendor and preset. The report separates local failures, stale measurements
 and untested entries. [Export a regression suite](tools/attack_gaps.md#export-the-next-checks)
-for missing plans or TCP receipts, optionally limited to selected IDs.
+for missing plans or local TCP or UDP receipts. Limit the suite to selected IDs.
 [Export expiring checks](tools/attack_gaps.md#renew-passing-checks-by-attack-mapping)
 separately to keep a selected tactic current.
 A newer stale result blocks an older pass. Inspect its reasons in the
