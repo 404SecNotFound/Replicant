@@ -33,6 +33,8 @@ from replicant.scenario.composer import ComposedPlan, compose
 from replicant.scenario.engine import DEFAULT_ANCHOR_EPOCH
 from replicant.validation.sources import file as parser
 from tools.evidence_json import load_evidence
+from tools.parser_faults import Faults as Faults
+from tools.parser_faults import compare_faults
 from tools.scenario_joins import PRESETS
 from tools.scenario_joins import Inconclusive as Inconclusive
 from tools.scenario_joins import groups as chain_groups
@@ -45,7 +47,6 @@ VPN_OUTCOMES = {
 }
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-Faults = dict[tuple[int, str], str]
 FIELDS = ("eventtime", "src", "dst", "dpt", "duser", "tunnelip")
 
 
@@ -268,7 +269,10 @@ def check(
     scenario_id: str = "SCEN-005",
     *,
     faults: Faults | None = None,
+    baseline: Path | None = None,
 ) -> dict[str, Any]:
+    if baseline is not None and (prepare is not None or export is None or faults is not None):
+        raise Inconclusive("comparison requires two parser exports")
     catalog = load_catalog(TECHNIQUE_CATALOG)
     orch = Orchestrator(catalog, Settings(vendor=vendor))
     scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id(scenario_id)
@@ -302,6 +306,30 @@ def check(
     for line in lines:
         hasher.update((line + "\n").encode())
     digest = hasher.hexdigest()
+    common = dict(
+        scenario=plan.scenario_id,
+        vendor=vendor,
+        seed=seed,
+        telemetry_sha256=digest,
+        plan_sha256=plan_digest(plan.events),
+        detection="not_run",
+    )
+
+    def score(parsed: Export, data: bytes, issues: Faults | None) -> dict[str, Any]:
+        if not parsed.complete or parsed.telemetry_sha256 != digest:
+            raise Inconclusive("incomplete export or different CEF input")
+        return dict(
+            parser=parsed.parser,
+            parser_revision=parsed.parser_revision,
+            export_sha256=hashlib.sha256(data).hexdigest(),
+            **_compare(plan, parsed.events, groups, fields_to_check, issues),
+        )
+
+    def read(path: Path, issues: Faults | None) -> dict[str, Any]:
+        # Release each full event array before reading the next SCEN-002 export.
+        raw = path.read_bytes()
+        return score(Export.model_validate(load_evidence(raw)), raw, issues)
+
     if prepare is not None:
         parsed = _local(orch, lines, digest, fields_to_check)
         data = (parsed.model_dump_json(indent=2) + "\n").encode()
@@ -312,26 +340,33 @@ def check(
             for line in lines:
                 out.write((line + "\n").encode())
         (prepare / "local.json").write_bytes(data)
-    elif export is not None:
-        del lines
-        data = export.read_bytes()
-        parsed = Export.model_validate(load_evidence(data))
-        if not parsed.complete or parsed.telemetry_sha256 != digest:
-            raise Inconclusive("incomplete export or different CEF input")
-    else:
+        return dict(common, source="local", **score(parsed, data, faults))
+    if export is None:
         raise Inconclusive("provide a fixture directory or parser export")
+    del lines
+    if baseline is None:
+        return dict(common, source="export", **read(export, faults))
+
+    before: Faults = {}
+    after: Faults = {}
+    old = read(baseline, before)
+    new = read(export, after)
+    if old["parser"] != new["parser"] or old["parser_revision"] == new["parser_revision"]:
+        raise Inconclusive("expected two distinct revisions of the same parser")
+    changes = compare_faults(before, after)
+    for entries in changes.values():
+        for entry in entries:
+            entry["checks"] = [name for name, members in groups.items() if entry["line"] in members]
     return dict(
-        scenario=plan.scenario_id,
-        vendor=vendor,
-        seed=seed,
-        source="local" if prepare is not None else "export",
-        parser=parsed.parser,
-        parser_revision=parsed.parser_revision,
-        telemetry_sha256=digest,
-        export_sha256=hashlib.sha256(data).hexdigest(),
-        plan_sha256=plan_digest(plan.events),
-        detection="not_run",
-        **_compare(plan, parsed.events, groups, fields_to_check, faults),
+        common,
+        source="comparison",
+        controls="both",
+        delivery="not_run",
+        baseline=old,
+        candidate=new,
+        changes=changes,
+        regression=bool(changes["newly_broken"]),
+        verdict=new["verdict"],
     )
 
 
@@ -345,12 +380,27 @@ def main() -> int:
     mode.add_argument(
         "--export", type=Path, help="complete parser output for the same vendor and seed"
     )
+    mode.add_argument(
+        "--compare",
+        type=Path,
+        nargs=2,
+        action="append",
+        metavar=("BASELINE", "CANDIDATE"),
+        help="compare two revisions of one parser on the same complete scenario input",
+    )
     args = cli.parse_args()
     try:
-        report = check(args.vendor, args.seed, args.prepare, args.export, args.scenario)
+        if args.compare and len(args.compare) != 1:
+            raise Inconclusive("provide one parser comparison")
+        baseline, export = args.compare[0] if args.compare else (None, args.export)
+        report = check(
+            args.vendor, args.seed, args.prepare, export, args.scenario, baseline=baseline
+        )
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid evidence, settings or path"
         report = dict(verdict="inconclusive", reason=reason, detection="not_run")
+        if args.compare:
+            report["delivery"] = "not_run"
     print(json.dumps(report, indent=2))
     return {"pass": 0, "fail": 1, "inconclusive": 2}[report["verdict"]]
 

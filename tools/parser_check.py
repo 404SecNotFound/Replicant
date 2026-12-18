@@ -36,6 +36,7 @@ from replicant.validation.sources.file import parse_cef_line
 from replicant.validation.verdict import ValidationResult, Verdict
 from tools import count_windows, dns_review, session_review
 from tools.evidence_json import load_evidence
+from tools.parser_faults import Faults, compare_faults
 
 # Each reference currently covers one logical family. Compare only its documented pivots.
 _NETWORK = ("src", "dst", "dpt", "proto", "eventtime")
@@ -195,9 +196,6 @@ def _full_input(
     return full.hexdigest(), rows
 
 
-Faults = dict[tuple[int, str], str]
-
-
 def _compare(
     events: list[EventRecord],
     rows: list[Row],
@@ -260,34 +258,6 @@ def _compare(
             result["session_review"] = session_review.evaluate(events, rows)
             result["verdict"] = result["session_review"]["verdict"]
     return result
-
-
-def _changes(before: Faults, after: Faults) -> dict[str, list[dict[str, Any]]]:
-    """Compare the same pivot at the same source line, never aggregate counts."""
-    changes: dict[str, list[dict[str, Any]]] = {
-        "newly_broken": [],
-        "recovered": [],
-        "persistent": [],
-        "unassessed": [],
-    }
-
-    def state(faults: Faults, line: int, field: str) -> str:
-        if field != "row" and (line, "row") in faults:
-            return "unassessed"
-        return faults.get((line, field), "pass")
-
-    for line, field in sorted(before.keys() | after.keys()):
-        old, new = state(before, line, field), state(after, line, field)
-        if "unassessed" in (old, new):
-            group = "unassessed"
-        elif old == "pass":
-            group = "newly_broken"
-        elif new == "pass":
-            group = "recovered"
-        else:
-            group = "persistent"
-        changes[group].append(dict(line=line, field=field, before=old, after=new))
-    return changes
 
 
 def _read_export(path: Path, digest: str) -> tuple[Export, str]:
@@ -458,7 +428,7 @@ def check(
     after: Faults = {}
     old = _compare(events, original.events, keys, before, sessions=sessions)
     new = _compare(events, candidate.events, keys, after, sessions=sessions)
-    changes = _changes(before, after)
+    changes = compare_faults(before, after)
     report.update(
         source="comparison",
         baseline=dict(old, parser_revision=original.parser_revision, export_sha256=digest_before),

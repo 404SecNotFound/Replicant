@@ -249,6 +249,10 @@ flows. The offline fixture mixes both streams and leaves alerts unmeasured.
 to locate changes to outbound byte counts, DNS names or VPN outcomes
 across the stages of each chain.
 
+[Compare two parser revisions](tools/scenario_check.md#compare-two-parser-revisions)
+to see which scenario links broke or recovered, even when both revisions
+match the same number of records.
+
 [Compare all three parser exports](tools/scenario_check.md#compare-all-three-profiles)
 on any one of the five scenario plans to isolate shared and profile-specific
 faults. The report prioritizes missing and repeated records before field fixes.

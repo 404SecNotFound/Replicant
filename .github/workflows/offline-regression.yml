@@ -80,6 +80,29 @@ jobs:
           }
           compare_exports SCEN-004 out/staging
           compare_exports SCEN-005 out/scenario
+      - name: Exercise a lost VPN assignment on a synthetic parser revision
+        run: |
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("out/scenario/fortigate/local.json").read_bytes())
+          data["parser_revision"] = "exercise-missing-assignment"
+          data["events"][215]["fields"].pop("tunnelip")
+          Path("out/scenario/missing.json").write_text(json.dumps(data))
+          PYTHON
+          status=0
+          python -m tools.scenario_check --scenario SCEN-005 --vendor fortigate --seed 1337 \
+            --compare out/scenario/fortigate/local.json out/scenario/missing.json \
+            > out/scenario/revisions.json || status=$?
+          test "$status" -eq 1
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("out/scenario/revisions.json").read_bytes())
+          [fault] = report["changes"]["newly_broken"]
+          assert fault["line"] == 216 and fault["field"] == "tunnelip"
+          assert set(fault["checks"]) == {"vpn_to_path", "login_path"}
+          PYTHON
       - name: Check SCEN-001, SCEN-002 and SCEN-003 links on complete local parses
         run: |
           mkdir -p out/joins

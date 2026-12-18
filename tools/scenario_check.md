@@ -46,6 +46,35 @@ Keep the export private. Use the same checkout, renderer and seed.
 python -m tools.scenario_check --vendor fortigate --seed 1337 --export /private/parsed.json
 ```
 
+## Compare two parser revisions
+
+For any of the five scenarios, run two revisions of the same parser on
+the identical CEF bytes. Keep the same profile, scenario, seed and Python
+version. Supply complete exports in baseline then candidate order.
+
+```sh
+python -m tools.scenario_check --scenario SCEN-005 --vendor fortigate --seed 1337 \
+  --compare /private/before.json /private/after.json
+```
+
+Start with the candidate verdict. A candidate passes only when every
+source row matches the plan, even if the baseline lost records. Both
+sides report revision identifiers, export hashes and checks. Keep these
+identifiers non-sensitive. Incompatible inputs, incomplete exports or
+repeated revisions give exit 2 without partial results.
+
+Use `changes` to inspect each affected line and field. The `checks` array
+lists every join or control using that line. At seed 1337, restoring
+`src` on line 234 while losing `tunnelip` on line 216 leaves the same
+matched count. The first change recovers a share flow. The second
+breaks both `vpn_to_path` and `login_path`.
+
+- `newly_broken` sets `regression` to true. `recovered` lists fixes.
+- `persistent` lists faults on both sides. Even a persistent fault alone
+  gives exit 1.
+- Missing or duplicated rows appear under the field `row`. A field fault
+  opposite an ambiguous row is `unassessed`. Check row identity first.
+
 ## Find a broken link
 
 The checker verifies that the expected path forms an ordered chain, then
