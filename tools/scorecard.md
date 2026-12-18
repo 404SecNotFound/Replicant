@@ -93,6 +93,24 @@ the optional pilot.
   stale at its deadline is an `expiry`. A new observation that
   cannot be verified against this checkout can cause a `stale` change.
 
+Use `history.durations` to measure gaps in **passing local evidence**.
+For example, if a receipt fails at 09:00 and passes again at 09:06,
+the receipt accumulates 360 failed seconds. A plan-only pass at 09:02
+does not shorten that gap. These intervals describe the retained evidence.
+They cannot establish how long a sensor or detection was unavailable.
+
+- Look up the catalog ID, then `plan` or `receipt`. The `seconds` fields
+  for `not_run`, `pass`, `expiring`, `failed` and `stale` add up to
+  `as_of - since`. A change at `as_of` takes effect immediately but has
+  no elapsed time yet. All failure reasons contribute to `failed`.
+- `gap_seconds` adds missing, failed and stale time. `gap_count` counts
+  uninterrupted gaps with positive duration. Changing from failed to
+  stale continues one gap. Both passing and expiring checks end a gap.
+  `longest_gap_seconds` includes any gap still open.
+- `open_gap_since` is the start of the current gap in Unix seconds,
+  clipped to `since`, or null for a passing or expiring check. A check
+  with no observations is missing for the whole window.
+
 A receipt that passes, fails and recovers in one day shows both the
 regression and the recovery even if the current exit code is 0.
 Historical changes alone do not fail the job. Invalid evidence, an

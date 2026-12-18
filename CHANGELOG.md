@@ -11,6 +11,8 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Scorecard history](tools/scorecard.md#review-regressions-and-recoveries)
   reports plan and receipt changes from retained evidence. Scheduled
   and manual jobs include a 30-day window and seven-day warnings.
+- Scorecard history now measures seconds by status and the number,
+  length and start of gaps in passing local evidence for each check.
 
 ### Keep REP-014 sessions stable and rank mapping gaps
 

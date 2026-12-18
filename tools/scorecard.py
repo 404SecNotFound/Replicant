@@ -58,6 +58,33 @@ def _kind(before: str, after: str, expiry: bool) -> str:
     return "warning" if before == "pass" else "recovery"
 
 
+def _durations(since: int, now: int, opening: str, changes: list[dict[str, Any]]) -> dict[str, Any]:
+    """Count elapsed seconds from the same transitions shown to the reviewer."""
+    seconds = {"not_run": 0, "pass": 0, "expiring": 0, "failed": 0, "stale": 0}
+    points = [(since, opening)] + [(c["at"], c["after"]) for c in changes]
+    gap = longest = count = 0
+    passing = ("pass", "expiring")
+    for index, (start, status) in enumerate(points):
+        end = points[index + 1][0] if index + 1 < len(points) else now
+        elapsed = end - start
+        seconds["failed" if status.startswith("fail") else status] += elapsed
+        if status in passing:
+            gap = 0
+        else:
+            # A change in the reason for a gap does not start a second gap.
+            if not gap and elapsed:
+                count += 1
+            gap += elapsed
+            longest = max(longest, gap)
+    return dict(
+        seconds=seconds,
+        gap_seconds=seconds["not_run"] + seconds["failed"] + seconds["stale"],
+        gap_count=count,
+        longest_gap_seconds=longest,
+        open_gap_since=None if points[-1][1] in passing else now - gap,
+    )
+
+
 def _history(
     groups: dict[str, list[dict[str, Any]]], now: int, days: int, max_days: int, warn_days: int
 ) -> dict[str, Any]:
@@ -65,9 +92,12 @@ def _history(
     since = now - days * DAY
     opening: dict[str, dict[str, str]] = {}
     changes: list[dict[str, Any]] = []
+    durations: dict[str, dict[str, Any]] = {}
     for technique, rows in sorted(groups.items()):
         opening[technique] = {}
+        durations[technique] = {}
         for check, key in (("plan", "generated"), ("receipt", "received")):
+            first_change = len(changes)
             # Only age can be reversed. Drift and invalidated artifacts stay stale.
             stream = [
                 dict(r, stale=[s for s in r["stale"] if s != "age"])
@@ -112,9 +142,16 @@ def _history(
                             )
                         )
                     state = status
+            durations[technique][check] = _durations(
+                since, now, opening[technique][check], changes[first_change:]
+            )
     changes.sort(key=lambda c: (c["at"], c["technique"], c["check"]))
     return dict(
-        since=since, opening=opening, changes=changes, totals=Counter(c["kind"] for c in changes)
+        since=since,
+        opening=opening,
+        changes=changes,
+        totals=Counter(c["kind"] for c in changes),
+        durations=durations,
     )
 
 
@@ -251,7 +288,9 @@ def main() -> int:
         "--warn-days", type=int, default=0, help="Flag checks expiring within this many days"
     )
     cli.add_argument(
-        "--history-days", type=int, help="Report local status changes over the last 1 to 90 days"
+        "--history-days",
+        type=int,
+        help="Report local status changes and gap durations over the last 1 to 90 days",
     )
     cli.add_argument("--pilot", type=Path)
     cli.add_argument("--current-scope", type=Path)
