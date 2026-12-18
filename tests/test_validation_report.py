@@ -294,6 +294,127 @@ def test_no_deadline_for_expired_or_unmeasured_inputs(tmp_path, examples, monkey
         assert "Refresh due evidence" not in page and "6 newly missed" not in page
 
 
+@pytest.mark.parametrize(
+    "earlier,label",
+    [(NOW - 30 * 86400 - 1, "Stale"), (NOW + 1, "Inconclusive"), (0, "Inconclusive")],
+)
+def test_later_option_cannot_hide_an_unusable_clock(
+    tmp_path, examples, monkeypatch, capsys, earlier, label
+):
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    pages = run(
+        tmp_path,
+        tmp_path / "review",
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / "missed.json",
+        "--seed",
+        1337,
+        "--observed-at",
+        earlier,
+        "--observed-at",
+        NOW,
+    )
+    for page in pages:
+        assert label + ". A comparison" in page
+        assert "No current evidence has a deadline" in page and "6 newly missed" not in page
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_oldest_clock_sets_the_warning_in_either_order(
+    tmp_path, examples, monkeypatch, capsys, reverse
+):
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    stamps = sorted([NOW, NOW - 30 * 86400], reverse=reverse)
+    pages = run(
+        tmp_path,
+        tmp_path / "review",
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / "missed.json",
+        "--observed-at",
+        stamps[0],
+        "--observed-at",
+        stamps[1],
+    )
+    for page in pages:
+        assert f"<td>Synthetic comparison</td><td>1</td><td>1</td><td>{utc(NOW+1)}</td>" in page
+        assert "6 newly missed" in page
+
+
+@pytest.mark.parametrize("role", ["Baseline", "Candidate"])
+@pytest.mark.parametrize(
+    "offset,status", [(-30 * 86400, "Current"), (-30 * 86400 - 1, "Stale"), (1, "Invalid")]
+)
+def test_independent_rule_clocks(tmp_path, examples, monkeypatch, capsys, offset, status, role):
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    stamps = [NOW + offset, NOW] if role == "Baseline" else [NOW, NOW + offset]
+    pages = run(
+        tmp_path,
+        tmp_path / "review",
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / "missed.json",
+        "--rules-observed-at",
+        *stamps,
+        "--seed",
+        1337,
+    )
+    for page in pages:
+        assert f"<td>{role}</td><td>{status}</td>" in page
+        assert f"<td>Current</td><td>{utc(NOW)}</td>" in page
+        assert "Lab rule outcome</dt><dd>Not measured" in page
+        if status == "Current":
+            assert f"<td>Synthetic comparison</td><td>1</td><td>1</td><td>{utc(NOW+1)}</td>" in page
+            assert "6 newly missed" in page
+        else:
+            assert "No current evidence has a deadline" in page and "6 newly missed" not in page
+            if status == "Invalid":
+                assert utc(NOW + offset) not in page
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        ("--observed-at", NOW, "--rules-observed-at", NOW, NOW),
+        ("--rules-observed-at", NOW, NOW, "--rules-observed-at", NOW, NOW),
+        ("--warn-days", -1, "--warn-days", 7),
+        ("--max-days", 1, "--max-days", 30),
+        ("--vendor", "checkpoint", "--vendor", "fortigate"),
+        ("--seed", 42, "--seed", 1337),
+        ("--rules", "private-value", "private-value"),
+        ("--out", "private-value"),
+    ],
+)
+def test_ambiguous_options_write_neither_page(tmp_path, examples, monkeypatch, capsys, options):
+    monkeypatch.chdir(tmp_path)
+    out = tmp_path / "review"
+    run(
+        tmp_path,
+        out,
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / "missed.json",
+        *options,
+        expected=2,
+    )
+    assert not out.exists() and not (tmp_path / "private-value").exists()
+
+
+def test_pair_clocks_require_exports(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "review"
+    run(tmp_path, out, monkeypatch, capsys, "--rules-observed-at", NOW, NOW, expected=2)
+    assert not out.exists()
+
+
 def test_negative_warning_does_not_write(tmp_path, monkeypatch, capsys):
     out = tmp_path / "review"
     run(tmp_path, out, monkeypatch, capsys, "--warn-days", -1, expected=2)

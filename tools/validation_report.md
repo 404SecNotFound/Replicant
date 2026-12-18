@@ -50,8 +50,8 @@ observation for a complete synthetic comparison and the earlier run
 completion for a complete lab pair. Rebuilding the pages never extends
 these limits. At the default maximum age, a run is still current exactly
 30 days after completion and becomes stale a second later. Stale,
-excluded, unmeasured and inconclusive inputs contribute no deadlines.
-The pages are static. Regenerate them when a deadline passes.
+excluded, unmeasured and inconclusive inputs contribute no deadlines
+to the current evidence table. The pages are static. Regenerate them when a deadline passes.
 
 ## Interpret a review
 
@@ -70,10 +70,12 @@ for a local inventory only.
 
 - With `--rules BASELINE CANDIDATE`, use complete [synthetic exports](specificity.md)
   for the same fixture. Set `--seed` to the benchmark seed (default 1337)
-  and `--observed-at` to the oldest actual observation in Unix seconds.
-  Re-exporting old results does not refresh them. The operator must verify
-  the date. Missing or future dates and incomplete comparisons are
-  inconclusive. Expired comparisons stay stale. Both withhold scores.
+  and supply the oldest actual observation in Unix seconds with
+  `--observed-at`. You can repeat this flag in any order. Every time
+  must be valid and the oldest sets the deadline. Re-exporting old
+  results does not refresh them. Verify dates at the source.
+  Missing, nonpositive or future times and incomplete comparisons
+  are inconclusive. Expired comparisons stay stale. Both withhold scores.
   A relative regression means a new miss or increased false alerts on
   any benign entity. An unchanged result can still include false alerts.
 - With `--pilot PRIVATE_DIRECTORY --current-scope PRIVATE_FILE`, follow
@@ -81,6 +83,24 @@ for a local inventory only.
   Provide the pre-run baseline and a separately verified current scope.
   Only that pair can support a lab result for the specific observation
   window. Neither plan replay nor the synthetic benchmark establishes one.
+
+To see which rule export needs refreshing, supply its observation time
+and the other export's time in file order. For the local example both
+exports came from one exercise, so they share a time.
+
+```bash
+python -m tools.validation_report "$dir/packs" --out "$dir/dated" \
+  --rules "$dir/rules/reference.json" "$dir/rules/missed.json" \
+  --rules-observed-at "$oldest" "$oldest" --seed 1337
+```
+
+Both pages show the age status of each export and the first stale
+second for each valid time. An export can have a current date even
+if its contents are incomplete. Only a complete, current comparison
+gets scores and a single entry in the evidence deadlines table.
+Use one date format per review. Mixing the two time options, supplying
+dates without `--rules` or repeating any option except `--observed-at`
+returns 2 before either page is written.
 
 Use a new private output directory outside the checkout. Keep both pages
 private and review before sharing. Neither embeds original events, owner,
