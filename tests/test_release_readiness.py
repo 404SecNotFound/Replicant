@@ -369,3 +369,94 @@ def test_previous_observation_namespace(packet):
     scalar = review(args, now)
     args.observed_at = [now]
     assert scalar["verdict"] == "offline_pass" and review(args, now) == scalar
+
+
+def clocks(now, ages):
+    return (
+        "--parser-observed-at",
+        str(now - ages[0]),
+        str(now - ages[1]),
+        "--rules-observed-at",
+        str(now - ages[2]),
+        str(now - ages[3]),
+    )
+
+
+@pytest.mark.parametrize(
+    "index,name",
+    list(enumerate(["parser_baseline", "parser_candidate", "rules_baseline", "rules_candidate"])),
+)
+def test_individual_export_deadline_is_inclusive(packet, monkeypatch, capsys, index, name):
+    now = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: now)
+    ages = [0] * 4
+    ages[index] = 30 * 86400
+    code, data = run(packet, monkeypatch, capsys, age=None, extra=clocks(now, ages))
+    assert code == 0 and data["schema"] == "replicant-readiness-2"
+    assert data["expires_first"] == [name] and data["expires_at"] == now + 1
+    assert data["export_freshness"][name] == dict(
+        observed_at=now - ages[index], expires_at=now + 1, status="current"
+    )
+    monkeypatch.setattr(time, "time", lambda: now + 1)
+    code, data = run(packet, monkeypatch, capsys, age=None, extra=clocks(now, ages))
+    assert code == 2 and data["expires_at"] is None and not data["expires_first"]
+    assert data["export_freshness"][name]["status"] == "stale"
+    assert ("rules" in data) == (index < 2)
+    assert ("parser" in data) == (index >= 2)
+    assert name in data["untested"]
+
+
+@pytest.mark.parametrize("side", ["parser", "rules"])
+@pytest.mark.parametrize("bad", ["missing", "future", "zero"])
+def test_invalid_clock_only_withholds_its_pair(packet, monkeypatch, capsys, side, bad):
+    now = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: now)
+    args = []
+    for name in ("parser", "rules"):
+        if name == side and bad == "missing":
+            continue
+        stamp = now if name != side else (now + 1 if bad == "future" else 0)
+        args.extend(["--" + name + "-observed-at", str(now), str(stamp)])
+    code, data = run(packet, monkeypatch, capsys, age=None, extra=args)
+    assert code == 2 and side not in data and ("rules" if side == "parser" else "parser") in data
+    row = data["export_freshness"][side + "_candidate"]
+    assert row["status"] == ("missing" if bad == "missing" else "invalid")
+    assert row["expires_at"] is None and data["observed_at"] is None
+
+
+def test_tied_export_deadlines_and_independent_failures(packet, monkeypatch, capsys):
+    now = int(time.time())
+    monkeypatch.setattr(time, "time", lambda: now)
+    code, data = run(packet, monkeypatch, capsys, age=None, extra=clocks(now, [75, 0, 0, 75]))
+    assert code == 0 and data["observed_at"] == now - 75
+    assert data["expires_first"] == ["parser_baseline", "rules_candidate"]
+    code, data = run(
+        packet,
+        monkeypatch,
+        capsys,
+        age=None,
+        rule="missed",
+        extra=clocks(now, [31 * 86400, 0, 0, 0]),
+    )
+    assert (
+        code == 1 and "rule_regression" in data["failed"] and "parser_baseline" in data["untested"]
+    )
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ("--max-days", "1", "--max-days", "30"),
+        ("--max-false-alerts", "7"),
+        ("--max-missed-positives", "1", "--max-missed-positives", "2"),
+        ("--seed", "42", "--seed", "1337"),
+        ("--parser", "a", "b"),
+        ("--rules", "a", "b"),
+        ("--parser-observed-at", "1", "2"),
+        ("--rules-observed-at", "1", "2"),
+    ],
+)
+def test_ambiguous_release_inputs_cannot_pass(packet, monkeypatch, capsys, flags):
+    code, data = run(packet, monkeypatch, capsys, extra=flags)
+    assert code == 2 and "policy" in data["untested"]
+    assert "parser" not in data and "rules" not in data

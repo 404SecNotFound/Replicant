@@ -36,6 +36,40 @@ python -m tools.release_readiness "$pack" --seed 1337 \
   --max-missed-positives 0 --max-false-alerts 6
 ```
 
+## Date each export separately
+
+To identify exactly which input needs refreshing, replace the shared
+`--observed-at` option with both pairs of observation times. Supply
+Unix seconds in the same baseline and candidate order as the files.
+Use the actual times when the measurements were taken.
+
+```sh
+python -m tools.release_readiness "$pack" --seed 1337 \
+  --parser "$parser_before" "$parser_after" \
+  --rules "$rule_before" "$rule_after" \
+  --parser-observed-at "$parser_before_time" "$parser_after_time" \
+  --rules-observed-at "$rule_before_time" "$rule_after_time" \
+  --max-days 30 --max-false-alerts 6
+```
+
+This selects `replicant-readiness-2`. Read `export_freshness` for each
+observation, its first stale second and its age status. A missing time
+or a future or nonpositive time leaves that deadline unset. A valid
+timestamp alone cannot establish that the corresponding export is
+complete. The checker still verifies the supplied files.
+
+- A stale, invalid or missing time withholds its pair. The other pair
+  remains eligible for review. For instance, an expired parser baseline
+  cannot hide a current rule regression. A known failure blocks the
+  release. An untested pair alone makes the result inconclusive.
+- `observed_at` gives the oldest of the four valid timestamps, or null
+  if any are missing or invalid. On a pass, `expires_first` identifies
+  all ties across the plan and four individual exports.
+- Use one time format. Mixing the two formats or repeating a file pair,
+  pair of times, seed or limit returns exit 2. The shared format still
+  accepts repeated `--observed-at` values and uses the oldest for both
+  comparisons. Both formats allow multiple `--require-check` options.
+
 ## Read the report
 
 | Exit | Verdict | Decision |
@@ -50,7 +84,7 @@ python -m tools.release_readiness "$pack" --seed 1337 \
   the report cannot refresh evidence. For a passing review, `expires_at`
   gives the first stale Unix second. Add one second and the age limit
   to the earlier of plan completion and the oldest export observation.
-  `expires_first` names the limiting input or both on a tie. A blocked
+  `expires_first` names all limiting inputs on a tie. A blocked
   or inconclusive review leaves the deadline unset. Changes to the code,
   pack or observation scope still require a new review before that date.
 - The report requires the negative control, observation window, cadence
