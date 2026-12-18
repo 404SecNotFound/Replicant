@@ -178,6 +178,16 @@ jobs:
           python -m tools.scenario_alerts --scenario SCEN-005 --seed 1337 \
             --parsed "$dir/local.json" --compare "$dir/baseline.json" "$dir/unchanged.json" \
             --require-clean --max-delay-seconds 812 > "$dir/delay.json"
+          python -m tools.scenario_alerts --scenario SCEN-005 --seed 1337 \
+            --parsed "$dir/local.json" --compare "$dir/noisy.json" "$dir/unchanged.json" \
+            --no-new-benign-hits > "$dir/recovery.json"
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("out/alerts/SCEN-005/recovery.json").read_bytes())
+          [control] = report["benign_support"]
+          assert control["line"] == 2 and control["delta"] == -1
+          PYTHON
       - name: Check normalized fields for the four reference specs
         run: |
           for vendor in fortigate paloalto checkpoint; do

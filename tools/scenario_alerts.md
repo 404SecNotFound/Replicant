@@ -71,6 +71,33 @@ attribution remain the reviewer's responsibility.
   export first. Reports omit raw lines, labels and alert identifiers.
   Delivery and live detection remain unmeasured.
 
+## Trace benign records across revisions
+
+Look at `benign_support` to find a false alert that moved to another
+record in the same stage. Each entry identifies an original source line,
+its stage technique and the alert kind. Counts for purely benign alerts
+(`false_alerts`) and mixed alerts (`mixed`) are separate. Each alert
+adds one to each benign line it cites. Adding up those counts can
+overstate the number of alerts.
+
+For example, SCEN-004 at seed 1337 has benign backup rows at lines 10
+and 12. If the baseline cites only line 10 and the candidate cites only
+line 12, the stage total stays at one. The deltas are -1 and +1. Use
+the original CEF file to inspect those lines.
+
+```sh
+python -m tools.scenario_alerts --scenario SCEN-004 --seed 1337 \
+  --parsed out/example/local.json --compare before.json after.json \
+  --no-new-benign-hits
+```
+
+The default verdict still uses alert and stage counts. With
+`--no-new-benign-hits`, any positive delta adds `new_benign_hits` to
+`regressions` and returns exit 1. Reductions elsewhere cannot offset it.
+This includes extra repeats citing a line or a change of alert kind.
+An unchanged count alone cannot prove that alert groupings stayed
+identical. For zero tolerance use `--require-clean`.
+
 ## Check alert delay
 
 Both revisions share one start time on the synthetic event clock.
