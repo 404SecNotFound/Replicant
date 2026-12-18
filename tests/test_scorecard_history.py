@@ -54,6 +54,20 @@ def test_recheck_expired_tcp_and_exact_boundary(tmp_path, monkeypatch, capsys):
     assert history["totals"] == {"initial": 2, "warning": 2, "expiry": 2}
     assert pack.name not in json.dumps(history)
     for key in ("plan", "receipt"):
+        elapsed = history["durations"]["REP-011"][key]
+        assert elapsed == {
+            "seconds": {
+                "not_run": DAY - 1,
+                "pass": DAY + 1,
+                "expiring": DAY,
+                "failed": 0,
+                "stale": 0,
+            },
+            "gap_seconds": DAY - 1,
+            "gap_count": 1,
+            "longest_gap_seconds": DAY - 1,
+            "open_gap_since": now,
+        }
         changes = [c for c in history["changes"] if c["check"] == key]
         assert [(c["at"], c["before"], c["after"]) for c in changes] == [
             (end, "not_run", "pass"),
@@ -150,6 +164,17 @@ def test_same_day_regression_survives_ties_filtering_and_recovery(
     current = report_with(rows, t + 10, tmp_path, monkeypatch, capsys)
     assert current["history"]["totals"] == {"initial": 2, "regression": 1, "recovery": 1}
     assert current["verdict"] == "current"
+    durations = h["durations"]["REP-011"]
+    assert durations["plan"]["seconds"]["failed"] == 0
+    receipt = durations["receipt"]
+    assert receipt["seconds"]["failed"] == 6
+    assert receipt["gap_count"] == 2
+    assert receipt["gap_seconds"] == DAY - 1
+    assert receipt["longest_gap_seconds"] == DAY - 7
+    assert receipt["open_gap_since"] == t + 2 * DAY + 7
+    recovered = current["history"]["durations"]["REP-011"]["receipt"]
+    assert recovered["seconds"]["failed"] == 6
+    assert recovered["open_gap_since"] is None
 
 
 def test_replacement_on_deadline_suppresses_obsolete_expiry(tmp_path, monkeypatch, capsys):
@@ -176,9 +201,44 @@ def test_only_a_new_plan_cannot_repair_a_failed_receipt(tmp_path, monkeypatch, c
 def test_empty_history_has_no_invented_observations(tmp_path, monkeypatch, capsys):
     data = check(tmp_path, monkeypatch, capsys, *ARGS, *HISTORY)
     assert data["history"]["opening"] == {"REP-011": {"plan": "not_run", "receipt": "not_run"}}
+    for elapsed in data["history"]["durations"]["REP-011"].values():
+        assert elapsed["seconds"]["not_run"] == elapsed["gap_seconds"] == 3 * DAY
+        assert elapsed["gap_count"] == 1 and elapsed["open_gap_since"] == data["history"]["since"]
     assert data["history"]["changes"] == []
     assert data["history"]["totals"] == {}
     assert data["local_detection"] == "not_run"
+
+
+def test_failure_aging_into_stale_is_one_gap_clipped_to_the_window(tmp_path, monkeypatch, capsys):
+    start = 10 * DAY
+    rows = [
+        row(start - 10, "fail_no_events"),
+        row(start + 2 * DAY + 5, "fail_partial"),
+        row(start + 2 * DAY + 10),
+    ]
+    data = report_with(rows, start + 3 * DAY, tmp_path, monkeypatch, capsys)
+    duration = data["history"]["durations"]["REP-011"]["receipt"]
+    assert duration["seconds"] == {
+        "not_run": 0,
+        "pass": DAY - 10,
+        "expiring": 0,
+        "failed": 2 * DAY - 4,
+        "stale": 14,
+    }
+    assert duration["longest_gap_seconds"] == duration["gap_seconds"] == 2 * DAY + 10
+    assert duration["gap_count"] == 1 and duration["open_gap_since"] is None
+
+
+def test_renewal_at_expiry_preserves_continuous_pass(tmp_path, monkeypatch, capsys):
+    start = 10 * DAY
+    rows = [row(start), row(start + 2 * DAY + 1)]
+    data = report_with(rows, start + 3 * DAY, tmp_path, monkeypatch, capsys)
+    for duration in data["history"]["durations"]["REP-011"].values():
+        assert duration["seconds"]["pass"] + duration["seconds"]["expiring"] == 3 * DAY
+        assert (
+            duration["gap_count"] == duration["gap_seconds"] == duration["longest_gap_seconds"] == 0
+        )
+        assert duration["open_gap_since"] is None
 
 
 def test_history_workflow_uses_advance_warnings():

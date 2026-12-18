@@ -520,7 +520,8 @@ to catch persistent misses and noise even when the totals stay flat.
 
 [Track plan and receipt regressions](tools/scorecard.md#review-regressions-and-recoveries)
 with `--history-days 30` on retained evidence packs. The timeline keeps
-short failures visible even after a successful rerun.
+short failures visible even after a successful rerun. For each check,
+see how long evidence was missing, failed or stale and when any open gap began.
 
 ## Three ways to run it
 
