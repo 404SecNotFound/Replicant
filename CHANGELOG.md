@@ -197,6 +197,9 @@ Claims that have not been validated against a live vendor build or a real host a
   both pairs of exports. It reports parser faults, synthetic rule
   regressions, misses, benign alerts, stale evidence and untested
   requirements together. Live delivery and detection stay unmeasured.
+- [Per-export deadlines](tools/release_readiness.md#date-each-export-separately)
+  show which parser or rule observations need refreshing. A stale pair
+  no longer hides independent results when individual times are supplied.
 
 ### Exercise the REP-001 comparison without lab exports
 
