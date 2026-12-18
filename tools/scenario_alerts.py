@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -87,7 +88,10 @@ def _streams(plan: ComposedPlan) -> tuple[list[list[int]], dict[str, list[int]]]
     return positive, negative
 
 
-def _score(plan: ComposedPlan, revision: Revision, digest: str) -> dict[str, Any]:
+Support = Counter[tuple[int, str, str]]
+
+
+def _score(plan: ComposedPlan, revision: Revision, digest: str, support: Support) -> dict[str, Any]:
     if not (
         revision.complete
         and revision.parsed_sha256 == digest
@@ -96,6 +100,7 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str) -> dict[str, Any
     ):
         raise ValueError("incomplete observation")
     positive, negative = _streams(plan)
+    stage_by_line = {n: tid for tid, rows in negative.items() for n in rows}
     false_by_stage = dict.fromkeys(negative, 0)
     chain = false = mixed = partial = 0
     first_chain_at = None
@@ -111,13 +116,16 @@ def _score(plan: ComposedPlan, revision: Revision, digest: str) -> dict[str, Any
         ):
             raise ValueError("invalid attribution")
         ids.add(alert.alert_id)
-        touched = [tid for tid, rows in negative.items() if not lines.isdisjoint(rows)]
-        if touched:
-            if any(plan.events[n - 1].control == "positive" for n in lines):
+        benign = [n for n in lines if n in stage_by_line]
+        if benign:
+            is_mixed = len(benign) != len(lines)
+            kind = "mixed" if is_mixed else "false_alerts"
+            support.update((n, stage_by_line[n], kind) for n in benign)
+            if is_mixed:
                 mixed += 1
             else:
                 false += 1
-                for tid in touched:
+                for tid in {stage_by_line[n] for n in benign}:
                     false_by_stage[tid] += 1
         elif all(not lines.isdisjoint(group) for group in positive) and (
             plan.scenario_id != "SCEN-005" or lines.issuperset(positive[1])
@@ -154,7 +162,13 @@ def _ready_at(plan: ComposedPlan) -> int:
 
 
 def _compare(
-    plan: ComposedPlan, digest: str, paths: list[Path], strict: bool, max_delay: int | None = None
+    plan: ComposedPlan,
+    digest: str,
+    paths: list[Path],
+    strict: bool,
+    max_delay: int | None = None,
+    *,
+    no_new_benign_hits: bool = False,
 ) -> dict[str, Any]:
     raw = [p.read_bytes() for p in paths]
     a, b = [Revision.model_validate(load_evidence(r)) for r in raw]
@@ -164,7 +178,24 @@ def _compare(
         or (a.observed_from, a.observed_through) != (b.observed_from, b.observed_through)
     ):
         raise ValueError("incompatible revisions")
-    before, after = (_score(plan, rev, digest) for rev in (a, b))
+    old_support: Support = Counter()
+    new_support: Support = Counter()
+    before = _score(plan, a, digest, old_support)
+    after = _score(plan, b, digest, new_support)
+    # Matching on the original input line avoids relying on unstable alert IDs.
+    benign_support = []
+    for key in sorted(old_support.keys() | new_support.keys()):
+        line, stage, kind = key
+        benign_support.append(
+            dict(
+                line=line,
+                stage=stage,
+                kind=kind,
+                baseline=old_support[key],
+                candidate=new_support[key],
+                delta=new_support[key] - old_support[key],
+            )
+        )
     ready = _ready_at(plan)
     if max_delay is not None and (max_delay < 0 or a.observed_through < ready + max_delay):
         raise ValueError("invalid delay or incomplete observation window")
@@ -182,9 +213,13 @@ def _compare(
     )
     if max_delay is not None and (new is None or new > max_delay):
         regressions.append("max_delay_seconds")
+    if no_new_benign_hits and any(new_support[key] > old_support[key] for key in new_support):
+        regressions.append("new_benign_hits")
     if strict and not after["clean"]:
         regressions.append("require_clean")
     return dict(
+        benign_support=benign_support,
+        no_new_benign_hits=no_new_benign_hits,
         chain_ready_at=ready,
         max_delay_seconds=max_delay,
         delay_delta_seconds=None if old is None or new is None else new - old,
@@ -260,6 +295,11 @@ def main() -> int:
     cli.add_argument("--parsed", type=Path)
     cli.add_argument("--require-clean", action="store_true")
     cli.add_argument(
+        "--no-new-benign-hits",
+        action="store_true",
+        help="Block any increase in false or mixed alerts citing a particular benign row",
+    )
+    cli.add_argument(
         "--max-delay-seconds",
         type=int,
         action="append",
@@ -273,7 +313,9 @@ def main() -> int:
         limits = args.max_delay_seconds or []
         if len(limits) > 1 or (limits and limits[0] < 0):
             raise ValueError("one nonnegative delay required")
-        if args.exercise and (args.parsed or args.require_clean or limits):
+        if args.exercise and (
+            args.parsed or args.require_clean or args.no_new_benign_hits or limits
+        ):
             raise ValueError("exercise scope")
         report = scenario_check.check(
             args.vendor, args.seed, args.exercise, args.parsed, args.scenario
@@ -286,7 +328,12 @@ def main() -> int:
             _exercise(args.exercise, plan, digest)
             if args.exercise
             else _compare(
-                plan, digest, args.compare, args.require_clean, limits[0] if limits else None
+                plan,
+                digest,
+                args.compare,
+                args.require_clean,
+                limits[0] if limits else None,
+                no_new_benign_hits=args.no_new_benign_hits,
             )
         )
         result.update(

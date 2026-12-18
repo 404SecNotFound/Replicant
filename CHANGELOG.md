@@ -38,6 +38,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Scenario alerts](tools/scenario_alerts.md) checks both revisions
   against verified parser output. The report separates full support
   from partial, mixed and benign alerts on SCEN-004 and SCEN-005.
+- [Compare benign source lines](tools/scenario_alerts.md#trace-benign-records-across-revisions)
+  to spot changes hidden by equal stage counts. Use `--no-new-benign-hits`
+  to reject increases for individual records.
 
 ### Verify rendered signal values across profiles
 

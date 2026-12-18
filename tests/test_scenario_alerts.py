@@ -73,7 +73,7 @@ def test_exercise_all_profiles(tmp_path, monkeypatch, capsys, scenario, vendor):
 
 @pytest.fixture
 def compare(tmp_path, monkeypatch, capsys):
-    def invoke(change, code=1, scenario="SCEN-004", strict=False, limit=None):
+    def invoke(change, code=1, scenario="SCEN-004", strict=False, limit=None, guard=False):
         from tools.scenario_check import check
 
         root = tmp_path / "fixture"
@@ -98,6 +98,8 @@ def compare(tmp_path, monkeypatch, capsys):
         for key, d in (("a", old), ("b", new)):
             (root / key).write_text(json.dumps(d) if isinstance(d, dict) else d)
         flags = ["--require-clean"] if strict else []
+        if guard:
+            flags.append("--no-new-benign-hits")
         if limit is not None:
             flags.extend(["--max-delay-seconds", limit])
         return run(
@@ -318,3 +320,72 @@ def test_workflow_exercises_both():
     [step] = [s for s in steps if "tools.scenario_alerts" in s.get("run", "")]
     assert "if" not in step and not step.get("continue-on-error")
     assert all(k in step["run"] for k in ["SCEN-004", "SCEN-005", "--exercise", "--seed 1337"])
+
+
+@pytest.mark.parametrize(
+    "scenario,stage,left,right",
+    [("SCEN-004", "REP-054", 10, 12), ("SCEN-005", "REP-018", 217, 220)],
+)
+@pytest.mark.parametrize("guard", [False, True])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_moved_support_within_stage(compare, scenario, stage, left, right, guard, mixed):
+    def move(a, b, p):
+        add(a, [left, 1] if mixed else [left])
+        add(b, [1, right] if mixed else [right])
+
+    report = compare(move, scenario=scenario, guard=guard, code=int(guard))
+    assert report["baseline"]["false_by_stage"] == report["candidate"]["false_by_stage"]
+    assert report["regressions"] == (["new_benign_hits"] if guard else [])
+    assert report["no_new_benign_hits"] is guard
+    kind = "mixed" if mixed else "false_alerts"
+    assert report["benign_support"] == [
+        dict(line=left, stage=stage, kind=kind, baseline=1, candidate=0, delta=-1),
+        dict(line=right, stage=stage, kind=kind, baseline=0, candidate=1, delta=1),
+    ]
+
+
+def test_repeat_counts_do_not_cancel_and_each_line_has_its_stage(compare):
+    def transfer(a, b, p):
+        for rev in (a, b):
+            add(rev, [10, 86] if rev is a else [86, 10])
+        add(a, [10])
+        add(b, [12])
+
+    result = compare(transfer, guard=True)
+    assert result["regressions"] == ["new_benign_hits"]
+    assert [(r["line"], r["stage"], r["delta"]) for r in result["benign_support"]] == [
+        (10, "REP-054", -1),
+        (12, "REP-054", 1),
+        (86, "REP-005", 0),
+    ]
+
+
+def test_reduced_support_and_reordered_alerts_pass(compare):
+    def reduce(a, b, p):
+        add(a, [1, 10])
+        add(a, [10])
+        add(a, [12])
+        add(b, [12])
+        add(b, [10, 1])
+
+    report = compare(reduce, guard=True, code=0)
+    assert [(r["line"], r["kind"], r["delta"]) for r in report["benign_support"]] == [
+        (10, "false_alerts", -1),
+        (10, "mixed", 0),
+        (12, "false_alerts", 0),
+    ]
+
+
+def test_incomplete_revision_cannot_report_line_counts(compare):
+    def incomplete(a, b, p):
+        add(a, [10])
+        add(b, [12])
+        b["complete"] = False
+
+    assert "benign_support" not in compare(incomplete, guard=True, code=2)
+
+
+def test_no_benign_guard_on_exercise(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "new"
+    run(monkeypatch, capsys, "SCEN-004", "--exercise", root, "--no-new-benign-hits", code=2)
+    assert not root.exists()
