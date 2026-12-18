@@ -266,6 +266,9 @@ Claims that have not been validated against a live vendor build or a real host a
   groups stale evidence by validation request and transport. It suggests
   local validation commands, separates failures from expired results and
   keeps ambiguous requests for manual review.
+- [Export a refresh suite](tools/coverage_snapshot.md#export-a-refresh-suite)
+  for stale requests and expiring passes. Ingest cases preserve UDP or
+  TCP loopback and reject baseline comparisons across transports.
 
 ### Track the code behind loopback receipt
 

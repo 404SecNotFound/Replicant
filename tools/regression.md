@@ -15,6 +15,12 @@ case needs a unique ID, technique, vendor, intensity, seed and tier. Only
 `plan` and `ingest` are accepted. Each case includes both streams where the
 catalog supports them. There is no destination or live profile option.
 
+Ingest cases accept `transport: tcp` (default) or `transport: udp`.
+Both use a local loopback receiver. Omit transport for plan cases.
+A changed transport invalidates a baseline comparison. Existing plan
+and TCP suite digests stay valid. The [refresh planner](coverage_snapshot.md#export-a-refresh-suite)
+can build a suite from the original validation requests.
+
 Use integer `version: 1`. Each YAML key may occur once in its mapping.
 Repeating `require_fields` can silently drop an expectation in a general
 YAML reader. Put all selectors in one list. The runner reports the two

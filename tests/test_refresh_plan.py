@@ -274,3 +274,88 @@ def test_deadlines_are_opt_in_and_negative_warning_is_invalid(tmp_path, monkeypa
     assert not {"expiring", "warn_days", "next_expiry"} & data.keys()
     assert "expires_at" not in data["current"][0]
     assert run(tmp_path, monkeypatch, capsys, now, warn=-1)[0] == 2
+
+
+def export_suite(root, monkeypatch, capsys, target, *flags, code=1):
+    from tools import refresh_plan
+
+    monkeypatch.setattr(
+        sys, "argv", ["refresh_plan", str(root), "--write-suite", str(target), *map(str, flags)]
+    )
+    capsys.readouterr()
+    assert refresh_plan.main() == code
+    result = json.loads(capsys.readouterr().out)
+    assert "private-value" not in str(result)
+    return result
+
+
+def test_refresh_suite_preserves_loopback_transport_and_baseline(tmp_path, monkeypatch, capsys):
+    import yaml
+
+    from tools import regression
+
+    root = tmp_path / "packs"
+    now = int(time.time())
+    for transport in ("tcp", "udp", None, None):
+        capture_at(root, monkeypatch, now - 32 * 86400, transport=transport)
+    capture_at(root, monkeypatch, now - 29 * 86400, seed=9)
+    capture_at(root, monkeypatch, now, seed=10)
+    capture_at(root, monkeypatch, now, transport="tcp", seed=11, drop=True)
+    capture_at(root, monkeypatch, now, seed=12, param_overrides={"logins": 2})
+    path = tmp_path / "refresh.yaml"
+    with monkeypatch.context() as ctx:
+        ctx.setattr(Orchestrator, "validate", lambda *a, **kw: pytest.fail("ran advice"))
+        report = export_suite(root, ctx, capsys, path, "--warn-days", 2)
+    assert report["suite"] == dict(status="written", cases=4, remaining=0)
+    assert len(report["investigate"]) == len(report["review"]) == len(report["current"]) == 1
+    suite = regression.Suite.model_validate(yaml.safe_load(path.read_bytes()))
+    out = tmp_path / "rerun"
+    assert regression.run(suite, out) == 0
+    results = json.loads((out / "results.json").read_bytes())["results"]
+    assert [
+        (
+            r["case"]["seed"],
+            json.loads((out / r["evidence"] / "manifest.json").read_bytes())["transport"],
+        )
+        for r in results
+    ] == [(1337, "tcp"), (1337, "udp"), (1337, "none"), (9, "none")]
+    suite.cases[1].transport = "tcp"
+    with pytest.raises(ValueError, match="transport"):
+        regression.run(suite, tmp_path / "different", out / "results.json")
+
+
+def test_suite_protects_packs_and_withholds_ambiguous_inventory(tmp_path, monkeypatch, capsys):
+    pack = generate(tmp_path)
+    path = tmp_path / "suite.yaml"
+    assert export_suite(tmp_path, monkeypatch, capsys, path, code=0)["suite"]["status"] == "empty"
+    assert not path.exists()
+    for opts in [("--limit", 0), ("--max-days", 1, "--max-days", 2), ("--write-suite", path)]:
+        export_suite(tmp_path, monkeypatch, capsys, path, "--warn-days", 31, *opts, code=2)
+        assert not path.exists()
+    export_suite(
+        tmp_path, monkeypatch, capsys, pack / "private-value.yaml", "--warn-days", 31, code=2
+    )
+    assert not (pack / "private-value.yaml").exists()
+    path.write_text("original")
+    export_suite(tmp_path, monkeypatch, capsys, path, "--warn-days", 31, code=2)
+    assert path.read_text() == "original"
+    (pack / "replay.json").write_text("{}")
+    generate(tmp_path, seed=9)
+    new = tmp_path / "new.yaml"
+    assert (
+        export_suite(tmp_path, monkeypatch, capsys, new, "--warn-days", 31)["suite"]["status"]
+        == "withheld"
+    )
+    assert not new.exists()
+
+
+def test_suite_limits_prioritize_stale_over_expiring(tmp_path, monkeypatch, capsys):
+    import yaml
+
+    now = int(time.time())
+    for seed, days in [(1, 28), (2, 29), (3, 31)]:
+        capture_at(tmp_path, monkeypatch, now - days * 86400, seed=seed)
+    path = tmp_path / "plan.yaml"
+    report = export_suite(tmp_path, monkeypatch, capsys, path, "--warn-days", 3, "--limit", 2)
+    assert report["suite"] == dict(status="written", cases=2, remaining=1)
+    assert [c["seed"] for c in yaml.safe_load(path.read_bytes())["cases"]] == [3, 2]

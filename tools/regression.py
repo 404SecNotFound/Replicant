@@ -11,7 +11,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Run seeded plan and TCP loopback cases from a checkout, with JSON and JUnit output."""
+"""Run seeded plan and local loopback cases from a checkout, with JSON and JUnit output."""
 
 from __future__ import annotations
 
@@ -58,12 +58,17 @@ class Case(BaseModel):
     intensity: Intensity
     seed: int = Field(ge=0)
     tier: Literal["plan", "ingest"]
+    transport: Literal["tcp", "udp"] | None = None
     expected_events: int | None = Field(default=None, gt=0)
     require_checks: list[str] = Field(default_factory=list)
     require_fields: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def _selectors(self) -> Case:
+        if self.tier == "plan" and self.transport is not None:
+            raise ValueError("only ingest cases select a transport")
+        if self.tier == "ingest" and self.transport is None:
+            self.transport = "tcp"
         for selector in self.require_fields:
             if not re.fullmatch(r"(?:[a-z0-9_-]+:[a-z0-9_-]+/)?[A-Za-z0-9_]+", selector):
                 raise ValueError("require_fields expects a CEF key or log_type:subtype/key")
@@ -173,7 +178,13 @@ def _unique_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
 
 
 def _suite_digest(suite: Suite) -> str:
-    return hashlib.sha256(suite.model_dump_json().encode()).hexdigest()
+    # Preserve v1 hashes for existing plan/TCP baselines. A suite containing
+    # UDP must bind the selected transport to every case.
+    if any(case.transport == "udp" for case in suite.cases):
+        data = suite.model_dump_json()
+    else:
+        data = suite.model_dump_json(exclude={"cases": {"__all__": {"transport"}}})
+    return hashlib.sha256(data.encode()).hexdigest()
 
 
 def _read_baseline(path: Path, suite: Suite) -> tuple[str, dict[str, _BaselineRow]]:
@@ -353,7 +364,7 @@ def _case(case: Case, catalog: Catalog, directory: Path) -> dict[str, Any]:
             technique_id=case.technique, seed=case.seed, intensity=case.intensity, no_send=True
         ),
         tier=case.tier,
-        ingest_transport="tcp",
+        ingest_transport=case.transport or "tcp",
         evidence_root=directory / "evidence",
     )
     if not result.evidence_path:

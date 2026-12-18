@@ -124,6 +124,13 @@ jobs:
             --max-gap-seconds 560 --window-seconds 1061 > out/ips-gaps.json
       - name: Paired checks and TCP loopback
         run: python -m tools.regression --suite tools/regression.yaml --out out/smoke
+      - name: Export a refresh suite for expiring smoke checks
+        run: |
+          status=0
+          python -m tools.refresh_plan out/smoke/evidence --warn-days 31 \
+            --write-suite out/refresh.yaml > out/refresh.json || status=$?
+          test "$status" -eq 1
+          test -s out/refresh.yaml
       - name: Export a renewal suite from the passing FortiGate smoke checks
         run: |
           python -m tools.attack_gaps out/smoke/evidence --warn-days 31 --expiring-only \

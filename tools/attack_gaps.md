@@ -104,8 +104,8 @@ The YAML contains case definitions only. Rebuild after changing evidence.
 - `--focus` prioritizes entries. Add `--only-focus` to restrict export
   to matching entries. Every requested ID must then have a mapping.
   `--limit N` caps the export at a positive number of cases. Both export
-  options require `--write-suite`. The runner uses TCP for loopback, so
-  UDP inventories cannot export suites.
+  options require `--write-suite`. The ATT&CK exporter generates TCP suites only.
+  Use the [refresh planner](coverage_snapshot.md#export-a-refresh-suite) to repeat existing UDP checks.
 - Run a suite only after exit 0 and status `written`. Check `cases` and
   `remaining` for the selected scope. An empty queue can coexist with
   failures or stale packs. Review the inventory even when no file is written.
