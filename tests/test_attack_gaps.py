@@ -165,7 +165,8 @@ def test_invalid_scope_never_looks_like_an_empty_backlog(tmp_path, monkeypatch, 
     assert code == 2 and "entries" not in report
 
 
-def test_export_runs_only_the_next_missing_check(tmp_path, monkeypatch, capsys):
+@pytest.mark.parametrize("transport", ["tcp", "udp"])
+def test_export_runs_only_the_next_missing_check(tmp_path, monkeypatch, capsys, transport):
     evidence = tmp_path / "inventory"
     evidence.mkdir()
     for tier in ("plan", "ingest", "complete"):
@@ -174,6 +175,8 @@ def test_export_runs_only_the_next_missing_check(tmp_path, monkeypatch, capsys):
             evidence,
             monkeypatch,
             capsys,
+            "--transport",
+            transport,
             "--focus",
             "TA0009",
             "--only-focus",
@@ -186,7 +189,13 @@ def test_export_runs_only_the_next_missing_check(tmp_path, monkeypatch, capsys):
             assert d["totals"]["current"] == 1
             break
         assert d["suite"]["status"] == "written" and d["suite"]["cases"] == 1
-        suite = regression.Suite.model_validate(yaml.safe_load(path.read_bytes()))
+        raw = yaml.safe_load(path.read_bytes())
+        (item,) = raw["cases"]
+        if tier == "plan":
+            assert "transport" not in item
+        else:
+            assert item["transport"] == d["transport"] == transport
+        suite = regression.Suite.model_validate(raw)
         (case,) = suite.cases
         assert (case.technique, case.tier, case.vendor) == ("REP-054", tier, "fortigate")
         assert case.intensity == "low" and case.seed == 1337
@@ -253,7 +262,7 @@ def test_withhold_suite_for_invalid_inventory(tmp_path, monkeypatch, capsys):
 @pytest.mark.parametrize(
     "args",
     [
-        ("--transport", "udp"),
+        ("--transport", "udp", "--transport", "tcp"),
         ("--limit", "0"),
         ("--only-focus",),
         ("--only-focus", "--focus", "T9999"),
@@ -360,18 +369,34 @@ def test_only_expiring_pairs_in_order_and_one_ingest_per_pair(tmp_path, monkeypa
     assert "RUN-" not in path.read_text()
 
 
-def test_expiring_is_explicit_and_focus_is_preserved(tmp_path, monkeypatch, capsys):
-    generate(tmp_path, technique="REP-054", transport="tcp")
-    generate(tmp_path, transport="tcp")
-    flags = ("--warn-days", "31", "--only-focus", "--focus", "TA0009", "--write-suite")
+@pytest.mark.parametrize("transport", ["tcp", "udp"])
+def test_expiring_is_explicit_and_focus_is_preserved(tmp_path, monkeypatch, capsys, transport):
+    generate(tmp_path, technique="REP-054", transport=transport)
+    generate(tmp_path, transport=transport)
+    flags = (
+        "--transport",
+        transport,
+        "--warn-days",
+        "31",
+        "--only-focus",
+        "--focus",
+        "TA0009",
+        "--write-suite",
+    )
     path = tmp_path / "collection.yaml"
     code, default = run(tmp_path, monkeypatch, capsys, *flags, str(path))
     assert code == 0 and default["suite"]["status"] == "empty" and not path.exists()
     code, renew = run(tmp_path, monkeypatch, capsys, "--expiring-only", *flags, str(path))
     assert code == 0 and renew["suite"]["remaining"] == 0
     suite = regression.Suite.model_validate(yaml.safe_load(path.read_bytes()))
-    assert [(c.technique, c.tier) for c in suite.cases] == [("REP-054", "ingest")]
+    assert [(c.technique, c.tier, c.transport) for c in suite.cases] == [
+        ("REP-054", "ingest", transport)
+    ]
     assert regression.run(suite, tmp_path / "renewal") == 0
+    code, checked = run(
+        tmp_path / "renewal" / "evidence", monkeypatch, capsys, "--transport", transport
+    )
+    assert code == 0 and checked["totals"]["current"] == 1
 
 
 def test_expiry_does_not_retry_failures_drift_or_other_presets(tmp_path, monkeypatch, capsys):
@@ -401,7 +426,17 @@ def test_expiry_does_not_retry_failures_drift_or_other_presets(tmp_path, monkeyp
         ("--warn-days", "-1"),
         ("--expiring-only", "--write-suite", "out.yaml"),
         ("--expiring-only", "--warn-days", "1"),
-        ("--expiring-only", "--warn-days", "1", "--write-suite", "out.yaml", "--transport", "udp"),
+        (
+            "--expiring-only",
+            "--warn-days",
+            "1",
+            "--write-suite",
+            "out.yaml",
+            "--transport",
+            "tcp",
+            "--transport",
+            "udp",
+        ),
     ],
 )
 def test_invalid_expiry_options_never_write(tmp_path, monkeypatch, capsys, args):
