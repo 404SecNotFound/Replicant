@@ -419,6 +419,9 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 - [Validation reports](tools/validation_report.md#plan-the-next-review)
   list the first expiry by evidence type and warn seven days ahead by
   default. The analyst view also dates each current local run.
+- Both reports can date baseline and candidate rule exports separately.
+  Repeated `--observed-at` values use the oldest time. Invalid times
+  withhold scores and duplicate policy or path options stop generation.
 
 ### Prepare two private validation reports
 

@@ -27,6 +27,7 @@ from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.verdict import ValidationResult
 from tools import coverage_snapshot, parser_check, specificity
 from tools.evidence_json import load_evidence
+from tools.review_inputs import Once, export_age
 
 REQUIRED = ("negative-control", "observation-window", "axis:cadence", "control-separated")
 INPUT_ERRORS = (ValueError, OSError, TypeError, KeyError, OverflowError, RecursionError)
@@ -97,17 +98,6 @@ def _rules(seed: int, before: Path, after: Path) -> dict[str, Any]:
     )
 
 
-def _export_age(stamp: int | None, now: int, days: int) -> dict[str, Any]:
-    if stamp is None:
-        return dict(observed_at=None, expires_at=None, status="missing")
-    if not 0 < stamp <= now:
-        return dict(observed_at=stamp, expires_at=None, status="invalid")
-    expiry = coverage_snapshot.expires_at(stamp, days)
-    return dict(
-        observed_at=stamp, expires_at=expiry, status="stale" if now >= expiry else "current"
-    )
-
-
 def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     failed: list[str] = []
     gaps: dict[str, str] = {}
@@ -167,7 +157,7 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         for group, stamps in pairs.items():
             for role, stamp in zip(("baseline", "candidate"), stamps or (None, None), strict=True):
                 name = f"{group}_{role}"
-                item = _export_age(stamp, now, args.max_days)
+                item = export_age(stamp, now, args.max_days)
                 freshness[name] = item
                 if item["expires_at"] is not None:
                     times[name] = item["observed_at"]
@@ -230,33 +220,12 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     return report
 
 
-class _Once(argparse.Action):
-    """Do not let a later policy or path replace an earlier review input."""
-
-    def __call__(
-        self,
-        parser: argparse.ArgumentParser,
-        namespace: argparse.Namespace,
-        values: Any,
-        option_string: str | None = None,
-    ) -> None:
-        seen: set[str] = getattr(namespace, "_seen", set())
-        if self.dest in seen:
-            namespace.repeated = True
-            return
-        seen.add(self.dest)
-        namespace._seen = seen
-        setattr(namespace, self.dest, values)
-
-
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("pack", type=Path, help="unpacked REP-001 plan directory")
-    cli.add_argument("--seed", action=_Once, type=int, default=1337)
-    cli.add_argument(
-        "--parser", action=_Once, type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE")
-    )
-    cli.add_argument("--rules", action=_Once, type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
+    cli.add_argument("--seed", action=Once, type=int, default=1337)
+    cli.add_argument("--parser", action=Once, type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
+    cli.add_argument("--rules", action=Once, type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
     cli.add_argument(
         "--observed-at",
         type=int,
@@ -268,13 +237,13 @@ def main() -> int:
             f"--{pair}-observed-at",
             type=int,
             nargs=2,
-            action=_Once,
+            action=Once,
             metavar=("BASELINE", "CANDIDATE"),
             help=f"Actual {pair} observation times in Unix seconds, in export order",
         )
-    cli.add_argument("--max-days", action=_Once, type=int, default=30)
-    cli.add_argument("--max-missed-positives", action=_Once, type=int, default=0)
-    cli.add_argument("--max-false-alerts", action=_Once, type=int, default=0)
+    cli.add_argument("--max-days", action=Once, type=int, default=30)
+    cli.add_argument("--max-missed-positives", action=Once, type=int, default=0)
+    cli.add_argument("--max-false-alerts", action=Once, type=int, default=0)
     cli.add_argument(
         "--require-check", action="append", default=[], help="additional plan check ID"
     )

@@ -28,6 +28,7 @@ from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools import specificity
 from tools.coverage_snapshot import DAY, expires_at, snapshot
+from tools.review_inputs import Once, export_age
 
 LABELS = {
     "pass": "Passed",
@@ -56,22 +57,27 @@ def _table(headers: list[str], records: list[list[str]]) -> str:
 def _benchmark(args: argparse.Namespace, now: int) -> dict[str, Any]:
     if not args.rules:
         return dict(status="not_run")
-    observed = args.observed_at
-    if not observed or not 0 < observed <= now:
-        return dict(status="inconclusive")
-    if now >= expires_at(observed, args.max_days):
-        return dict(status="stale")
+    stamps = args.rules_observed_at or args.observed_at or []
+    ages = [export_age(stamp, now, args.max_days) for stamp in stamps]
+    report: dict[str, Any] = dict(status="inconclusive")
+    if args.rules_observed_at:
+        report["exports"] = dict(zip(("Baseline", "Candidate"), ages, strict=True))
+    if not ages or any(age["status"] == "invalid" for age in ages):
+        return report
+    if any(age["status"] == "stale" for age in ages):
+        return dict(report, status="stale")
     try:
         _, truth, expected = specificity._fixture(args.seed)
         result = specificity._comparison(truth, expected, *args.rules)
     except (ValueError, OSError, OverflowError, RecursionError):
-        return dict(status="inconclusive")
+        return report
     if result["verdict"] == "inconclusive":
-        return dict(status="inconclusive")
+        return report
     return dict(
+        report,
         status=result["verdict"],
         seed=args.seed,
-        observed=observed,
+        observed=min(stamps),
         metrics=result["candidate"],
         new_misses=sum(c["change"] == "missed_positive" for c in result["changes"]),
         noisier=sum(c["change"] == "more_false_alerts" for c in result["changes"]),
@@ -80,9 +86,17 @@ def _benchmark(args: argparse.Namespace, now: int) -> dict[str, Any]:
 
 
 def _numeric_section(data: dict[str, Any], analyst: bool) -> str:
+    dates = ""
+    if "exports" in data:
+        rows = []
+        for role, age in data["exports"].items():
+            observed = _utc(age["observed_at"]) if age["expires_at"] is not None else "Unknown"
+            deadline = _utc(age["expires_at"]) if age["expires_at"] is not None else "Unknown"
+            rows.append([role, age["status"].title(), observed, deadline])
+        dates = _table(["Rule export", "Age status", "Observed", "First stale"], rows)
     label = data["status"]
     if label in LABELS:
-        return f"<p>{LABELS[label]}. A comparison needs two complete, dated exports.</p>"
+        return f"<p>{LABELS[label]}. A comparison needs two complete, dated exports.</p>" + dates
     row = data["metrics"]
     misses = len(row["missed_positive_cases"])
     count = row["positive_cases"]
@@ -96,6 +110,7 @@ def _numeric_section(data: dict[str, Any], analyst: bool) -> str:
         "Existing false alerts can remain.</p>"
         f'<p>Oldest observation {_utc(data["observed"])}</p>'
     )
+    body += dates
     if analyst:
         roles = [[k, str(v)] for k, v in sorted(row["false_alerts_by_role"].items())]
         body += _table(["Benign role", "Candidate alerts"], roles)
@@ -274,22 +289,41 @@ No live systems were contacted to create this report.</footer></main></body></ht
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("directory", type=Path)
-    cli.add_argument("--out", type=Path, required=True, help="new private report directory")
-    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
-    cli.add_argument("--max-days", type=int, default=30)
-    cli.add_argument("--warn-days", type=int, default=7, help="Upcoming deadline window in days")
-    cli.add_argument("--pilot", type=Path)
-    cli.add_argument("--current-scope", type=Path)
-    cli.add_argument("--rules", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
-    cli.add_argument("--seed", type=int, default=1337, help="synthetic benchmark seed")
-    cli.add_argument("--observed-at", type=int, help="oldest rule observation, Unix seconds")
+    cli.add_argument(
+        "--out", action=Once, type=Path, required=True, help="new private report directory"
+    )
+    cli.add_argument("--vendor", action=Once, choices=VENDORS, default="fortigate")
+    cli.add_argument("--max-days", action=Once, type=int, default=30)
+    cli.add_argument(
+        "--warn-days", action=Once, type=int, default=7, help="Upcoming deadline window in days"
+    )
+    cli.add_argument("--pilot", action=Once, type=Path)
+    cli.add_argument("--current-scope", action=Once, type=Path)
+    cli.add_argument("--rules", action=Once, type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
+    cli.add_argument("--seed", action=Once, type=int, default=1337, help="synthetic benchmark seed")
+    cli.add_argument(
+        "--observed-at",
+        type=int,
+        action="append",
+        help="Rule observation in Unix seconds. Repeat for multiple times or supply the oldest.",
+    )
+    cli.add_argument(
+        "--rules-observed-at",
+        type=int,
+        nargs=2,
+        action=Once,
+        metavar=("BASELINE", "CANDIDATE"),
+        help="Rule observation times in Unix seconds, in export order",
+    )
     args = cli.parse_args()
     now = int(time.time())
     try:
+        if getattr(args, "repeated", False) or (args.rules_observed_at and args.observed_at):
+            raise ValueError("supply each option once and use one observation time format")
         if args.warn_days < 0:
             raise ValueError("expected a nonnegative warning window")
         if (args.rules and args.vendor != "fortigate") or (
-            args.observed_at is not None and not args.rules
+            (args.observed_at or args.rules_observed_at) and not args.rules
         ):
             raise ValueError("invalid benchmark scope")
         data = snapshot(
