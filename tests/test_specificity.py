@@ -582,7 +582,15 @@ def test_single_export_limits_require_parsed_rows(
         )
 
 
-@pytest.mark.parametrize("flag", ["--max-missed-positives", "--max-false-alerts"])
+@pytest.mark.parametrize(
+    "flag",
+    [
+        "--max-missed-positives",
+        "--max-false-alerts",
+        "--max-delay-seconds",
+        "--max-positive-repeats",
+    ],
+)
 def test_absolute_limits_need_a_measurement_and_nonnegative_values(
     tmp_path, monkeypatch, capsys, flag
 ):
@@ -592,3 +600,97 @@ def test_absolute_limits_need_a_measurement_and_nonnegative_values(
         assert code == 2 and "--score" in err and not root.exists()
     code, report = _execute(monkeypatch, capsys, root, "--score", "unused", flag, "-1")
     assert code == 2 and "nonnegative" in report["reason"] and not root.exists()
+
+
+@pytest.mark.parametrize("delay,repeats,status", [(1369, 1, 0), (1368, 1, 1), (1369, 0, 1)])
+def test_flat_positive_limits_in_both_modes(
+    tmp_path, sample, monkeypatch, capsys, delay, repeats, status
+):
+    # REP-001 medium, seed 1337. The slowest tuples fire at END - 1.
+    first, _, _, altered = _shifted(sample)
+    opts = ["--max-delay-seconds", str(delay), "--max-positive-repeats", str(repeats)]
+    code, pair = _compare(
+        tmp_path, sample, monkeypatch, capsys, before=altered, after=altered, options=opts
+    )
+    assert code == status and pair["changes"] == []
+    assert pair["verdict"] == ("regression" if status else "no_regression")
+    code, single = _execute(
+        monkeypatch, capsys, tmp_path, "--score", tmp_path / "after.json", *opts
+    )
+    assert code == status and single["verdict"] == ("fail" if status else "pass")
+    checks = pair["positive_checks"]
+    assert len(checks) == 12 and checks == single["positive_checks"]
+    assert (
+        single["limits"]
+        == pair["limits"]
+        == {"max_delay_seconds": delay, "max_positive_repeats": repeats}
+    )
+    assert (
+        checks[0]["src"] == first["src"]
+        and checks[0]["delay_seconds"] == 14
+        and checks[0]["repeats"] == 1
+    )
+    assert checks[0]["exceeded"] == (["repeats"] if repeats == 0 else [])
+    assert sum("delay" in r["exceeded"] for r in checks) == (2 if delay < 1369 else 0)
+
+
+def test_recovered_positive_checked_and_benign_repeats_excluded(
+    tmp_path, sample, monkeypatch, capsys
+):
+    first, _, _, altered = _shifted(sample)
+    _, truth, _ = sample
+    service = next(c for c in truth["cases"] if c["role"] == "scheduled_service")
+    benign = next(a for a in altered["alerts"] if a["src"] == service["src"])
+    altered["alerts"].append(dict(benign, alert_id="benign-repeat"))
+    before = {"alerts": [a for a in altered["alerts"] if a["src"] != first["src"]]}
+    code, report = _compare(
+        tmp_path,
+        sample,
+        monkeypatch,
+        capsys,
+        before=before,
+        after=altered,
+        options=["--max-positive-repeats", "0", "--max-extra-repeats", "0"],
+    )
+    assert code == 1 and report["changes"][0]["change"] == "recovered_positive"
+    assert report["positive_changes"] == [] and report["compared_positives"] == 11
+    assert [r["src"] for r in report["positive_checks"] if r["exceeded"]] == [first["src"]]
+
+
+@pytest.mark.parametrize("other_limit,status", [([], 2), (["--max-missed-positives", "0"], 1)])
+def test_no_positive_is_never_a_timing_pass(
+    tmp_path, sample, monkeypatch, capsys, other_limit, status
+):
+    missing = {"alerts": []}
+    opts = ["--max-delay-seconds", "0", *other_limit]
+    code, pair = _compare(
+        tmp_path, sample, monkeypatch, capsys, before=missing, after=missing, options=opts
+    )
+    assert code == status and pair["positive_checks"] == []
+    code, single = _execute(
+        monkeypatch, capsys, tmp_path, "--score", tmp_path / "after.json", *opts
+    )
+    assert code == status and single["positive_checks"] == []
+    if status == 2:
+        assert pair["verdict"] == single["verdict"] == "inconclusive" and single["reason"]
+
+
+@pytest.mark.parametrize(
+    "flag",
+    ["--max-delay-seconds", "--max-positive-repeats", "--max-false-alerts", "--max-delay-increase"],
+)
+def test_repeated_limits_cannot_relax_policy(tmp_path, sample, monkeypatch, capsys, flag):
+    code, data = _compare(tmp_path, sample, monkeypatch, capsys, options=[flag, "0", flag, "2000"])
+    assert code == 2 and data["verdict"] == "inconclusive" and "candidate" not in data
+
+
+@pytest.mark.parametrize("flag", ["--max-delay-seconds", "--max-positive-repeats"])
+def test_positive_limits_require_verified_rows(tmp_path, sample, monkeypatch, capsys, flag):
+    code, report = _compare(
+        tmp_path, sample, monkeypatch, capsys, after={"events": None}, options=[flag, "0"]
+    )
+    assert code == 2 and "positive_checks" not in report
+    code, report = _execute(
+        monkeypatch, capsys, tmp_path, "--score", tmp_path / "after.json", flag, 0
+    )
+    assert code == 2 and "positive_checks" not in report

@@ -221,6 +221,9 @@ Claims that have not been validated against a live vendor build or a real host a
   shows changes in first-alert delay and repeat counts for each positive
   detected by both revisions. Optional limits can fail a comparison.
   Single-export scoring now rejects alerts before an entity's first event.
+- [Absolute per-case limits](tools/specificity.md#limit-delay-and-repeats-on-each-detection)
+  check first-alert delay and repeat counts on individual exports and
+  candidates, including newly recovered detections. Repeated limits are rejected.
 
 ### Preserve distinct PAN-OS IPS actions
 
