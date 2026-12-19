@@ -26,7 +26,7 @@ from replicant.core.models import RunRequest, load_catalog, load_scenario_catalo
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
 from replicant.scenario.composer import compose
-from tests.test_rep001_pilot import NOW, make_pair
+from tests.test_rep001_pilot import NOW, independent_scope, make_pair
 from tools.coverage_snapshot import joins, main, pilot_status, snapshot
 
 
@@ -117,7 +117,7 @@ def test_pilot_age_starts_at_the_earliest_run_end_even_with_later_queries(tmp_pa
 
     def read(now):
         (pilot / "baseline.json").write_text(json.dumps(baseline))
-        return snapshot(root, "fortigate", now, 1, pilot, pilot / "scope.json")["pilot"]
+        return snapshot(root, "fortigate", now, 1, pilot, independent_scope(pilot))["pilot"]
 
     current = read(ended + 86400)
     assert current["parsed"] == current["alerted"] == "pass"
@@ -147,6 +147,40 @@ def test_unusable_baseline_cannot_promote_a_pilot(stamp):
     status = pilot_status(result, current, "hash", baseline, 1200, 30)
     assert status["alerted"] == status["parsed"] == "stale"
     assert status["reason"] == "baseline"
+
+
+@pytest.mark.parametrize("kind", ["direct", "symlink", "hardlink", "missing"])
+@pytest.mark.parametrize("tool", ["snapshot", "scorecard", "report"])
+def test_require_separate_current_scope(tmp_path, kind, tool, monkeypatch, capsys):
+    from tests.test_scorecard import check
+    from tests.test_validation_report import run
+
+    root = tmp_path / "packs"
+    root.mkdir()
+    pilot = make_pair(tmp_path)
+    baseline = snapshot(root, "fortigate", NOW - 4001, 30)
+    (pilot / "baseline.json").write_text(json.dumps(baseline))
+    recorded = pilot / "scope.json"
+    scope = pilot / "private-value"
+    if kind == "direct":
+        scope = recorded
+    elif kind == "symlink":
+        scope.symlink_to(recorded)
+    elif kind == "hardlink":
+        scope.hardlink_to(recorded)
+    flags = ["--pilot", str(pilot), "--current-scope", str(scope)]
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    if tool == "scorecard":
+        check(root, monkeypatch, capsys, *flags, code=2)
+    elif tool == "report":
+        out = tmp_path / "out"
+        run(root, out, monkeypatch, capsys, *flags, expected=2)
+        assert not out.exists()
+    else:
+        monkeypatch.setattr(sys, "argv", ["coverage_snapshot", str(root), *flags])
+        assert main() == 2
+        output = capsys.readouterr()
+        assert not output.out and str(pilot) not in output.err
 
 
 def test_invalid_scope_does_not_dump_private_values(tmp_path, monkeypatch, capsys):

@@ -74,7 +74,11 @@ pilot files. Retain this baseline with the originals. Follow the
 [reference procedure](../docs/detection-specs/REP-001.md) and the
 [private review instructions](../docs/detection-specs/pilot-review.md).
 Obtain the current approved scope in the same shape as `scope.json`
-independently.
+independently from the lab owner. The snapshot, scorecard and report
+exit 2 if the two paths refer to the same file, including through
+symbolic or hard links. A separate file can have identical contents.
+The tool cannot verify who approved it or distinguish a copy from a
+fresh approval. Confirm the deployed revisions before review.
 
 ```bash
 python -m tools.coverage_snapshot manifests/evidence --vendor fortigate \

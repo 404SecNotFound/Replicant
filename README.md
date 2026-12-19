@@ -172,7 +172,7 @@ replicant run REP-001 --intensity medium --duration 15m --seed 1337 --to-file ./
 replicant validate REP-001 --tier plan --seed 1337 --json
 ```
 
-Validation evaluates the full preset with both streams where available. It does not read the preceding output file. For the paired 15-minute rule test, follow the [pilot procedure](docs/detection-specs/REP-001.md).
+Validation evaluates the full preset with both streams where available. It does not read the preceding output file. For the paired 15-minute rule test, follow the [pilot procedure](docs/detection-specs/REP-001.md). Keep both collector manifests and obtain a separate current approval file before reporting pilot coverage.
 
 For an authorized lab, substitute the collector address and port. Save the destination with `--save` and select it explicitly with `--profile`.
 
