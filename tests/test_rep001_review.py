@@ -213,6 +213,22 @@ def test_review_bound_to_method_and_packet(packet, change):
     assert run(packet)["verdict"] == "inconclusive"
 
 
+def test_overlapping_collections_withhold_both_worksheets(packet):
+    from datetime import UTC, datetime
+
+    for side in ("a", "b"):
+        edit(
+            packet / side / "negative.manifest.json",
+            started_at=datetime.fromtimestamp(NOW - 2005, UTC).isoformat(),
+        )
+        edit(packet / side / "positive.json", observed_through=NOW - 2004)
+    edit(packet / "gap.json", observed_through=NOW - 2004)
+    for method in ("normal", "assisted"):
+        data = evaluate(packet, NOW, method)
+        assert data.get("verdict") == "inconclusive" and data["stage"] == "packet"
+        assert "packet_sha256" not in data
+
+
 def test_replaced_files_cannot_reuse_a_review(packet):
     fill(packet)
     with (packet / "gap.json").open("a") as out:

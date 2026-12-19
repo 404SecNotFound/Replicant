@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
@@ -30,6 +30,7 @@ from replicant.config.settings import Settings
 from replicant.core.models import RunManifest, RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
+from replicant.transport.syslog import HeaderTimezone, SyslogFormat
 from tools.evidence_json import load_evidence
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -260,6 +261,30 @@ def _review(
     )
 
 
+def _pair_issues(positive: Manifest, negative: Manifest, observed_through: int) -> list[str]:
+    """Require comparable delivery settings and disjoint collection periods."""
+    issues = []
+    if positive.run_id == negative.run_id:
+        issues.append("duplicate_run")
+    if positive.target != negative.target or positive.transport != negative.transport:
+        issues.append("collector_mismatch")
+    if positive.replicant_version != negative.replicant_version:
+        issues.append("version_mismatch")
+    if positive.syslog_format != negative.syslog_format or positive.syslog_format not in get_args(
+        SyslogFormat
+    ):
+        issues.append("syslog_format")
+    if (
+        positive.syslog_timezone != negative.syslog_timezone
+        or positive.syslog_timezone not in get_args(HeaderTimezone)
+    ):
+        issues.append("syslog_timezone")
+    # The manifest start may precede its event anchor by up to five seconds.
+    if observed_through >= min(negative.anchor_epoch, _epoch(negative.started_at)):
+        issues.append("overlapping_runs")
+    return issues
+
+
 def review(directory: Path, now: int) -> dict[str, Any]:
     """Check the normalized evidence in one private directory, without writing to it."""
     result: dict[str, Any] = {
@@ -287,14 +312,9 @@ def review(directory: Path, now: int) -> dict[str, Any]:
         first = Export.model_validate(read("positive.json"))
         second = Export.model_validate(read("negative.json"))
         reading = None
-        if (
-            positive.run_id == negative.run_id
-            or positive.target != negative.target
-            or positive.transport != negative.transport
-            or positive.replicant_version != negative.replicant_version
-            or first.observed_through >= negative.anchor_epoch
-        ):
-            return dict(result, stage="pair")
+        issues = _pair_issues(positive, negative, first.observed_through)
+        if issues:
+            return dict(result, stage="pair", issues=issues)
         result["positive"] = _review("positive", positive, first, scope, now)
         result["negative"] = _review("negative", negative, second, scope, now)
         if set(result["positive"].get("alert_ids", [])) & set(

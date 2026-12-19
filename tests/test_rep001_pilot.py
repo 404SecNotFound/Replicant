@@ -77,6 +77,8 @@ def make_pair(tmp_path: Path) -> Path:
             ended_at=stamp(anchor + 900),
             transport="udp",
             target="fixture",
+            syslog_format="rfc3164",
+            syslog_timezone="utc",
             send_stats=dict(errors=0, sends=count, oversize=0),
         )
         (tmp_path / f"{c}.manifest.json").write_text(json.dumps(manifest))
@@ -136,6 +138,76 @@ def test_offline_manifests_cannot_support_a_pilot(pair, transport, target):
     result = review(pair, NOW)
     assert result["verdict"] == "inconclusive"
     assert all(result[side]["stage"] == "manifest" for side in ("positive", "negative"))
+    assert "private-value" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("start_offset", "through_offset", "expected"),
+    [
+        (-5, -6, "pass"),
+        (-5, -5, "inconclusive"),
+        (-5, -1, "inconclusive"),
+        (5, -1, "pass"),
+        (5, 0, "inconclusive"),
+    ],
+)
+def test_positive_observation_must_finish_before_both_negative_clocks(
+    pair, start_offset, through_offset, expected
+):
+    start = NOW - 2000
+    manifest = pair / "negative.manifest.json"
+    data = json.loads(manifest.read_bytes())
+    data["started_at"] = datetime.fromtimestamp(start + start_offset, UTC).isoformat()
+    manifest.write_text(json.dumps(data))
+    path = pair / "positive.json"
+    export = json.loads(path.read_bytes())
+    export["observed_through"] = start + through_offset
+    path.write_text(json.dumps(export))
+    result = review(pair, NOW)
+    assert result["verdict"] == expected
+    if expected == "inconclusive":
+        assert result["stage"] == "pair" and result["issues"] == ["overlapping_runs"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "both"),
+    [
+        ("syslog_format", "rfc5424", False),
+        ("syslog_timezone", "local", False),
+        ("syslog_format", None, True),
+        ("syslog_timezone", None, True),
+        ("syslog_format", "private-value", True),
+        ("syslog_timezone", "private-value", True),
+    ],
+)
+def test_mixed_or_unknown_syslog_settings_invalidate_the_pair(pair, field, value, both):
+    for side in (("positive", "negative") if both else ("negative",)):
+        path = pair / f"{side}.manifest.json"
+        data = json.loads(path.read_bytes())
+        data[field] = value
+        path.write_text(json.dumps(data))
+    result = review(pair, NOW)
+    assert result["verdict"] == "inconclusive" and result["stage"] == "pair"
+    assert result["issues"] == [field] and "private-value" not in json.dumps(result)
+
+
+def test_pair_issues_identify_all_conflicts_without_private_values(pair):
+    path = pair / "negative.manifest.json"
+    data = json.loads(path.read_bytes())
+    data.update(
+        target="private-value",
+        replicant_version="private-value",
+        syslog_format="rfc5424",
+        syslog_timezone="local",
+    )
+    path.write_text(json.dumps(data))
+    result = review(pair, NOW)
+    assert result["issues"] == [
+        "collector_mismatch",
+        "version_mismatch",
+        "syslog_format",
+        "syslog_timezone",
+    ]
     assert "private-value" not in json.dumps(result)
 
 

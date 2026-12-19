@@ -281,6 +281,9 @@ seed 1337 produces 16 positive callbacks. Use the run ID, event-time window
 and `(src, dst, dpt)` pivot on the card. Record the parser and rule revisions,
 matching alert, alert latency and observation deadline. Allow the query window
 to complete and isolate rule state before testing the benign case.
+Keep the syslog format and header time zone unchanged. The benign start
+and event anchor must both fall after the last positive observation
+second. If the windows overlap, preserve the records and repeat the pair.
 
 Use the original cadence. Compression rounds timestamps to whole seconds and
 can change gap variation enough to invalidate this pilot.

@@ -85,7 +85,10 @@ python -m tools.coverage_snapshot manifests/evidence --vendor fortigate \
   --pilot /private/pilot --current-scope /private/current.json > /private/coverage.json
 ```
 
-The helper rechecks both exports. The baseline must be a FortiGate
+The helper rechecks both exports. A positive observation overlapping
+the benign start or event anchor leaves the pair inconclusive. So do
+missing, unknown or mismatched syslog formats or header time zones.
+The baseline must be a FortiGate
 coverage snapshot with a matching checkout key and an `as_of` time no
 later than either run start. A missing or late timestamp leaves a
 completed pilot stale. Preserve the original pre-run baseline. If it
