@@ -116,6 +116,29 @@ def make_pair(tmp_path: Path) -> Path:
     return tmp_path
 
 
+def independent_scope(pair: Path) -> Path:
+    """Model a separately supplied approval that matches the synthetic lab."""
+    path = pair / "current.json"
+    path.write_bytes((pair / "scope.json").read_bytes())
+    return path
+
+
+@pytest.mark.parametrize(
+    ("transport", "target"),
+    [("file", "private-value"), ("none", "dry-run"), ("udp", "dry-run"), ("tcp", " ")],
+)
+def test_offline_manifests_cannot_support_a_pilot(pair, transport, target):
+    for side in ("positive", "negative"):
+        path = pair / f"{side}.manifest.json"
+        data = json.loads(path.read_text())
+        data.update(transport=transport, target=target)
+        path.write_text(json.dumps(data))
+    result = review(pair, NOW)
+    assert result["verdict"] == "inconclusive"
+    assert all(result[side]["stage"] == "manifest" for side in ("positive", "negative"))
+    assert "private-value" not in json.dumps(result)
+
+
 def test_scoped_pair_with_unordered_events(pair):
     report = review(pair, NOW)
     assert report["verdict"] == "pass", report

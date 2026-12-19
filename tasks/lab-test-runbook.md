@@ -260,6 +260,9 @@ string.
 The lab owner enables the [REP-001 rule](../docs/detection-specs/REP-001.md).
 Use the [pilot review procedure](../docs/detection-specs/pilot-review.md) for
 the private scope file, manifests, exported rows and observation deadlines.
+Retain final UDP, TCP or TLS manifests for the same collector. Before
+reporting coverage, obtain a separate current scope file from the lab
+owner. Keep the original scope with the paired evidence.
 Keep each JSON key unique. If the review reports `DuplicateKey`, retain
 the original file and repeat the export before drawing a conclusion.
 Confirm the marker survives parsing before starting. Check the manifest's

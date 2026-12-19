@@ -81,6 +81,8 @@ for a local inventory only.
 - With `--pilot PRIVATE_DIRECTORY --current-scope PRIVATE_FILE`, follow
   the [paired pilot review](../docs/detection-specs/pilot-review.md).
   Provide the pre-run baseline and a separately verified current scope.
+  Reusing the recorded file, including via a hard link or symlink,
+  exits 2 before either page is written.
   Only that pair can support a lab result for the specific observation
   window. Neither plan replay nor the synthetic benchmark establishes one.
 

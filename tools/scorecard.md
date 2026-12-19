@@ -130,6 +130,8 @@ collection to see changes across runs.
 Only include the FortiGate pilot with REP-001 in the selection. Follow
 [the private review procedure](coverage_snapshot.md#optional-private-pilot)
 for the baseline, pair and independently obtained current scope.
+Reusing the recorded file directly or through a link makes the
+scorecard inconclusive (exit 2).
 
 ```bash
 python -m tools.scorecard manifests/evidence --technique REP-001 \

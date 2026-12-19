@@ -40,7 +40,14 @@ review procedure. No live rule result is recorded here.
    event or run end, whichever is later. Let the positive query complete
    before starting the benign run. Keep the original records and query
    receipts separately. Copy the final manifests to `positive.manifest.json`
-   and `negative.manifest.json` in this directory.
+   and `negative.manifest.json` in this directory. Both runs must name
+   the same collector and use the same UDP, TCP or TLS transport.
+   A blank target, dry run or file output leaves the manifest check
+   inconclusive even if the counts agree.
+4. For coverage, scorecard or report output, ask the lab owner to
+   confirm the currently deployed revisions in a separate scope file.
+   Keep the recorded `scope.json` intact. A link to it is rejected and
+   a copy alone cannot establish current approval.
 
 ## Check the JSON inputs
 

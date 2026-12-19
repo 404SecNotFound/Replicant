@@ -155,6 +155,8 @@ def _review(
         and manifest.controls == control
         and manifest.pace == "plan"
         and manifest.speed == 1
+        and manifest.transport in ("udp", "tcp", "tls")
+        and manifest.target.strip() not in ("", "dry-run")
         and manifest.status == "done"
         and not manifest.partial
         and not manifest.error

@@ -25,7 +25,7 @@ from replicant.config.settings import Settings
 from replicant.core.models import RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
-from tests.test_rep001_pilot import NOW, make_pair
+from tests.test_rep001_pilot import NOW, independent_scope, make_pair
 from tools import specificity
 from tools.coverage_snapshot import snapshot
 
@@ -261,7 +261,7 @@ def test_benchmark_and_pair_have_separate_clocks(tmp_path, examples, monkeypatch
         "--pilot",
         pilot,
         "--current-scope",
-        pilot / "scope.json",
+        independent_scope(pilot),
         "--rules",
         examples / "reference.json",
         examples / "missed.json",

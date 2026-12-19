@@ -390,10 +390,13 @@ def snapshot(
     if pilot or current_scope:
         if not (pilot and current_scope and vendor == "fortigate"):
             raise ValueError("pilot requires FortiGate, --pilot and --current-scope together")
+        recorded_path = pilot / "scope.json"
+        if current_scope.samefile(recorded_path):
+            raise ValueError("provide a separate, independently approved current scope file")
         checker = import_module("tools.rep001_pilot")
         scope = checker.Scope.model_validate(load_evidence(current_scope.read_bytes())).model_dump()
         recorded = checker.Scope.model_validate(
-            load_evidence((pilot / "scope.json").read_bytes())
+            load_evidence(recorded_path.read_bytes())
         ).model_dump()
         baseline = load_evidence((pilot / "baseline.json").read_bytes())
         lab = pilot_status(checker.review(pilot, now), scope, key, baseline, now, days)
@@ -429,14 +432,14 @@ def main() -> int:
             args.pilot,
             args.current_scope,
         )
-    except ValidationError:
-        # Pydantic errors include fragments of the original private input.
+    except (ValidationError, OSError):
+        # Schema and file errors may include private data or paths.
         print(
-            "Cannot build coverage snapshot. Check the recorded and current scope files.",
+            "Cannot build coverage snapshot. Check access to evidence and both scope files.",
             file=sys.stderr,
         )
         return 2
-    except (ValueError, ImportError, OSError, KeyError) as exc:
+    except (ValueError, ImportError, KeyError) as exc:
         print(f"Cannot build coverage snapshot: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(data, indent=2))

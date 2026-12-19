@@ -266,6 +266,11 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Reject conflicting evidence in offline reviews
 
+- The [REP-001 pilot](docs/detection-specs/pilot-review.md) requires
+  collector runs. Snapshots, scorecards and validation reports reject
+  the recorded scope file as its own current approval, including links.
+  Snapshot file errors omit private paths.
+
 - Private REP-001 reviews, worksheets, Coverage and specificity checks
   reject repeated JSON keys, including nested fields. A later empty alert
   list can no longer conceal a benign alert. [Review guidance](docs/detection-specs/pilot-review.md#check-the-json-inputs)

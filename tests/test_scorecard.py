@@ -23,7 +23,7 @@ import pytest
 import yaml
 
 from tests.test_attack_gaps import CATALOG, generate
-from tests.test_rep001_pilot import NOW, make_pair
+from tests.test_rep001_pilot import NOW, independent_scope, make_pair
 from tools.coverage_snapshot import snapshot
 
 
@@ -157,7 +157,14 @@ def test_private_pilot_cannot_supply_missing_local_checks_or_refresh_its_age(
     start = NOW - 4000
     baseline = snapshot(root, "fortigate", start - 1, 1)
     (pair / "baseline.json").write_text(json.dumps(baseline))
-    args = ["--pilot", str(pair), "--current-scope", str(pair / "scope.json"), "--max-days", "1"]
+    args = [
+        "--pilot",
+        str(pair),
+        "--current-scope",
+        str(independent_scope(pair)),
+        "--max-days",
+        "1",
+    ]
     last = start + 900 + 86400
     data = check(root, monkeypatch, capsys, *args, "--technique", "REP-001", now=last)
     assert data["totals"] == {"missing_plan": 1}
@@ -201,7 +208,7 @@ def test_requested_pilot_failure_blocks_otherwise_current_scorecard(tmp_path, mo
         "--pilot",
         str(pair),
         "--current-scope",
-        str(pair / "scope.json"),
+        str(independent_scope(pair)),
     ]
     good = check(root, monkeypatch, capsys, *args, code=0, now=end)
     assert good["next_expiry"] == end - 3100 + 30 * 86400 + 1
