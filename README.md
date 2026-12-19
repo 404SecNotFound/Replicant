@@ -527,6 +527,8 @@ to flag an overdue retest while keeping the historical results.
 between observations and optionally limit the longest gap even after a fresh test.
 [Apply absolute limits](tools/specificity.md#check-limits-across-revisions)
 to catch persistent misses and noise even when the totals stay flat.
+[Check delay and repeats across revisions](tools/specificity.md#check-delay-and-repeats-across-revisions)
+to see how many detections exceeded a limit and when consecutive failures began.
 
 [Track plan and receipt regressions](tools/scorecard.md#review-regressions-and-recoveries)
 with `--history-days 30` on retained evidence packs. The timeline keeps

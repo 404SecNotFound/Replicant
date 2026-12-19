@@ -350,6 +350,28 @@ def _positive_checks(
     return checks
 
 
+def _positive_summary(
+    checks: list[dict[str, Any]], limits: dict[str, int]
+) -> dict[str, dict[str, Any]]:
+    """Summarize detected positives without exporting case identities."""
+    result = {}
+    for name in ("delay_seconds", "positive_repeats"):
+        maximum = limits.get(f"max_{name}")
+        if maximum is None:
+            continue
+        field = "repeats" if name == "positive_repeats" else name
+        values = [case[field] for case in checks]
+        exceeded = sum(value > maximum for value in values)
+        result[name] = dict(
+            maximum=maximum,
+            observed=max(values, default=None),
+            evaluated=len(values),
+            exceeded=exceeded,
+            passed=not exceeded if values else None,
+        )
+    return result
+
+
 def _candidate_checks(
     metrics: dict[str, Any], limits: dict[str, int]
 ) -> dict[str, dict[str, int | bool]]:

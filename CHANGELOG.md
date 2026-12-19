@@ -254,6 +254,9 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Track REP-001 quality over time
 
+- [Delay and repeat limits](tools/specificity.md#check-delay-and-repeats-across-revisions)
+  track failures and recoveries for each rule revision. Missing alerts
+  leave these checks unmeasured. Repeated seed options stop the review.
 - [Quality trends](tools/specificity.md#track-changes-across-revisions)
   show recall, false alerts by role, repeats and delays across dated
   synthetic rule exports. Incomparable observations stop the series.

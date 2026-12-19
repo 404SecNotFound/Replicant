@@ -74,25 +74,6 @@ def _parser(pack: Path, before: Path, after: Path) -> dict[str, Any]:
     )
 
 
-def _positive_summary(
-    checks: list[dict[str, Any]], limits: dict[str, int]
-) -> dict[str, dict[str, Any]]:
-    """Summarize detected positives without exporting case identities."""
-    result = {}
-    for name, maximum in limits.items():
-        field = "repeats" if name == "positive_repeats" else name
-        values = [case[field] for case in checks]
-        exceeded = sum(value > maximum for value in values)
-        result[name] = dict(
-            maximum=maximum,
-            observed=max(values, default=None),
-            evaluated=len(values),
-            exceeded=exceeded,
-            passed=not exceeded if values else None,
-        )
-    return result
-
-
 def _rules(seed: int, before: Path, after: Path, *, limits: dict[str, int]) -> dict[str, Any]:
     _, truth, expected = specificity._fixture(seed)
     comparison = specificity._comparison(
@@ -122,7 +103,9 @@ def _rules(seed: int, before: Path, after: Path, *, limits: dict[str, int]) -> d
         noisier_entities=noisier,
     )
     if limits:
-        result["positive_checks"] = _positive_summary(comparison["positive_checks"], limits)
+        result["positive_checks"] = specificity._positive_summary(
+            comparison["positive_checks"], comparison["limits"]
+        )
     return result
 
 

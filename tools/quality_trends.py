@@ -24,6 +24,7 @@ from typing import Any
 
 from tools import specificity
 from tools.coverage_snapshot import DAY, expires_at
+from tools.review_inputs import Once
 
 
 def _delta(pair: dict[str, Any]) -> dict[str, Any]:
@@ -41,7 +42,11 @@ def _delta(pair: dict[str, Any]) -> dict[str, Any]:
 
 
 def _point(
-    observed: int, digest: str, metrics: dict[str, Any], limits: dict[str, int]
+    observed: int,
+    digest: str,
+    metrics: dict[str, Any],
+    limits: dict[str, int],
+    positive_checks: dict[str, dict[str, Any]],
 ) -> dict[str, Any]:
     misses = len(metrics["missed_positive_cases"])
     positives = metrics["positive_cases"]
@@ -59,7 +64,7 @@ def _point(
         vs_first=None,
     )
     if limits:
-        point["checks"] = specificity._candidate_checks(metrics, limits)
+        point["checks"] = specificity._candidate_checks(metrics, limits) | positive_checks
     return point
 
 
@@ -69,7 +74,8 @@ def _failure_history(points: list[dict[str, Any]]) -> str:
     for point in points:
         for name, check in point["checks"].items():
             prior = previous.get(name, {})
-            if check["passed"]:
+            # An unmeasured point breaks adjacency without establishing a pass.
+            if check["passed"] is not False:
                 check.update(consecutive_failures=0, failing_since=None)
             else:
                 check.update(
@@ -77,7 +83,10 @@ def _failure_history(points: list[dict[str, Any]]) -> str:
                     failing_since=prior.get("failing_since") or point["observed_at"],
                 )
         previous = point["checks"]
-    return "pass" if all(check["passed"] for check in previous.values()) else "fail"
+    statuses = [check["passed"] for check in previous.values()]
+    if False in statuses:
+        return "fail"
+    return "inconclusive" if None in statuses else "pass"
 
 
 def _freshness_gaps(points: list[dict[str, Any]], now: int) -> dict[str, Any]:
@@ -115,6 +124,8 @@ def trends(
     max_gap_seconds: int | None = None,
     max_missed_positives: int | None = None,
     max_false_alerts: int | None = None,
+    max_delay_seconds: int | None = None,
+    max_positive_repeats: int | None = None,
 ) -> dict[str, Any]:
     """Validate every consecutive pair. Never bridge an invalid point or publish partial results."""
     unknown: dict[str, Any] = dict(verdict="inconclusive", detection="not_run")
@@ -127,7 +138,14 @@ def trends(
     ):
         return dict(unknown, reason="gap limits require a maximum age and nonnegative seconds")
     try:
-        limits = specificity._limits(None, None, max_missed_positives, max_false_alerts)
+        limits = specificity._limits(
+            None,
+            None,
+            max_missed_positives,
+            max_false_alerts,
+            max_delay_seconds,
+            max_positive_repeats,
+        )
     except ValueError:
         return dict(unknown, reason="alert limits must be nonnegative integers")
     if len(observations) < 2:
@@ -135,6 +153,16 @@ def trends(
     if not 0 <= seed < 2**32:
         return dict(unknown, reason="invalid benchmark seed")
     _, truth, expected = specificity._fixture(seed)
+    per_positive = max_delay_seconds is not None or max_positive_repeats is not None
+
+    def checks(export: specificity.Export) -> dict[str, dict[str, Any]]:
+        if not per_positive:
+            return {}
+        # Score the same validated export in memory. Relative comparisons stay independent.
+        _, matches = specificity._measure(truth, export, expected)
+        detected = specificity._positive_checks(truth, matches, limits)
+        return specificity._positive_summary(detected or [], limits)
+
     revisions: set[str] = set()
     points = []
     last_time = 0
@@ -159,14 +187,20 @@ def trends(
             step = specificity.compare(truth, expected, previous, current)
             if index == 2:
                 points.append(
-                    _point(int(observations[0][0]), first_digest, step["baseline"], limits)
+                    _point(
+                        int(observations[0][0]),
+                        first_digest,
+                        step["baseline"],
+                        limits,
+                        checks(first),
+                    )
                 )
                 cumulative = step
             else:
                 cumulative = specificity.compare(truth, expected, first, current)
         except (OSError, ValueError, OverflowError, RecursionError):
             return dict(unknown, point=index, reason="check export completeness, fixture and scope")
-        point = _point(last_time, digest, step["candidate"], limits)
+        point = _point(last_time, digest, step["candidate"], limits, checks(current))
         point.update(vs_previous=_delta(step), vs_first=_delta(cumulative))
         points.append(point)
         previous = current
@@ -229,12 +263,16 @@ def trends(
                 report["verdict"] = "gap_exceeded"
         if latest["freshness"] == "stale":
             report.update(verdict="inconclusive", reason="latest observation expired")
+    if per_positive:
+        report["schema"] = "replicant-trends-5"
+        if report["verdict"] == "no_regression" and report["limits_verdict"] == "inconclusive":
+            report.update(verdict="inconclusive", reason="no detected positives at latest point")
     return report
 
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--seed", type=int, default=1337)
+    cli.add_argument("--seed", action=Once, type=int, default=1337)
     cli.add_argument(
         "--point",
         action="append",
@@ -244,32 +282,37 @@ def main() -> int:
         help="actual observation time in Unix seconds and export, oldest first",
     )
     cli.add_argument(
-        "--max-days", type=int, action="append", help="Maximum age of the latest observation"
+        "--max-days", type=int, action=Once, help="Maximum age of the latest observation"
     )
     cli.add_argument(
-        "--warn-days", type=int, action="append", help="Flag approaching expiry with --max-days"
+        "--warn-days", type=int, action=Once, help="Flag approaching expiry with --max-days"
     )
     cli.add_argument(
         "--max-gap-seconds",
         type=int,
-        action="append",
+        action=Once,
         help="Longest allowed interval without an unexpired observation, requires --max-days",
     )
     cli.add_argument(
-        "--max-missed-positives", type=int, action="append", help="Maximum missed positive cases"
+        "--max-missed-positives", type=int, action=Once, help="Maximum missed positive cases"
     )
     cli.add_argument(
-        "--max-false-alerts", type=int, action="append", help="Maximum alerts on benign entities"
+        "--max-false-alerts", type=int, action=Once, help="Maximum alerts on benign entities"
+    )
+    cli.add_argument(
+        "--max-delay-seconds",
+        type=int,
+        action=Once,
+        help="Maximum seconds from eligibility to first alert per detected positive",
+    )
+    cli.add_argument(
+        "--max-positive-repeats",
+        type=int,
+        action=Once,
+        help="Maximum additional alerts per detected positive",
     )
     args = cli.parse_args()
-    options = (
-        args.max_days,
-        args.warn_days,
-        args.max_gap_seconds,
-        args.max_missed_positives,
-        args.max_false_alerts,
-    )
-    if any(values and len(values) > 1 for values in options):
+    if getattr(args, "repeated", False):
         result = dict(
             verdict="inconclusive", detection="not_run", reason="provide each policy option once"
         )
@@ -278,13 +321,13 @@ def main() -> int:
             args.seed,
             args.point,
             int(time.time()),
-            max_days=args.max_days[0] if args.max_days else None,
-            warn_days=args.warn_days[0] if args.warn_days else None,
-            max_gap_seconds=args.max_gap_seconds[0] if args.max_gap_seconds else None,
-            max_missed_positives=(
-                args.max_missed_positives[0] if args.max_missed_positives else None
-            ),
-            max_false_alerts=args.max_false_alerts[0] if args.max_false_alerts else None,
+            max_days=args.max_days,
+            warn_days=args.warn_days,
+            max_gap_seconds=args.max_gap_seconds,
+            max_missed_positives=args.max_missed_positives,
+            max_false_alerts=args.max_false_alerts,
+            max_delay_seconds=args.max_delay_seconds,
+            max_positive_repeats=args.max_positive_repeats,
         )
     print(json.dumps(result, indent=2))
     return {
