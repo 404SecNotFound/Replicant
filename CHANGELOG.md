@@ -13,6 +13,9 @@ Claims that have not been validated against a live vendor build or a real host a
   and manual jobs include a 30-day window and seven-day warnings.
 - Scorecard history now measures seconds by status and the number,
   length and start of gaps in passing local evidence for each check.
+- Use [a maximum gap](tools/scorecard.md#flag-a-long-interruption-after-recovery)
+  to flag a long interruption even after recovery. Repeated options
+  other than `--technique` now return an inconclusive scorecard.
 
 ### Keep REP-014 sessions stable and rank mapping gaps
 

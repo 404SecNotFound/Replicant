@@ -28,6 +28,7 @@ from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools.attack_gaps import ACTIONS, _priority
 from tools.coverage_snapshot import DAY, expires_at, latest_run, snapshot
+from tools.review_inputs import Once
 
 
 def latest(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
@@ -155,12 +156,30 @@ def _history(
     )
 
 
+def _gap_check(durations: dict[str, Any], maximum: int) -> dict[str, Any]:
+    """Evaluate each continuous gap independently, even after a recovery."""
+    violations = []
+    observed = 0
+    for technique, checks in durations.items():
+        for check, duration in checks.items():
+            longest = duration["longest_gap_seconds"]
+            observed = max(observed, longest)
+            if longest > maximum:
+                violations.append(
+                    dict(technique=technique, check=check, longest_gap_seconds=longest)
+                )
+    return dict(maximum=maximum, observed=observed, passed=not violations, violations=violations)
+
+
 def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     ids = {t.id for t in catalog.techniques}
     selected = set(args.technique) or ids
+    maximum = getattr(args, "max_gap_seconds", None)
     if (
-        args.warn_days < 0
+        getattr(args, "repeated", False)
+        or (maximum is not None and (maximum < 0 or args.history_days is None))
+        or args.warn_days < 0
         or (args.history_days is not None and not 1 <= args.history_days <= 90)
         or args.seed < 0
         or selected - ids
@@ -269,9 +288,13 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
                 reason="Check invalid evidence and completion clocks before reading history.",
             )
         else:
-            report["history"] = _history(
-                groups, now, args.history_days, args.max_days, args.warn_days
-            )
+            history = _history(groups, now, args.history_days, args.max_days, args.warn_days)
+            report["history"] = history
+            if maximum is not None:
+                report["current_verdict"] = verdict
+                history["gap_check"] = _gap_check(history["durations"], maximum)
+                if not history["gap_check"]["passed"]:
+                    report["verdict"] = "action_required"
     return report
 
 
@@ -279,28 +302,42 @@ def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("directory", type=Path)
     cli.add_argument("--technique", action="append", default=[], help="Repeat to limit catalog IDs")
-    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
-    cli.add_argument("--transport", choices=("tcp", "udp"), default="tcp")
-    cli.add_argument("--seed", type=int, default=1337)
-    cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
-    cli.add_argument("--max-days", type=int, default=30)
+    cli.add_argument("--vendor", action=Once, choices=VENDORS, default="fortigate")
+    cli.add_argument("--transport", action=Once, choices=("tcp", "udp"), default="tcp")
+    cli.add_argument("--seed", action=Once, type=int, default=1337)
+    cli.add_argument("--intensity", action=Once, choices=("low", "medium", "high"), default="low")
+    cli.add_argument("--max-days", action=Once, type=int, default=30)
     cli.add_argument(
-        "--warn-days", type=int, default=0, help="Flag checks expiring within this many days"
+        "--warn-days",
+        action=Once,
+        type=int,
+        default=0,
+        help="Flag checks expiring within this many days",
     )
     cli.add_argument(
         "--history-days",
+        action=Once,
         type=int,
         help="Report local status changes and gap durations over the last 1 to 90 days",
     )
-    cli.add_argument("--pilot", type=Path)
-    cli.add_argument("--current-scope", type=Path)
+    cli.add_argument(
+        "--max-gap-seconds",
+        action=Once,
+        type=int,
+        help="Maximum uninterrupted gap in passing evidence per check (requires --history-days)",
+    )
+    cli.add_argument("--pilot", action=Once, type=Path)
+    cli.add_argument("--current-scope", action=Once, type=Path)
     try:
         report = scorecard(cli.parse_args(), int(time.time()))
     except (ValueError, KeyError, TypeError, OSError, OverflowError, ImportError, AttributeError):
         report = dict(
             verdict="inconclusive",
             local_detection="not_run",
-            reason="Check the evidence directory, preset, ages and pilot scope.",
+            reason=(
+                "Check evidence, preset, ages and pilot scope. Only --technique can repeat. "
+                "Gap limits require --history-days."
+            ),
         )
     print(json.dumps(report, indent=2))
     return {"current": 0, "action_required": 1, "inconclusive": 2}[report["verdict"]]

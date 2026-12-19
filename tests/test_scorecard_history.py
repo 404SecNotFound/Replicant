@@ -126,12 +126,93 @@ def row(at, receipt="pass", **kwargs):
     )
 
 
-def report_with(rows, now, tmp_path, monkeypatch, capsys, code=0):
+def report_with(rows, now, tmp_path, monkeypatch, capsys, code=0, extra=()):
     def fake(*args, **kwargs):
         return dict(runs=rows, invalid=[], pilot=dict(parsed="not_run", alerted="not_run"))
 
     monkeypatch.setattr(scorecard, "snapshot", fake)
-    return check(tmp_path, monkeypatch, capsys, *ARGS, *HISTORY, now=now, code=code)
+    return check(tmp_path, monkeypatch, capsys, *ARGS, *HISTORY, *extra, now=now, code=code)
+
+
+@pytest.mark.parametrize(("maximum", "code"), [(5, 1), (6, 0)])
+def test_gap_limit_uses_longest_recovered_receipt_gap(tmp_path, monkeypatch, capsys, maximum, code):
+    start = 10 * DAY
+    now = start + 3 * DAY
+    rows = [
+        row(start - 1),
+        row(start + 100, "fail_no_events"),
+        row(start + 101, tier="plan", transport="none", received="not_run"),
+        row(start + 106),
+        row(now - 10, "fail_partial"),
+        row(now - 7),
+    ]
+    # Keep evidence current across the full three-day window.
+    rows.append(row(start + DAY + 1))
+    latest = report_with(rows, now, tmp_path, monkeypatch, capsys)
+    assert "gap_check" not in latest["history"] and "current_verdict" not in latest
+    data = report_with(
+        rows,
+        now,
+        tmp_path,
+        monkeypatch,
+        capsys,
+        code=code,
+        extra=("--max-gap-seconds", str(maximum)),
+    )
+    assert data["current_verdict"] == latest["verdict"] == "current"
+    assert data["totals"] == {"current": 1}
+    assert data["entries"] == latest["entries"]
+    assert data["history"]["durations"]["REP-011"]["receipt"]["gap_seconds"] == 9
+    assert data["history"]["gap_check"] == dict(
+        maximum=maximum,
+        observed=6,
+        passed=code == 0,
+        violations=(
+            [dict(technique="REP-011", check="receipt", longest_gap_seconds=6)] if code else []
+        ),
+    )
+
+
+def test_gap_limit_preserves_current_failures_and_reports_all_gaps(tmp_path, monkeypatch, capsys):
+    args = ["--technique", "REP-001", "--history-days", "1", "--max-gap-seconds"]
+    data = check(tmp_path, monkeypatch, capsys, *ARGS, *args, "0")
+    assert data["current_verdict"] == "action_required"
+    assert data["history"]["gap_check"]["violations"] == [
+        dict(technique=technique, check=check_name, longest_gap_seconds=DAY)
+        for technique in ("REP-001", "REP-011")
+        for check_name in ("plan", "receipt")
+    ]
+    data = check(tmp_path, monkeypatch, capsys, *ARGS, *args, str(DAY))
+    assert data["history"]["gap_check"]["passed"] is True
+    assert data["verdict"] == "action_required"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--max-gap-seconds", "0"],
+        ["--history-days", "1", "--max-gap-seconds", "-1"],
+        ["--history-days", "1", "--max-gap-seconds", "0", "--max-gap-seconds", "10"],
+        ["--history-days", "3", "--history-days", "1"],
+        ["--max-days", "1", "--max-days", "30"],
+        ["--seed", "3"],
+        ["--intensity", "high"],
+        ["--transport", "udp", "--transport", "tcp"],
+        ["--vendor", "fortigate", "--vendor", "fortigate"],
+        ["--warn-days", "0", "--warn-days", "7"],
+    ],
+)
+def test_ambiguous_scorecard_policy_has_no_history(tmp_path, monkeypatch, capsys, args):
+    result = check(tmp_path, monkeypatch, capsys, *ARGS, *args, code=2)
+    assert result["verdict"] == "inconclusive" and "history" not in result
+
+
+def test_unusable_clock_has_no_gap_decision(tmp_path, monkeypatch, capsys):
+    now = 10 * DAY
+    result = report_with(
+        [row(now + 1)], now, tmp_path, monkeypatch, capsys, code=2, extra=("--max-gap-seconds", "0")
+    )
+    assert "history" not in result and "current_verdict" not in result
 
 
 @pytest.mark.parametrize("reverse", [True, False])

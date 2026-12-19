@@ -49,6 +49,7 @@ deadline exactly seven days away already triggers a warning.
 
 - Exit 0 (`current`) requires both local checks for every selected entry
   and a passing pilot if requested, all outside the warning window.
+  Any requested history gap limit must also pass.
 - Exit 1 (`action_required`) means at least one check needs attention.
   A directory with no matching runs lists missing checks.
 - Exit 2 (`inconclusive`) includes invalid packs, unknown selections and
@@ -66,7 +67,8 @@ original packs with the same Python version and the checkout under review.
 
 Keep successive original evidence packs in one trusted directory. Add
 `--history-days` with a value from 1 through 90. Omit it to keep the
-original scorecard format.
+original scorecard format. Only `--technique` can be repeated. Repeating
+a limit, selection option or pilot path returns exit 2.
 
 ```bash
 python -m tools.scorecard manifests/evidence --vendor fortigate \
@@ -74,8 +76,24 @@ python -m tools.scorecard manifests/evidence --vendor fortigate \
   --max-days 30 --warn-days 7 --history-days 30
 ```
 
-Read the current verdict first. Then inspect `history` for the same
-selection. It tracks the plan and receipt independently and excludes
+### Flag a long interruption after recovery
+
+Add `--max-gap-seconds 300` to that command to require each uninterrupted
+gap in passing evidence to last at most five minutes. Supply a nonnegative
+whole number with `--history-days`. A zero limit flags any elapsed gap.
+The limit applies separately to each selected plan and receipt over the
+retained window, including time before the first observation.
+
+Read `history.gap_check` for the maximum allowed, longest observed gap,
+pass decision and every violating technique and check. A six-minute
+receipt failure followed by a passing run still returns `action_required`
+(exit 1). Two separate three-minute gaps meet the five-minute limit.
+`current_verdict`, `entries` and `totals` show the latest assessment.
+A passing gap check cannot clear a current failure or warning.
+
+### Read the timeline
+
+Inspect `history` for the selected techniques. It tracks the plan and receipt independently and excludes
 the optional pilot.
 
 - `opening` gives each check's status one second before `since`.
@@ -113,7 +131,7 @@ They cannot establish how long a sensor or detection was unavailable.
 
 A receipt that passes, fails and recovers in one day shows both the
 regression and the recovery even if the current exit code is 0.
-Historical changes alone do not fail the job. Invalid evidence, an
+Without a gap limit, history alone cannot fail the job. Invalid evidence, an
 inconclusive pilot review or a future completion in the selection
 withholds history and returns exit 2.
 
