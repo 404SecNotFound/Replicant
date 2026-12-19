@@ -101,8 +101,34 @@ def _pilot_key(orch: Orchestrator) -> str:
 
 
 def _local_target(manifest: RunManifest) -> bool:
-    return manifest.transport in ("udp", "tcp") and bool(
-        re.fullmatch(r"127\.0\.0\.1:[0-9]+/" + manifest.transport, manifest.target)
+    match = re.fullmatch(r"127\.0\.0\.1:([1-9][0-9]{0,4})/(udp|tcp)", manifest.target)
+    return match is not None and int(match[1]) <= 65535 and match[2] == manifest.transport
+
+
+def _consistent_sends(manifest: RunManifest) -> bool:
+    """Check completed emitter counters independently of the receiver verdict."""
+    stats = manifest.send_stats
+    required = {"sends", "bytes", "errors", "oversize", "reconnects", "resent"}
+    if not stats or not required.issubset(stats) or any(stats[k] < 0 for k in required):
+        return False
+    sends = stats["sends"]
+    if sends != manifest.event_count or stats["bytes"] < sends:
+        return False
+    if not sends and stats["bytes"]:
+        return False
+    if manifest.transport == "udp":
+        # Oversized datagrams may still arrive. UDP has no reconnect path.
+        return (
+            stats["oversize"] <= sends
+            and stats["errors"] == stats["reconnects"] == stats["resent"] == 0
+        )
+    # A successful TCP retry counts one send, one reconnect and one resend.
+    # Earlier failed attempts still contribute to the error count.
+    return (
+        stats["oversize"] == 0
+        and stats["reconnects"] == stats["resent"] <= sends
+        and stats["errors"] >= stats["resent"]
+        and bool(stats["errors"]) == bool(stats["resent"])
     )
 
 
@@ -142,8 +168,8 @@ def _check_result(manifest: RunManifest, result: ValidationResult) -> None:
             raise ValueError("inconsistent plan evidence")
     else:
         if (
-            manifest.send_stats is None
-            or not _local_target(manifest)
+            not _local_target(manifest)
+            or not _consistent_sends(manifest)
             or receipt.keys() != {"ingest-count", "ingest-payloads", "ingest-fields"}
             or "not_run" in receipt.values()
             or (receipt["ingest-count"] == "pass") != counts_match

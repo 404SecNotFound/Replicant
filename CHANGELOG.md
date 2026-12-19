@@ -308,6 +308,10 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Track the code behind loopback receipt
 
+- [Coverage](tools/coverage_snapshot.md#check-loopback-send-statistics)
+  rejects contradictory loopback targets and sender counters even
+  after a pack is rehashed. Recovered TCP sends and UDP size warnings
+  retain the independent receipt verdict.
 - [Replay](docs/offline-detection-validation.md#deterministic-replay)
   checks the syslog emitter, listener and receipt matcher for ingestion.
   Coverage marks earlier 1.1 ingestion packs stale. Plan checks remain
