@@ -112,6 +112,8 @@ def test_full_review_is_bounded_to_the_two_synthetic_inputs(packet, monkeypatch,
     assert report["parser"]["regression"] is False
     assert report["parser"]["telemetry_sha256"] != report["rules"]["telemetry_sha256"]
     assert report["rules"]["positive_cases"] == 12 and report["rules"]["missed_positives"] == 0
+    assert "positive_checks" not in report["rules"]
+    assert report["limits"] == {"missed_positives": 0, "false_alerts": 6}
     assert report["rules"]["false_alerts"] == 6
     assert report["rules"]["false_alerts_by_role"]["scheduled_service"] == 6
     assert report["rules"]["baseline_revision"] != report["rules"]["candidate_revision"]
@@ -133,6 +135,84 @@ def test_absolute_and_relative_failures(packet, monkeypatch, capsys, rule, misse
             packet, monkeypatch, capsys, rule=rule, limit=12, extra=("--max-missed-positives", "12")
         )
         assert code == 1 and report["failed"] == ["rule_regression"]
+
+
+@pytest.mark.parametrize(("delay", "code", "late"), [(1368, 1, 2), (1369, 0, 0)])
+def test_candidate_delay_boundary(packet, monkeypatch, capsys, delay, code, late):
+    actual, report = run(
+        packet,
+        monkeypatch,
+        capsys,
+        extra=("--max-delay-seconds", str(delay), "--max-positive-repeats", "0"),
+    )
+    assert actual == code
+    assert report["failed"] == (["delay_seconds"] if late else [])
+    assert report["rules"]["regression"] is False
+    assert report["limits"]["delay_seconds"] == delay
+    assert report["rules"]["positive_checks"] == {
+        "delay_seconds": dict(
+            maximum=delay, observed=1369, evaluated=12, exceeded=late, passed=not late
+        ),
+        "positive_repeats": dict(maximum=0, observed=0, evaluated=12, exceeded=0, passed=True),
+    }
+
+
+def test_repeats_on_recovered_positive_block_with_incomplete_parser(
+    packet, tmp_path, monkeypatch, capsys
+):
+    pack, bench = packet
+    case = next(c for c in specificity._fixture(1337)[1]["cases"] if c["positive"])
+    for name in ("reference", "unchanged"):
+        data = json.loads((bench / f"{name}.json").read_bytes())
+        alerts = data["alerts"]
+        hit = next(a for a in alerts if all(a[k] == case[k] for k in ("src", "dst", "dpt")))
+        if name == "reference":
+            alerts.remove(hit)
+        else:
+            alerts.append(dict(hit, alert_id="private-value"))
+        (tmp_path / f"{name}.json").write_text(json.dumps(data))
+    code, report = run(
+        (pack, tmp_path), monkeypatch, capsys, parser=False, extra=("--max-positive-repeats", "0")
+    )
+    assert code == 1 and report["failed"] == ["positive_repeats"]
+    assert "parser" in report["untested"]
+    assert report["rules"]["positive_checks"] == {
+        "positive_repeats": dict(maximum=0, observed=1, evaluated=12, exceeded=1, passed=False)
+    }
+
+
+@pytest.mark.parametrize("allowed", [0, 12])
+def test_untested_delay_preserves_known_failures(packet, tmp_path, monkeypatch, capsys, allowed):
+    pack, bench = packet
+    for name in ("reference", "unchanged"):
+        data = json.loads((bench / f"{name}.json").read_bytes())
+        data["alerts"] = []
+        (tmp_path / f"{name}.json").write_text(json.dumps(data))
+    code, report = run(
+        (pack, tmp_path),
+        monkeypatch,
+        capsys,
+        extra=("--max-delay-seconds", "0", "--max-missed-positives", str(allowed)),
+    )
+    assert code == (2 if allowed else 1)
+    assert report["failed"] == ([] if allowed else ["missed_positives"])
+    assert "delay_seconds" in report["untested"]
+    assert report["rules"]["missed_positives"] == 12
+    assert report["rules"]["positive_checks"]["delay_seconds"] == dict(
+        maximum=0, observed=None, evaluated=0, exceeded=0, passed=None
+    )
+
+
+def test_rule_regression_is_independent_of_delay_and_repeat_limits(packet, monkeypatch, capsys):
+    code, report = run(
+        packet,
+        monkeypatch,
+        capsys,
+        rule="missed",
+        extra=("--max-delay-seconds", "2000", "--max-missed-positives", "12"),
+    )
+    assert code == 1 and report["failed"] == ["rule_regression"]
+    assert report["rules"]["positive_checks"]["delay_seconds"]["evaluated"] == 6
 
 
 def edit(path, update):
@@ -231,6 +311,10 @@ def test_known_failures_remain_visible_with_missing_checks(packet, monkeypatch, 
 @pytest.mark.parametrize(
     "args",
     [
+        ("--max-delay-seconds", "-1"),
+        ("--max-positive-repeats", "-1"),
+        ("--max-delay-seconds", "0", "--max-delay-seconds", "1369"),
+        ("--max-positive-repeats", "0", "--max-positive-repeats", "1"),
         ("--max-days", "0"),
         ("--max-missed-positives", "-1"),
         ("--max-false-alerts", "-1"),

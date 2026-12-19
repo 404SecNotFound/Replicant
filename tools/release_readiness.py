@@ -74,34 +74,67 @@ def _parser(pack: Path, before: Path, after: Path) -> dict[str, Any]:
     )
 
 
-def _rules(seed: int, before: Path, after: Path) -> dict[str, Any]:
+def _positive_summary(
+    checks: list[dict[str, Any]], limits: dict[str, int]
+) -> dict[str, dict[str, Any]]:
+    """Summarize detected positives without exporting case identities."""
+    result = {}
+    for name, maximum in limits.items():
+        field = "repeats" if name == "positive_repeats" else name
+        values = [case[field] for case in checks]
+        exceeded = sum(value > maximum for value in values)
+        result[name] = dict(
+            maximum=maximum,
+            observed=max(values, default=None),
+            evaluated=len(values),
+            exceeded=exceeded,
+            passed=not exceeded if values else None,
+        )
+    return result
+
+
+def _rules(seed: int, before: Path, after: Path, *, limits: dict[str, int]) -> dict[str, Any]:
     _, truth, expected = specificity._fixture(seed)
-    comparison = specificity._comparison(truth, expected, before, after)
-    if comparison["verdict"] == "inconclusive":
+    comparison = specificity._comparison(
+        truth, expected, before, after, **{f"max_{k}": v for k, v in limits.items()}
+    )
+    # A valid pair with no candidate detections still has measurable miss and noise counts.
+    if "candidate" not in comparison:
         raise ValueError("incompatible rule exports")
     old, new = comparison["baseline"], comparison["candidate"]
-    return dict(
+    changes = comparison["changes"]
+    new_misses = sum(c["change"] == "missed_positive" for c in changes)
+    noisier = sum(c["change"] == "more_false_alerts" for c in changes)
+    result: dict[str, Any] = dict(
         name=new["rule"],
         baseline_revision=old["rule_revision"],
         candidate_revision=new["rule_revision"],
         parser_revision=new["parser_revision"],
         telemetry_sha256=new["telemetry_sha256"],
         export_sha256=comparison["export_sha256"],
-        regression=comparison["verdict"] == "regression",
+        regression=bool(new_misses or noisier),
         positive_cases=new["positive_cases"],
         missed_positives=len(new["missed_positive_cases"]),
         benign_entities=new["benign_entities"],
         false_alerts=new["false_alerts"],
         false_alerts_by_role=new["false_alerts_by_role"],
-        new_misses=sum(c["change"] == "missed_positive" for c in comparison["changes"]),
-        noisier_entities=sum(c["change"] == "more_false_alerts" for c in comparison["changes"]),
+        new_misses=new_misses,
+        noisier_entities=noisier,
     )
+    if limits:
+        result["positive_checks"] = _positive_summary(comparison["positive_checks"], limits)
+    return result
 
 
 def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     failed: list[str] = []
     gaps: dict[str, str] = {}
     limits = dict(missed_positives=args.max_missed_positives, false_alerts=args.max_false_alerts)
+    positive_limits = {
+        key: value
+        for key in ("delay_seconds", "positive_repeats")
+        if (value := getattr(args, f"max_{key}", None)) is not None
+    }
     required = sorted(set(REQUIRED).union(args.require_check))
     # Earlier callers pass a single Unix timestamp in the namespace.
     observations: list[int] = (
@@ -117,7 +150,7 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         observed_at=observed,
         expires_at=None,
         expires_first=[],
-        limits=limits,
+        limits=limits | positive_limits,
         required_checks=required,
         detection="not_run",
         delivery="not_run",
@@ -132,7 +165,7 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     if getattr(args, "repeated", False) or (separate and observations):
         gaps["policy"] = "supply each option once and use one observation time format"
         return dict(report, verdict="inconclusive")
-    if args.max_days < 1 or min(limits.values()) < 0 or not 0 <= args.seed < 2**32:
+    if args.max_days < 1 or min(report["limits"].values()) < 0 or not 0 <= args.seed < 2**32:
         gaps["policy"] = "check seed, maximum age and nonnegative limits"
         return dict(report, verdict="inconclusive")
     try:
@@ -195,11 +228,16 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         gaps["rules"] = "requires two current rule exports"
     else:
         try:
-            rules = _rules(args.seed, *args.rules)
+            rules = _rules(args.seed, *args.rules, limits=positive_limits)
             report["rules"] = rules
             if rules["regression"]:
                 failed.append("rule_regression")
             failed.extend(name for name, limit in limits.items() if rules[name] > limit)
+            for name, check in rules.get("positive_checks", {}).items():
+                if check["passed"] is None:
+                    gaps[name] = "no candidate positive alerts to measure"
+                elif not check["passed"]:
+                    failed.append(name)
             if (
                 "parser" in report
                 and report["parser"]["candidate_revision"] != rules["parser_revision"]
@@ -244,6 +282,18 @@ def main() -> int:
     cli.add_argument("--max-days", action=Once, type=int, default=30)
     cli.add_argument("--max-missed-positives", action=Once, type=int, default=0)
     cli.add_argument("--max-false-alerts", action=Once, type=int, default=0)
+    cli.add_argument(
+        "--max-delay-seconds",
+        action=Once,
+        type=int,
+        help="Maximum seconds from eligibility to first alert per detected positive",
+    )
+    cli.add_argument(
+        "--max-positive-repeats",
+        action=Once,
+        type=int,
+        help="Maximum additional alerts per detected positive",
+    )
     cli.add_argument(
         "--require-check", action="append", default=[], help="additional plan check ID"
     )

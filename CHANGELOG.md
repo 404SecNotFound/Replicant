@@ -198,6 +198,10 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Review offline REP-001 release readiness
 
+- [Candidate alert limits](tools/release_readiness.md#limit-candidate-delay-and-repeats)
+  can block releases for delayed first alerts or repeated alerts per
+  detected positive. Missing detections remain a separate check.
+
 - [Release readiness](tools/release_readiness.md) rechecks the plan and
   both pairs of exports. It reports parser faults, synthetic rule
   regressions, misses, benign alerts, stale evidence and untested

@@ -24,8 +24,8 @@ Use the same seed for the plan and the benchmark. They have distinct inputs.
    nonpositive value invalidates the evidence even if other times look
    current. The owner attests to these times. File modification times
    and synthetic event timestamps cannot establish freshness.
-4. Set the review limits before evaluating a candidate. Both maxima default
-   to zero and are inclusive. The following example allows six benign alerts
+4. Set the review limits before evaluating a candidate. The miss and false alert limits
+   default to zero and are inclusive. The following example allows six benign alerts
    to illustrate the noise in the numeric fixture.
 
 ```sh
@@ -35,6 +35,30 @@ python -m tools.release_readiness "$pack" --seed 1337 \
   --observed-at "$OLDEST" --max-days 30 \
   --max-missed-positives 0 --max-false-alerts 6
 ```
+
+## Limit candidate delay and repeats
+
+Add either or both options to a review with current rule exports.
+Choose nonnegative whole numbers. The maximum is inclusive for each
+detected positive, including cases the baseline missed.
+
+- `--max-delay-seconds 300` allows five minutes from the case's
+  eligibility time to its first alert.
+- `--max-positive-repeats 0` allows only the first alert per case.
+
+`rules.positive_checks` summarizes each requested limit with the number
+of detected cases evaluated, the highest observed value, the number of
+cases over the limit and the pass decision. A violation adds
+`delay_seconds` or `positive_repeats` to `failed`, even if both revisions
+behave identically. For example, the seed 1337 unchanged fixture has two
+cases above 1,368 seconds. All twelve meet a limit of 1,369 seconds.
+
+Misses count separately. With no detected positives, the observed value
+and pass decision are null. The requested checks appear in `untested`.
+A known failure such as excess misses still blocks release. Otherwise
+the review is inconclusive. Omitting both options preserves the original
+review output. Use the [rule comparison](specificity.md#limit-delay-and-repeats-on-each-detection)
+privately to inspect individual cases.
 
 ## Date each export separately
 
@@ -107,7 +131,7 @@ complete. The checker still verifies the supplied files.
 - A new missed positive or an increase in benign alerts for **any one
   entity** blocks the candidate even within the absolute limits. Read
   `new_misses`, `noisier_entities`, the totals and `false_alerts_by_role`.
-  Use the [rule comparison](specificity.md) for delay and repeat analysis.
+  Use the [rule comparison](specificity.md) to compare changes in delay and repeats.
 - Missing exports leave their stage untested. Independent measurements
   remain visible. The two rule exports must identify the same parser
   revision as the candidate parser export. The owner must confirm that
