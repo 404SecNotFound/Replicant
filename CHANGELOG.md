@@ -277,6 +277,10 @@ Claims that have not been validated against a live vendor build or a real host a
   collector runs. Snapshots, scorecards and validation reports reject
   the recorded scope file as its own current approval, including links.
   Snapshot file errors omit private paths.
+- Paired reviews check the actual benign start and its event anchor
+  against the positive observation end. Conflicting or missing syslog
+  settings also prevent a conclusion. The private review lists the
+  [pair issues](docs/detection-specs/pilot-review.md#diagnose-a-failed-or-incomplete-pair).
 
 - Private REP-001 reviews, worksheets, Coverage and specificity checks
   reject repeated JSON keys, including nested fields. A later empty alert

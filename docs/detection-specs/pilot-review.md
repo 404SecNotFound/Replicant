@@ -42,6 +42,8 @@ review procedure. No live rule result is recorded here.
    receipts separately. Copy the final manifests to `positive.manifest.json`
    and `negative.manifest.json` in this directory. Both runs must name
    the same collector and use the same UDP, TCP or TLS transport.
+   Both final manifests must record the same `syslog_format` (`rfc3164`
+   or `rfc5424`) and `syslog_timezone` (`utc` or `local`).
    A blank target, dry run or file output leaves the manifest check
    inconclusive even if the counts agree.
 4. For coverage, scorecard or report output, ask the lab owner to
@@ -121,10 +123,19 @@ Keep the original files intact while investigating.
 | Stage | What to check |
 | --- | --- |
 | `inputs` | Check the indicated file and field path. Array positions start at zero. Unknown keys are hidden. |
+| `pair` | Check `issues` for `duplicate_run`, `collector_mismatch`, `version_mismatch`, `syslog_format`, `syslog_timezone` or `overlapping_runs`. Verify the original settings and timing before repeating the pair. |
 | `observation` | Read every entry in `issues`. Verify run and revision identity, the completeness flag, clocks, run end and both query bounds. For a short window, `shortfall_seconds` is the gap between the required deadline and the supplied observation end. Extend the search and obtain a complete export. |
 | `receipt` | `receipt_delta` equals raw count minus rendered count. A negative number flags missing receipts. A positive number flags excess receipts. Check marker scope and collection before investigating parsing. |
 | `mapping` | Compare `exact_rows`, `missing` and `unexpected` with the counts below. Review the named fields in the original export. |
 | `rule` | The observations passed the earlier checks. Inspect the matching alert count and any measured positive delay. |
+
+The positive `observed_through` second is inclusive. It must precede
+**both** the benign manifest's `started_at` and its `anchor_epoch`.
+For example, if the benign run starts at 12:00:00 and its anchor is
+12:00:05, positive observation must finish by 11:59:59. An overlap
+or missing or inconsistent header settings leaves the pair
+inconclusive and prevents worksheet creation. Keep the original
+timestamps and settings intact.
 
 **Mapping counts include repeated rows.** Exact matches plus missing rows
 equal the plan count. Exact matches plus unexpected rows equal the parsed
