@@ -254,7 +254,9 @@ the changed denominator.
   per-entity comparisons. Recovering one case cannot offset losing another.
 - Exit 1 flags new misses or increased alerts on any benign entity in
   **either** comparison for the final point. Slower first alerts and
-  extra repeats on retained positives are informational.
+  extra repeats on retained positives are informational in relative
+  comparisons. Set [per-detection limits](#check-delay-and-repeats-across-revisions)
+  to enforce absolute targets.
 - Without limits, exit 0 means neither final comparison regressed. In the example, the
   second revision misses six positives. The third recovers them and
   alerts on six additional benign entities. The final revision returns
@@ -272,7 +274,9 @@ observations regardless of age.
 
 A rule can miss the same positives on every run or repeatedly alert on
 benign activity. Add either or both limits to check for these problems.
-Use each option once with a nonnegative integer. Equality passes.
+Use each limit once with a nonnegative integer. Equality passes.
+Only `--point` may repeat. Repeating `--seed` or any policy option
+withholds the series and returns exit 2.
 
 ```sh
 python -m tools.quality_trends --seed 1337 \
@@ -302,6 +306,39 @@ With either alert limit and no gap limit, `replicant-trends-3` reports the follo
 - A stale final observation under `--max-days` takes precedence and
   returns exit 2. Both historical verdicts remain visible. A missing
   or invalid export still withholds the whole report.
+
+## Check delay and repeats across revisions
+
+A rule can meet the miss budget while routinely alerting too late.
+Use either limit on its own or combine them with the count, age and
+gap limits. The example uses the synthetic exercise and illustrative
+observation times.
+
+```sh
+python -m tools.quality_trends --seed 1337 \
+  --max-delay-seconds 1368 --max-positive-repeats 0 \
+  --point 1700000000 out/exercise/reference.json \
+  --point 1700086400 out/exercise/unchanged.json
+```
+
+Two of twelve detected cases exceed 1,368 seconds in both revisions.
+The latest `delay_seconds` check reports two consecutive failures.
+The relative comparison stays `no_regression`. Raising the deadline
+to 1,369 seconds passes both points.
+
+- Either option selects `replicant-trends-5`. At every point, including
+  the first, `checks` gives the highest `observed` value, the `maximum`,
+  the number of detected cases `evaluated` and the number that `exceeded`
+  each requested limit. Recovered cases count. Delay starts at the
+  eighth callback. Repeats are additional alerts per detected positive.
+  Neither check includes benign alerts.
+- A point with no detected positives has null `observed` and `passed`
+  for these checks. This breaks a failure streak. Use a separate
+  `--max-missed-positives` limit to enforce recall.
+- A known failure still yields exit 1, including a relative regression,
+  a count violation or an excessive gap. Otherwise a missing final
+  measurement yields `inconclusive` and exit 2 with the history intact.
+  Expired final evidence still takes precedence over all other outcomes.
 
 ## Check the age of the latest observation
 
@@ -370,7 +407,8 @@ python -m tools.quality_trends --seed 1337 --max-days 1 --max-gap-seconds 4 \
 
 The new observation is current. The earlier result expired five seconds
 before it, so the gap check fails. A limit of five seconds passes.
-With a gap limit, `replicant-trends-4` adds `gap_check` with the maximum,
+With a gap limit, `replicant-trends-4` (or version 5 with per-detection
+limits) adds `gap_check` with the maximum,
 observed length and pass state. A failure returns `gap_exceeded` (exit 1)
 when the review otherwise passes. A regression, exceeded alert limit or
 stale final observation keeps its verdict and the separate gap check.

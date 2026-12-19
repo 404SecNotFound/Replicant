@@ -211,6 +211,7 @@ def test_historical_regression_remains_visible_at_expiry(history):
         ["--max-days", "-1"],
         ["--warn-days", "1"],
         ["--max-days", "1", "--warn-days", "-1"],
+        ["--seed", "1337"],
         ["--max-days", "1", "--max-days", "2"],
         ["--max-days", "1", "--warn-days", "0", "--warn-days", "1"],
     ],
@@ -301,7 +302,108 @@ def test_relative_regression_survives_limits_and_expiry(history, maximum, limits
         assert result["points"][-1]["checks"]["missed_positives"]["observed"] == 6
 
 
-@pytest.mark.parametrize("option", ["--max-missed-positives", "--max-false-alerts"])
+@pytest.mark.parametrize(("delay", "late"), [(1368, 2), (1369, 0)])
+def test_each_revision_checks_positive_delay_without_changing_relative_verdict(
+    history, monkeypatch, capsys, delay, late
+):
+    code, report = run(
+        monkeypatch,
+        capsys,
+        history / "reference.json",
+        history / "unchanged.json",
+        options=["--max-delay-seconds", str(delay), "--max-false-alerts", "6"],
+    )
+    assert code == int(bool(late)) and report["schema"] == "replicant-trends-5"
+    assert report["trend_verdict"] == "no_regression"
+    assert report["verdict"] == ("limits_exceeded" if late else "no_regression")
+    for i, point in enumerate(report["points"], 1):
+        assert point["checks"]["false_alerts"]["passed"]
+        assert point["checks"]["delay_seconds"] == dict(
+            maximum=delay,
+            observed=1369,
+            evaluated=12,
+            exceeded=late,
+            passed=not late,
+            consecutive_failures=i if late else 0,
+            failing_since=1700000000 if late else None,
+        )
+
+
+def revised(history, tmp_path, revision, *, empty=False, repeat=False):
+    data = json.loads((history / "reference.json").read_bytes())
+    data["rule_revision"] = revision
+    if empty:
+        data["alerts"] = []
+    elif repeat:
+        case = next(c for c in specificity._fixture(1337)[1]["cases"] if c["positive"])
+        alert = next(
+            a for a in data["alerts"] if all(a[k] == case[k] for k in ("src", "dst", "dpt"))
+        )
+        data["alerts"].append(dict(alert, alert_id="private-value"))
+    path = tmp_path / revision
+    path.write_text(json.dumps(data))
+    return path
+
+
+def test_repeated_alerts_on_recoveries_and_unmeasured_points_break_streaks(
+    history, tmp_path, monkeypatch, capsys
+):
+    files = [revised(history, tmp_path, str(i), empty=i == 2, repeat=i != 2) for i in range(4)]
+    options = ["--max-positive-repeats", "0", "--max-delay-seconds", "1369"]
+    code, report = run(monkeypatch, capsys, *files, options=options)
+    assert code == 1 and report["limits_verdict"] == "fail"
+    checks = [p["checks"]["positive_repeats"] for p in report["points"]]
+    assert [c["consecutive_failures"] for c in checks] == [1, 2, 0, 1]
+    assert [c["observed"] for c in checks] == [1, 1, None, 1]
+    assert checks[2]["passed"] is None and checks[2]["failing_since"] is None
+    assert checks[3]["failing_since"] == 1700000003
+    assert checks[3]["exceeded"] == 1 and checks[3]["evaluated"] == 12
+    assert report["points"][-1]["vs_previous"]["recovered"] == 12
+    code, report = run(monkeypatch, capsys, *files, history / "unchanged.json", options=options)
+    assert code == 0 and report["limits_verdict"] == "pass"
+    assert report["points"][-1]["checks"]["positive_repeats"]["consecutive_failures"] == 0
+
+
+@pytest.mark.parametrize(
+    ("maximum", "verdict", "code"), [(12, "inconclusive", 2), (11, "limits_exceeded", 1)]
+)
+def test_unmeasured_delay_preserves_count_failures(
+    history, tmp_path, monkeypatch, capsys, maximum, verdict, code
+):
+    files = [revised(history, tmp_path, str(i), empty=True) for i in range(2)]
+    actual, d = run(
+        monkeypatch,
+        capsys,
+        *files,
+        options=["--max-delay-seconds", "300", "--max-missed-positives", str(maximum)],
+    )
+    assert actual == code and d["verdict"] == verdict
+    assert d["limits_verdict"] == ("inconclusive" if code == 2 else "fail")
+    assert d["points"][-1]["checks"]["delay_seconds"]["passed"] is None
+    assert d["points"][-1]["checks"]["delay_seconds"]["evaluated"] == 0
+
+
+def test_regression_and_expiry_keep_positive_checks(history, tmp_path):
+    from tools.quality_trends import trends
+
+    empty = revised(history, tmp_path, "empty", empty=True)
+    points = [["100", str(history / "reference.json")], ["90000", str(empty)]]
+    for now, verdict in [(90000, "regression"), (176401, "inconclusive")]:
+        result = trends(1337, points, now, max_days=1, max_gap_seconds=0, max_positive_repeats=0)
+        assert result["verdict"] == verdict and result["trend_verdict"] == "regression"
+        assert result["limits_verdict"] == "inconclusive" and not result["gap_check"]["passed"]
+        assert result["schema"] == "replicant-trends-5"
+
+
+@pytest.mark.parametrize(
+    "option",
+    [
+        "--max-missed-positives",
+        "--max-false-alerts",
+        "--max-delay-seconds",
+        "--max-positive-repeats",
+    ],
+)
 def test_invalid_limits_withhold_history(history, monkeypatch, capsys, option):
     for args in [[option, "-1"], [option, "1", option, "2"]]:
         code, report = run(
