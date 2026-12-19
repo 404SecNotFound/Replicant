@@ -15,6 +15,7 @@
 
 import hashlib
 import json
+import shutil
 import time
 from pathlib import Path
 
@@ -112,6 +113,92 @@ def test_contradictions_exclude_the_pack_even_after_rehash(tmp_path, change):
     rewrite(pack, "result.json", **result)
     data = read(pack)
     assert data["invalid"] == [pack.name] and not data["runs"]
+
+
+@pytest.fixture(scope="module")
+def receipts(tmp_path_factory):
+    return {
+        transport: run(tmp_path_factory.mktemp(transport), "ingest", transport=transport)
+        for transport in ("tcp", "udp")
+    }
+
+
+@pytest.mark.parametrize(
+    ("transport", "changes"),
+    [
+        ("tcp", dict(sends=0)),
+        ("udp", dict(sends=10**6)),
+        ("tcp", dict(sends=None)),
+        ("udp", {}),
+        ("udp", dict(oversize=-1)),
+        ("udp", dict(bytes=0)),
+        ("tcp", dict(bytes=None)),
+        ("tcp", dict(oversize=1)),
+        ("udp", dict(oversize=10**6)),
+        ("udp", dict(errors=1)),
+        ("udp", dict(errors=1, reconnects=1, resent=1)),
+        ("tcp", dict(errors=1)),
+        ("tcp", dict(errors=1, reconnects=1)),
+        ("tcp", dict(reconnects=1, resent=1)),
+        ("tcp", dict(reconnects=10**6, resent=10**6, errors=10**6)),
+    ],
+)
+def test_impossible_loopback_counters_are_excluded(tmp_path, receipts, transport, changes):
+    original = receipts[transport]
+    pack = shutil.copytree(original, tmp_path / original.name)
+    stats = json.loads((pack / "manifest.json").read_bytes())["send_stats"]
+    updated = {k: v for k, v in (stats | changes).items() if v is not None} if changes else {}
+    rewrite(pack, "manifest.json", send_stats=updated)
+    data = read(pack)
+    assert data["invalid"] == [pack.name] and not data["runs"]
+
+
+@pytest.mark.parametrize(("transport", "port"), [("tcp", 0), ("udp", 65536)])
+def test_impossible_loopback_port_is_excluded(tmp_path, receipts, transport, port):
+    original = receipts[transport]
+    pack = shutil.copytree(original, tmp_path / original.name)
+    rewrite(pack, "manifest.json", target=f"127.0.0.1:{port}/{transport}")
+    data = read(pack)
+    assert data["invalid"] == [pack.name] and not data["runs"]
+
+
+@pytest.mark.parametrize("transport", ["udp", "tcp"])
+@pytest.mark.parametrize("drop", [True, False])
+def test_sender_warnings_cannot_replace_or_erase_receipt_results(tmp_path, transport, drop):
+    pack = run(tmp_path, "ingest", drop, transport)
+    stats = json.loads((pack / "manifest.json").read_bytes())["send_stats"]
+    if transport == "udp":
+        stats.update(oversize=1)
+    else:
+        stats.update(errors=2, reconnects=1, resent=1)
+    rewrite(pack, "manifest.json", send_stats=stats)
+    (row,) = read(pack)["runs"]
+    assert row["received"] == ("fail_no_events" if drop else "pass")
+    assert not row["stale"]
+
+
+def test_impossible_sender_counts_withhold_scorecard_history(tmp_path, monkeypatch, capsys):
+    from tests.test_scorecard import check
+
+    pack = run(tmp_path, "ingest")
+    stats = json.loads((pack / "manifest.json").read_bytes())["send_stats"]
+    stats["sends"] = 0
+    rewrite(pack, "manifest.json", send_stats=stats)
+    report = check(
+        pack.parent,
+        monkeypatch,
+        capsys,
+        "--technique",
+        "REP-011",
+        "--seed",
+        "7",
+        "--history-days",
+        "1",
+        "--max-gap-seconds",
+        "86400",
+        code=2,
+    )
+    assert report["invalid"] == [pack.name] and "history" not in report
 
 
 @pytest.mark.parametrize("transport", ["udp", "tcp"])

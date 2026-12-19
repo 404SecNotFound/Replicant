@@ -53,7 +53,8 @@ deadline exactly seven days away already triggers a warning.
 - Exit 1 (`action_required`) means at least one check needs attention.
   A directory with no matching runs lists missing checks.
 - Exit 2 (`inconclusive`) includes invalid packs, unknown selections and
-  incomplete pilot review. Resolve invalid evidence even if individual
+  incomplete pilot review. Contradictory [loopback counters](coverage_snapshot.md#check-loopback-send-statistics)
+  also withhold history. Resolve invalid evidence even if individual
   entries appear current. The helper cannot safely assign every damaged
   pack to a selection.
 

@@ -64,6 +64,28 @@ smaller directories. No upload or server-side evidence listing is involved.
   These are ordered joins in generated plans, with no claim of a matched
   identity, transmitted scenario or correlated alert.
 
+## Check loopback send statistics
+
+For a current ingest pack, the target must be `127.0.0.1` with a port
+from 1 through 65535 and the recorded TCP or UDP transport. The six
+`send_stats` counters must be present and nonnegative. Compare `sends`
+with the manifest's rendered count. Each send carries a nonempty frame.
+A zero-send run cannot report transmitted bytes.
+
+- UDP has no retry path. A completed run has zero errors, reconnects
+  and resends. The number of oversized datagrams can be as high as the
+  send count. A size warning alone cannot determine delivery.
+- TCP has no UDP size warnings. Each successful reconnect accounts for
+  one resend and one successfully sent record. Failed attempts can add
+  more errors before the record goes through. A completed TCP run with
+  errors must show a recovery.
+
+A contradiction excludes the pack even if its artifact hashes match.
+The same checks apply when reconstructing previously current results
+for scorecard history. Preserve questionable packs and rerun the
+selected validation. The receiver's own count, payload and field checks
+still determine delivery. A successful retry cannot establish receipt.
+
 ## Optional private pilot
 
 The independent stages are available only for FortiGate REP-001 with

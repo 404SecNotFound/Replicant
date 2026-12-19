@@ -226,6 +226,11 @@ relationship checks. Loopback packs also fingerprint the syslog emitter
 Replay checks the tier against the manifest's send statistics when both files
 are intact. Duplicate keys in either file or contradictory tiers return exit 3.
 
+When assessing a current loopback result, the [Coverage helper](../tools/coverage_snapshot.md#check-loopback-send-statistics)
+also checks the port and reconciles the completed manifest's send count,
+bytes and transport counters. A valid replay digest alone cannot establish
+that a recorded receipt is consistent.
+
 A changed component or a changed or missing artifact returns exit code 1
 even if plan reproduction passes. This includes older 1.1 loopback packs
 without the three fingerprints. Keep the originals and repeat ingestion

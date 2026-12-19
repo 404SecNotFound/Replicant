@@ -60,6 +60,7 @@ immediate children named like Replicant runs. Each matching run counts
 once, including repeats. A later pass cannot hide an earlier current
 failure. Loopback counts cover the ingest subset. A plan alone establishes
 no receipt. Stale history and invalid packs earn no current credit.
+Invalid packs include contradictions in [loopback send statistics](coverage_snapshot.md#check-loopback-send-statistics).
 Invalid packs can be from any vendor because their identity may be
 unverifiable. The default age limit is 30 days. Set `--max-days` to a
 positive integer to change it. The pages are static. Regenerate them
