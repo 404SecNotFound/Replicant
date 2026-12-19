@@ -502,6 +502,10 @@ parser fields even when totals are unchanged and shows when a passing
 review expires. [Date each export separately](tools/release_readiness.md#date-each-export-separately)
 to see which input needs a retest. Live detection stays unmeasured.
 
+[Limit delay and repeats per detection](tools/specificity.md#limit-delay-and-repeats-on-each-detection)
+to catch synthetic alerts that stay late across revisions. Use
+`--max-missed-positives 0` alongside these limits to require every positive.
+
 For a first comparison without lab exports, run the synthetic exercise.
 Open `out/cadence/EXERCISE.md` to see which positives were missed, where
 benign alerts increased and why a missing row is inconclusive. The second

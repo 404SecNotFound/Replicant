@@ -34,6 +34,7 @@ from replicant.resources import TECHNIQUE_CATALOG
 from replicant.scenario.engine import DEFAULT_ANCHOR_EPOCH
 from replicant.validation.sources.file import parse_cef_line
 from tools.evidence_json import load_evidence
+from tools.review_inputs import Once
 
 START = DEFAULT_ANCHOR_EPOCH + 900
 END = START + 1800
@@ -315,6 +316,40 @@ def _positive_change(
     )
 
 
+def _positive_checks(
+    truth: dict[str, Any], matches: AlertTimes, limits: dict[str, int]
+) -> list[dict[str, Any]] | None:
+    """Check each detected positive independently, including recovered cases."""
+    delay_limit = limits.get("max_delay_seconds")
+    repeat_limit = limits.get("max_positive_repeats")
+    if delay_limit is None and repeat_limit is None:
+        return None
+    checks = []
+    for case in truth["cases"]:
+        key = case["src"], case["dst"], case["dpt"]
+        if not case["positive"] or not matches[key]:
+            continue
+        delay = min(matches[key]) - case["eligible"]
+        repeats = len(matches[key]) - 1
+        exceeded = []
+        if delay_limit is not None and delay > delay_limit:
+            exceeded.append("delay")
+        if repeat_limit is not None and repeats > repeat_limit:
+            exceeded.append("repeats")
+        checks.append(
+            dict(
+                src=key[0],
+                dst=key[1],
+                dpt=key[2],
+                role=case["role"],
+                delay_seconds=delay,
+                repeats=repeats,
+                exceeded=exceeded,
+            )
+        )
+    return checks
+
+
 def _candidate_checks(
     metrics: dict[str, Any], limits: dict[str, int]
 ) -> dict[str, dict[str, int | bool]]:
@@ -340,9 +375,18 @@ def compare(
     max_extra_repeats: int | None = None,
     max_missed_positives: int | None = None,
     max_false_alerts: int | None = None,
+    max_delay_seconds: int | None = None,
+    max_positive_repeats: int | None = None,
 ) -> dict[str, Any]:
     """Measure regressions per entity so a gain cannot cancel another case's loss."""
-    limits = _limits(max_delay_increase, max_extra_repeats, max_missed_positives, max_false_alerts)
+    limits = _limits(
+        max_delay_increase,
+        max_extra_repeats,
+        max_missed_positives,
+        max_false_alerts,
+        max_delay_seconds,
+        max_positive_repeats,
+    )
     if baseline.rule != candidate.rule or baseline.rule_revision == candidate.rule_revision:
         raise ValueError("expected two distinct revisions of the same rule")
     if baseline.parser_revision != candidate.parser_revision:
@@ -398,6 +442,8 @@ def compare(
         )
     worse = any(c["change"] in ("missed_positive", "more_false_alerts") for c in changes)
     worse = worse or any(row["exceeded"] for row in positive_changes)
+    positives = _positive_checks(truth, after, limits)
+    worse = worse or any(row["exceeded"] for row in positives or [])
     checks = _candidate_checks(new, limits)
     worse = worse or any(not c["passed"] for c in checks.values())
     result: dict[str, Any] = dict(
@@ -408,6 +454,10 @@ def compare(
         candidate=new,
         changes=changes,
     )
+    if positives is not None:
+        result["positive_checks"] = positives
+        if not positives and not worse:
+            result.update(verdict="inconclusive", reason="no candidate positive alerts to measure")
     if checks:
         result["candidate_checks"] = checks
     relative = max_delay_increase is not None or max_extra_repeats is not None
@@ -425,6 +475,8 @@ def _limits(
     max_extra_repeats: int | None,
     max_missed_positives: int | None,
     max_false_alerts: int | None,
+    max_delay_seconds: int | None = None,
+    max_positive_repeats: int | None = None,
 ) -> dict[str, int]:
     limits = {}
     for name, value in (
@@ -432,6 +484,8 @@ def _limits(
         ("max_extra_repeats", max_extra_repeats),
         ("max_missed_positives", max_missed_positives),
         ("max_false_alerts", max_false_alerts),
+        ("max_delay_seconds", max_delay_seconds),
+        ("max_positive_repeats", max_positive_repeats),
     ):
         if value is not None:
             if type(value) is not int or value < 0:
@@ -565,41 +619,71 @@ def main() -> int:
     parser.add_argument(
         "--max-delay-increase",
         type=int,
+        action=Once,
         metavar="SECONDS",
         help="allowed first-alert delay increase per retained positive with --compare",
     )
     parser.add_argument(
         "--max-extra-repeats",
         type=int,
+        action=Once,
         metavar="COUNT",
         help="allowed increase in repeat alerts per retained positive with --compare",
     )
     parser.add_argument(
         "--max-missed-positives",
         type=int,
+        action=Once,
         metavar="COUNT",
         help="maximum missed positive cases in the scored export or candidate",
     )
     parser.add_argument(
         "--max-false-alerts",
         type=int,
+        action=Once,
         metavar="COUNT",
         help="maximum benign alerts including repeats in the scored export or candidate",
     )
+    parser.add_argument(
+        "--max-delay-seconds",
+        type=int,
+        action=Once,
+        metavar="SECONDS",
+        help="Maximum first-alert delay from the eighth callback per detected positive",
+    )
+    parser.add_argument(
+        "--max-positive-repeats",
+        type=int,
+        action=Once,
+        metavar="COUNT",
+        help="Maximum additional alerts per detected positive in the scored export or candidate",
+    )
     args = parser.parse_args()
     root = args.directory
-    absolute = args.max_missed_positives is not None or args.max_false_alerts is not None
+    absolute = any(
+        value is not None
+        for value in (
+            args.max_missed_positives,
+            args.max_false_alerts,
+            args.max_delay_seconds,
+            args.max_positive_repeats,
+        )
+    )
     try:
+        if getattr(args, "repeated", False):
+            raise ValueError("provide each limit once")
         limits = _limits(
             args.max_delay_increase,
             args.max_extra_repeats,
             args.max_missed_positives,
             args.max_false_alerts,
+            args.max_delay_seconds,
+            args.max_positive_repeats,
         )
         if not args.compare and (
             args.max_delay_increase is not None or args.max_extra_repeats is not None
         ):
-            raise ValueError("delay and repeat limits require --compare")
+            raise ValueError("relative delay and repeat limits require --compare")
         if absolute and not (args.compare or args.score):
             raise ValueError("candidate limits require --score or --compare")
         data, truth, expected = _fixture(args.seed)
@@ -619,16 +703,23 @@ def main() -> int:
             if export.events is not None and Counter(export.events) != Counter(expected):
                 raise ValueError("parsed events differ from the fixture")
             if absolute:
-                metrics = score(truth, export, expected)
+                metrics, matches = _measure(truth, export, expected)
                 checks = _candidate_checks(metrics, limits)
-                failed = any(not c["passed"] for c in checks.values())
-                metrics.update(
-                    candidate_checks=checks,
-                    export_sha256=digest,
-                    verdict="fail" if failed else "pass",
+                positives = _positive_checks(truth, matches, limits)
+                failed = any(not c["passed"] for c in checks.values()) or any(
+                    row["exceeded"] for row in positives or []
                 )
+                if checks:
+                    metrics["candidate_checks"] = checks
+                metrics.update(export_sha256=digest, verdict="fail" if failed else "pass")
+                if positives is not None:
+                    metrics.update(positive_checks=positives, limits=limits)
+                    if not positives and not failed:
+                        metrics.update(
+                            verdict="inconclusive", reason="no positive alerts to measure"
+                        )
                 print(json.dumps(metrics, indent=2))
-                return int(failed)
+                return {"pass": 0, "fail": 1, "inconclusive": 2}[metrics["verdict"]]
         else:
             root.mkdir(parents=True, exist_ok=False)
             (root / "telemetry.cef").write_bytes(data)

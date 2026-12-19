@@ -193,6 +193,36 @@ python -m tools.specificity out/cadence --seed 1337 \
 - Use comparable event-clock timestamps. These delays describe the
   supplied synthetic exports. They cannot establish live SIEM latency.
 
+### Limit delay and repeats on each detection
+
+An unchanged revision can still fire too late. With `--score` or
+`--compare`, set `--max-delay-seconds` for the time from the eighth
+callback to the first alert. Use `--max-positive-repeats` for additional
+alerts on that tuple during evaluation. Both limits are inclusive.
+Supply each limit once as a nonnegative integer.
+
+```sh
+python -m tools.specificity out/exercise --seed 1337 \
+  --compare out/exercise/reference.json out/exercise/unchanged.json \
+  --max-delay-seconds 1368 --max-positive-repeats 0 --max-missed-positives 0
+```
+
+The exercise places alerts in the final second of the synthetic window.
+Two cases take 1,369 seconds, so this example returns 1 even though
+both revisions behave identically. Raising the delay limit to 1,369
+allows both. These are fixture timings only.
+
+- `positive_checks` lists each detected positive in the scored export
+  or candidate, including recoveries. Inspect `delay_seconds`, `repeats`
+  and `exceeded` for each tuple. A violation yields `fail` for scoring
+  or `regression` for comparison. Relative limits still apply independently.
+- Misses have no alert to time. Add `--max-missed-positives 0` to require
+  every positive. With no detected positives the new checks return
+  `inconclusive` (2) unless another check already failed. Benign repeats
+  count toward `--max-false-alerts` only.
+- Both modes require complete parsed rows. A count-only export cannot
+  establish timing or repeats for this check.
+
 ## Track changes across revisions
 
 Use `tools.quality_trends` with two or more complete [rule exports](#compare-rule-revisions).
