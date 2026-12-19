@@ -530,6 +530,8 @@ to catch persistent misses and noise even when the totals stay flat.
 with `--history-days 30` on retained evidence packs. The timeline keeps
 short failures visible even after a successful rerun. For each check,
 see how long evidence was missing, failed or stale and when any open gap began.
+Add `--max-gap-seconds 300` to flag an interruption longer than five
+minutes even after the latest plan and receipt checks pass.
 
 ## Three ways to run it
 
