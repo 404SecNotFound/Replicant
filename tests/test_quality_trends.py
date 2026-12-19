@@ -325,3 +325,101 @@ def test_invalid_observation_withholds_limits(history, monkeypatch, capsys):
     )
     assert code == 2 and report["point"] == 2
     assert "limits_verdict" not in report and "points" not in report
+
+
+@pytest.mark.parametrize("maximum,status", [(None, 0), (5, 0), (4, 1), (0, 1)])
+def test_fresh_recovery_keeps_each_expired_interval(history, monkeypatch, capsys, maximum, status):
+    from tools import quality_trends
+
+    # REP-001 medium, seed 1337. Replace once exactly at expiry, then 3 and 5 seconds late.
+    start = 1700000000
+    lifetime = 86401
+    times = [start, start + lifetime, start + 2 * lifetime + 3, start + 3 * lifetime + 8]
+    monkeypatch.setattr(quality_trends.time, "time", lambda: times[-1] + 1)
+    options = ["--max-days", "1", "--warn-days", "1"]
+    if maximum is not None:
+        options.extend(["--max-gap-seconds", str(maximum)])
+    code, d = run(
+        monkeypatch,
+        capsys,
+        *(history / (name + ".json") for name in ("reference", "missed", "noisy", "unchanged")),
+        times=times,
+        options=options,
+    )
+    assert code == status and d["freshness"] == "expiring" and d["trend_verdict"] == "no_regression"
+    assert d["freshness_gaps"] == dict(
+        total_seconds=8,
+        longest_seconds=5,
+        intervals=[
+            dict(after_point=2, started_at=times[2] - 3, ended_at=times[2], seconds=3),
+            dict(after_point=3, started_at=times[3] - 5, ended_at=times[3], seconds=5),
+        ],
+    )
+    assert d["verdict"] == ("gap_exceeded" if status else "no_regression")
+    if maximum is None:
+        assert "gap_check" not in d and d["schema"] == "replicant-trends-2"
+    else:
+        assert d["gap_check"] == dict(maximum=maximum, observed=5, passed=not status)
+        assert d["schema"] == "replicant-trends-4"
+
+
+@pytest.mark.parametrize("elapsed", [-1, 0, 1, 100])
+def test_expiry_at_review_time_and_open_gaps(history, elapsed):
+    from tools.quality_trends import trends
+
+    points = [["100", str(history / "reference.json")], ["200", str(history / "unchanged.json")]]
+    expiry = 200 + 86401
+    d = trends(1337, points, expiry + elapsed, max_days=1, max_gap_seconds=0)
+    assert d["verdict"] == ("inconclusive" if elapsed >= 0 else "no_regression")
+    intervals = (
+        []
+        if elapsed < 0
+        else [dict(after_point=2, started_at=expiry, ended_at=None, seconds=elapsed)]
+    )
+    assert d["freshness_gaps"] == dict(
+        intervals=intervals, total_seconds=max(elapsed, 0), longest_seconds=max(elapsed, 0)
+    )
+    assert d["gap_check"]["passed"] == (elapsed <= 0)
+
+
+@pytest.mark.parametrize(
+    "candidate,verdict", [("missed", "regression"), ("unchanged", "limits_exceeded")]
+)
+def test_gap_violation_does_not_mask_rule_findings(history, candidate, verdict):
+    from tools.quality_trends import trends
+
+    points = [
+        ["100", str(history / "reference.json")],
+        ["90000", str(history / (candidate + ".json"))],
+    ]
+    d = trends(1337, points, 90000, max_days=1, max_gap_seconds=0, max_false_alerts=5)
+    assert (
+        d["verdict"] == verdict and d["limits_verdict"] == "fail" and not d["gap_check"]["passed"]
+    )
+
+
+@pytest.mark.parametrize(
+    "opts",
+    [
+        ["--max-gap-seconds", "0"],
+        ["--max-days", "1", "--max-gap-seconds", "-1"],
+        ["--max-days", "1", "--max-gap-seconds", "0", "--max-gap-seconds", "9"],
+    ],
+)
+def test_invalid_gap_options_never_disclose_intervals(history, monkeypatch, capsys, opts):
+    code, d = run(
+        monkeypatch, capsys, history / "reference.json", history / "unchanged.json", options=opts
+    )
+    assert code == 2 and "points" not in d and "freshness_gaps" not in d
+
+
+def test_bad_export_withholds_gaps_and_gap_verdict(history, monkeypatch, capsys):
+    code, d = run(
+        monkeypatch,
+        capsys,
+        history / "reference.json",
+        history / "incomplete.json",
+        history / "unchanged.json",
+        options=["--max-days", "1", "--max-gap-seconds", "0"],
+    )
+    assert code == 2 and d["point"] == 2 and "freshness_gaps" not in d and "gap_check" not in d
