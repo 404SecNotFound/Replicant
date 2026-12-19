@@ -95,8 +95,34 @@ The default verdict still uses alert and stage counts. With
 `--no-new-benign-hits`, any positive delta adds `new_benign_hits` to
 `regressions` and returns exit 1. Reductions elsewhere cannot offset it.
 This includes extra repeats citing a line or a change of alert kind.
-An unchanged count alone cannot prove that alert groupings stayed
-identical. For zero tolerance use `--require-clean`.
+For zero tolerance use `--require-clean`.
+
+### Check which records were cited together
+
+A rule can regroup benign records without changing any line counts.
+On SCEN-004 with seed 1337, suppose the baseline cites lines 10 and
+12 together and lines 13 and 14 together. The candidate cites 10 with
+13 and 12 with 14. Both have two false alerts and use each benign line
+once. The candidate introduced two new combinations.
+
+```sh
+python -m tools.scenario_alerts --scenario SCEN-004 --seed 1337 \
+  --parsed out/example/local.json --compare before.json after.json \
+  --no-new-benign-groups
+```
+
+- `benign_groups` shows only combinations whose counts changed. Each
+  row lists the sorted `benign_lines` and `other_lines` from the same
+  alert. A false alert has no other lines. For a mixed alert, changing
+  the accompanying records changes the group.
+- `delta` is the candidate count minus the baseline count for that
+  exact combination. Repeats count separately. Alert IDs, ordering
+  and firing times do not identify a group. Timing checks still apply
+  independently. Alerts without benign citations stay outside this list.
+- Changes are informational by default. With `--no-new-benign-groups`,
+  a positive delta adds `new_benign_groups` to `regressions` and returns
+  1. A reduction elsewhere cannot offset it. You can combine this with
+  the per-line check and the other comparison options.
 
 ## Check alert delay
 

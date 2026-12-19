@@ -73,7 +73,9 @@ def test_exercise_all_profiles(tmp_path, monkeypatch, capsys, scenario, vendor):
 
 @pytest.fixture
 def compare(tmp_path, monkeypatch, capsys):
-    def invoke(change, code=1, scenario="SCEN-004", strict=False, limit=None, guard=False):
+    def invoke(
+        change, code=1, scenario="SCEN-004", strict=False, limit=None, guard=False, groups=False
+    ):
         from tools.scenario_check import check
 
         root = tmp_path / "fixture"
@@ -100,6 +102,8 @@ def compare(tmp_path, monkeypatch, capsys):
         flags = ["--require-clean"] if strict else []
         if guard:
             flags.append("--no-new-benign-hits")
+        if groups:
+            flags.append("--no-new-benign-groups")
         if limit is not None:
             flags.extend(["--max-delay-seconds", limit])
         return run(
@@ -388,4 +392,87 @@ def test_incomplete_revision_cannot_report_line_counts(compare):
 def test_no_benign_guard_on_exercise(tmp_path, monkeypatch, capsys):
     root = tmp_path / "new"
     run(monkeypatch, capsys, "SCEN-004", "--exercise", root, "--no-new-benign-hits", code=2)
+    assert not root.exists()
+
+
+@pytest.mark.parametrize("groups", [False, True])
+@pytest.mark.parametrize(
+    "scenario,lines", [("SCEN-004", (10, 12, 13, 14)), ("SCEN-005", (217, 220, 221, 224))]
+)
+def test_same_line_counts_can_hide_new_benign_groups(compare, scenario, lines, groups):
+    first, second, third, fourth = lines
+
+    def regroup(a, b, p):
+        add(a, [first, second])
+        add(a, [third, fourth])
+        add(b, [third, first])
+        add(b, [fourth, second])
+
+    result = compare(regroup, scenario=scenario, guard=True, groups=groups, code=int(groups))
+    assert result["baseline"] == result["candidate"]
+    assert all(row["delta"] == 0 for row in result["benign_support"])
+    assert result["regressions"] == (["new_benign_groups"] if groups else [])
+    assert result["no_new_benign_groups"] is groups
+    assert [(row["benign_lines"], row["delta"]) for row in result["benign_groups"]] == [
+        ([first, second], -1),
+        ([first, third], 1),
+        ([second, fourth], 1),
+        ([third, fourth], -1),
+    ]
+    assert all(
+        r["kind"] == "false_alerts" and r["other_lines"] == [] for r in result["benign_groups"]
+    )
+
+
+def test_mixed_alert_partners_and_multiplicity_matter(compare):
+    def regroup(a, b, p):
+        for rev in (a, b):
+            add(rev, [1, 10])
+            add(rev, [10, 2])
+        add(a, [10, 1])
+        add(b, [2, 10])
+
+    result = compare(regroup, guard=True, groups=True)
+    assert result["regressions"] == ["new_benign_groups"]
+    assert result["benign_groups"] == [
+        dict(kind="mixed", benign_lines=[10], other_lines=[1], baseline=2, candidate=1, delta=-1),
+        dict(kind="mixed", benign_lines=[10], other_lines=[2], baseline=1, candidate=2, delta=1),
+    ]
+
+
+def test_group_order_ids_and_removals_are_not_regressions(compare):
+    def reduce(a, b, p):
+        add(a, [1, 10])
+        add(a, [12, 86])
+        add(a, [12, 86])
+        add(b, [86, 12])
+        add(b, [10, 1])
+        add(a, [1, 446])
+        add(b, [2, 448])
+
+    result = compare(reduce, guard=True, groups=True, code=0)
+    assert result["benign_groups"] == [
+        dict(
+            kind="false_alerts",
+            benign_lines=[12, 86],
+            other_lines=[],
+            baseline=2,
+            candidate=1,
+            delta=-1,
+        )
+    ]
+
+
+def test_group_guard_withholds_incomplete_export(compare):
+    def incomplete(a, b, p):
+        add(a, [10, 12])
+        add(b, [12, 12])
+
+    result = compare(incomplete, groups=True, code=2)
+    assert "benign_groups" not in result and "baseline" not in result
+
+
+def test_group_guard_requires_comparison(tmp_path, monkeypatch, capsys):
+    root = tmp_path / "fixture"
+    run(monkeypatch, capsys, "SCEN-005", "--exercise", root, "--no-new-benign-groups", code=2)
     assert not root.exists()

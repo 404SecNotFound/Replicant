@@ -43,6 +43,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Compare benign source lines](tools/scenario_alerts.md#trace-benign-records-across-revisions)
   to spot changes hidden by equal stage counts. Use `--no-new-benign-hits`
   to reject increases for individual records.
+- [Check alert groupings](tools/scenario_alerts.md#check-which-records-were-cited-together)
+  to see when the same records are combined differently. The optional
+  `--no-new-benign-groups` check flags new and repeated combinations.
 
 ### Verify rendered signal values across profiles
 
