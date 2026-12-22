@@ -533,6 +533,8 @@ between observations and optionally limit the longest gap even after a fresh tes
 to catch persistent misses and noise even when the totals stay flat.
 [Check delay and repeats across revisions](tools/specificity.md#check-delay-and-repeats-across-revisions)
 to see how many detections exceeded a limit and when consecutive failures began.
+[Limit increases against both baselines](tools/specificity.md#limit-increases-against-both-baselines)
+to catch gradual slowdowns or extra repeats on the same detected cases.
 
 [Track plan and receipt regressions](tools/scorecard.md#review-regressions-and-recoveries)
 with `--history-days 30` on retained evidence packs. The timeline keeps

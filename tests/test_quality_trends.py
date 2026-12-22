@@ -402,6 +402,8 @@ def test_regression_and_expiry_keep_positive_checks(history, tmp_path):
         "--max-false-alerts",
         "--max-delay-seconds",
         "--max-positive-repeats",
+        "--max-delay-increase",
+        "--max-extra-repeats",
     ],
 )
 def test_invalid_limits_withhold_history(history, monkeypatch, capsys, option):
@@ -525,3 +527,107 @@ def test_bad_export_withholds_gaps_and_gap_verdict(history, monkeypatch, capsys)
         options=["--max-days", "1", "--max-gap-seconds", "0"],
     )
     assert code == 2 and d["point"] == 2 and "freshness_gaps" not in d and "gap_check" not in d
+
+
+def shift_alert(history, tmp_path, name, earlier):
+    path = revised(history, tmp_path, name)
+    data = json.loads(path.read_bytes())
+    case = next(c for c in specificity._fixture(1337)[1]["cases"] if c["positive"])
+    hit = next(a for a in data["alerts"] if all(a[k] == case[k] for k in ("src", "dst", "dpt")))
+    hit["fired_at"] -= earlier
+    path.write_text(json.dumps(data))
+    return path
+
+
+@pytest.mark.parametrize(
+    ("earlier", "previous", "first"),
+    [((10, 5, 0), 5, 10), ((0, 10, 0), 10, 0), ((10, 0, 10), 0, 0)],
+)
+def test_relative_delay_uses_both_baselines_and_keeps_recovery(
+    history, tmp_path, monkeypatch, capsys, earlier, previous, first
+):
+    files = [shift_alert(history, tmp_path, str(i), seconds) for i, seconds in enumerate(earlier)]
+    code, report = run(monkeypatch, capsys, *files, options=["--max-delay-increase", "5"])
+    assert code == int(max(first, previous) > 5)
+    assert report["schema"] == "replicant-trends-6"
+    assert report["relative_limits"] == {"max_delay_increase": 5}
+    assert "limits_verdict" not in report
+    assert report["trend_verdict"] == report["verdict"]
+    latest = report["points"][-1]
+    for key, delta in (("vs_previous", previous), ("vs_first", first)):
+        assert latest[key]["relative_checks"] == {
+            "delay_increase": dict(
+                maximum=5, observed=delta, evaluated=12, exceeded=int(delta > 5), passed=delta <= 5
+            )
+        }
+        assert latest[key]["verdict"] == ("regression" if delta > 5 else "no_regression")
+    if not code:
+        assert report["points"][1]["vs_first"]["verdict"] == "regression"
+
+
+@pytest.mark.parametrize("maximum", [0, 1])
+def test_relative_repeat_threshold_and_absolute_targets_are_independent(
+    history, tmp_path, monkeypatch, capsys, maximum
+):
+    repeated = revised(history, tmp_path, "more", repeat=True)
+    code, report = run(
+        monkeypatch,
+        capsys,
+        history / "reference.json",
+        repeated,
+        options=[
+            "--max-extra-repeats",
+            str(maximum),
+            "--max-positive-repeats",
+            "1",
+            "--max-delay-increase",
+            "0",
+        ],
+    )
+    assert report["limits_verdict"] == "pass"
+    assert code == 1 - maximum
+    checks = report["points"][-1]["vs_previous"]["relative_checks"]
+    assert checks["extra_repeats"] == dict(
+        maximum=maximum, observed=1, evaluated=12, exceeded=1 - maximum, passed=bool(maximum)
+    )
+    assert checks["delay_increase"]["observed"] == 0
+
+
+@pytest.mark.parametrize(
+    ("extra", "status", "verdict"),
+    [
+        ([], 2, "inconclusive"),
+        (["--max-missed-positives", "11"], 1, "limits_exceeded"),
+        (["--max-days", "1", "--max-gap-seconds", "0"], 1, "gap_exceeded"),
+    ],
+)
+def test_relative_limits_without_shared_detections_keep_other_findings(
+    history, tmp_path, monkeypatch, capsys, extra, status, verdict
+):
+    monkeypatch.setattr("tools.quality_trends.time.time", lambda: 90000)
+    files = [revised(history, tmp_path, str(i), empty=True) for i in range(2)]
+    code, report = run(
+        monkeypatch,
+        capsys,
+        *files,
+        times=[100, 90000],
+        options=["--max-delay-increase", "0", *extra],
+    )
+    assert code == status and report["verdict"] == verdict
+    assert report["trend_verdict"] == "inconclusive"
+    assert report["points"][-1]["vs_first"]["relative_checks"]["delay_increase"] == dict(
+        maximum=0, observed=None, evaluated=0, exceeded=0, passed=None
+    )
+
+
+def test_relative_no_overlap_does_not_mask_loss_or_expiry(history, tmp_path):
+    from tools.quality_trends import trends
+
+    empty = revised(history, tmp_path, "empty", empty=True)
+    series = [["100", str(history / "reference.json")], ["200", str(empty)]]
+    for now, verdict in [(200, "regression"), (86601, "inconclusive")]:
+        report = trends(1337, series, now, max_days=1, max_extra_repeats=0)
+        assert report["verdict"] == verdict and report["trend_verdict"] == "regression"
+        delta = report["points"][-1]["vs_first"]
+        assert delta["new_misses"] == 12
+        assert delta["relative_checks"]["extra_repeats"]["passed"] is None
