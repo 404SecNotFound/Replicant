@@ -483,6 +483,9 @@ Both pages give [evidence deadlines](tools/validation_report.md#plan-the-next-re
 Use `--warn-days` to flag measurements due before your next review.
 With `--rules`, add `--rules-observed-at BASELINE CANDIDATE` to see
 which synthetic export expires first. Supply both times in Unix seconds.
+[Show candidate limits](tools/validation_report.md#show-candidate-limits)
+for missed detections, false alerts, first-alert delay and repeats.
+Both pages distinguish an existing problem from a new regression.
 
 The following helpers run from a source checkout with Replicant installed.
 Use a new output directory for each run. Keep lab data outside the repository.

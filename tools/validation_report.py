@@ -54,7 +54,7 @@ def _table(headers: list[str], records: list[list[str]]) -> str:
     )
 
 
-def _benchmark(args: argparse.Namespace, now: int) -> dict[str, Any]:
+def _benchmark(args: argparse.Namespace, now: int, limits: dict[str, int]) -> dict[str, Any]:
     if not args.rules:
         return dict(status="not_run")
     stamps = args.rules_observed_at or args.observed_at or []
@@ -68,21 +68,56 @@ def _benchmark(args: argparse.Namespace, now: int) -> dict[str, Any]:
         return dict(report, status="stale")
     try:
         _, truth, expected = specificity._fixture(args.seed)
-        result = specificity._comparison(truth, expected, *args.rules)
+        baseline, candidate = args.rules
+        result = specificity._comparison(truth, expected, baseline, candidate, **limits)
     except (ValueError, OSError, OverflowError, RecursionError):
         return report
-    if result["verdict"] == "inconclusive":
+    # No detections can still give valid miss and noise totals. Keep absolute
+    # limits separate from changes relative to the baseline.
+    if "candidate" not in result:
         return report
+    new_misses = sum(c["change"] == "missed_positive" for c in result["changes"])
+    noisier = sum(c["change"] == "more_false_alerts" for c in result["changes"])
+    checks = result.get("candidate_checks", {}) | specificity._positive_summary(
+        result.get("positive_checks", []), limits
+    )
     return dict(
         report,
-        status=result["verdict"],
+        status="regression" if new_misses or noisier else "no_regression",
+        checks=checks,
         seed=args.seed,
         observed=min(stamps),
         metrics=result["candidate"],
-        new_misses=sum(c["change"] == "missed_positive" for c in result["changes"]),
-        noisier=sum(c["change"] == "more_false_alerts" for c in result["changes"]),
+        new_misses=new_misses,
+        noisier=noisier,
         digests=result["export_sha256"],
     )
+
+
+def _candidate_limits(checks: dict[str, Any]) -> str:
+    labels = {
+        "missed_positives": "Missed positives",
+        "false_alerts": "False alerts",
+        "delay_seconds": "First alert (seconds)",
+        "positive_repeats": "Repeat alerts",
+    }
+    rows = []
+    for name, check in checks.items():
+        observed = str(check["observed"])
+        if check["passed"] is None:
+            observed, outcome = "Not measured", "No detections"
+        elif "evaluated" in check:
+            outcome = f'{check["exceeded"]} of {check["evaluated"]} exceeded'
+        else:
+            outcome = "Within limit" if check["passed"] else "Exceeded"
+        rows.append([labels[name], str(check["maximum"]), observed, outcome])
+    body = "<h3>Candidate limits</h3>" + _table(["Measure", "Limit", "Observed", "Result"], rows)
+    if "delay_seconds" in checks or "positive_repeats" in checks:
+        body += (
+            "<p>Delay starts at the eighth callback. Repeats count alerts after the first. "
+            "Each observed value is the highest among detected positives.</p>"
+        )
+    return body
 
 
 def _numeric_section(data: dict[str, Any], analyst: bool) -> str:
@@ -110,6 +145,8 @@ def _numeric_section(data: dict[str, Any], analyst: bool) -> str:
         "Existing false alerts can remain.</p>"
         f'<p>Oldest observation {_utc(data["observed"])}</p>'
     )
+    if data["checks"]:
+        body += _candidate_limits(data["checks"])
     body += dates
     if analyst:
         roles = [[k, str(v)] for k, v in sorted(row["false_alerts_by_role"].items())]
@@ -249,6 +286,8 @@ def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool, war
         advice.append("Review the synthetic comparison inputs and their observation dates.")
     if benchmark["status"] == "regression":
         advice.append("Review the synthetic regression against the baseline export.")
+    if any(c["passed"] is False for c in benchmark.get("checks", {}).values()):
+        advice.append("Review the exceeded candidate limits on the synthetic benchmark.")
     if lab["alerted"] != "pass":
         advice.append("A successful paired lab observation remains unconfirmed.")
     else:
@@ -315,6 +354,24 @@ def main() -> int:
         metavar=("BASELINE", "CANDIDATE"),
         help="Rule observation times in Unix seconds, in export order",
     )
+    cli.add_argument(
+        "--max-missed-positives", type=int, action=Once, help="Maximum candidate misses"
+    )
+    cli.add_argument(
+        "--max-false-alerts", type=int, action=Once, help="Maximum candidate benign alerts"
+    )
+    cli.add_argument(
+        "--max-delay-seconds",
+        type=int,
+        action=Once,
+        help="Maximum first-alert delay per detected positive",
+    )
+    cli.add_argument(
+        "--max-positive-repeats",
+        type=int,
+        action=Once,
+        help="Maximum additional alerts per detected positive",
+    )
     args = cli.parse_args()
     now = int(time.time())
     try:
@@ -322,14 +379,22 @@ def main() -> int:
             raise ValueError("supply each option once and use one observation time format")
         if args.warn_days < 0:
             raise ValueError("expected a nonnegative warning window")
+        limits = specificity._limits(
+            None,
+            None,
+            args.max_missed_positives,
+            args.max_false_alerts,
+            args.max_delay_seconds,
+            args.max_positive_repeats,
+        )
         if (args.rules and args.vendor != "fortigate") or (
-            (args.observed_at or args.rules_observed_at) and not args.rules
+            (args.observed_at or args.rules_observed_at or limits) and not args.rules
         ):
             raise ValueError("invalid benchmark scope")
         data = snapshot(
             args.directory, args.vendor, now, args.max_days, args.pilot, args.current_scope
         )
-        benchmark = _benchmark(args, now)
+        benchmark = _benchmark(args, now, limits)
         brief = _page(data, benchmark, analyst=False, warn_days=args.warn_days)
         detail = _page(data, benchmark, analyst=True, warn_days=args.warn_days)
         args.out.mkdir(mode=0o700, parents=True, exist_ok=False)
