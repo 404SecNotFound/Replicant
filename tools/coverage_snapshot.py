@@ -32,14 +32,14 @@ from replicant.cef import serializer
 from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import Catalog, RunManifest, load_catalog, load_scenario_catalog
 from replicant.core.orchestrator import Orchestrator
-from replicant.evidence.replay import read_recipe, replay_evidence
+from replicant.evidence.replay import read_recipe, replay_with_plan
 from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
 from replicant.scenario import engine
 from replicant.scenario.composer import ComposedPlan, compose
-from replicant.validation.evaluator import _plan_verdict
 from replicant.validation.sources import file as parser
 from replicant.validation.verdict import ValidationResult
 from tools.evidence_json import load_evidence
+from tools.plan_evidence import verify_plan
 
 DAY = 86400
 RUN = re.compile(r"RUN-\d{8}T\d{6}Z-[a-f0-9]{6}")
@@ -132,29 +132,22 @@ def _consistent_sends(manifest: RunManifest) -> bool:
     )
 
 
-def _check_result(manifest: RunManifest, result: ValidationResult) -> None:
+def _check_result(
+    manifest: RunManifest, result: ValidationResult, plan: engine.ScenarioPlan, orch: Orchestrator
+) -> None:
     """Check current pack claims against the run and its individual measurements."""
-    checks = {check.id: check.status for check in result.checks}
-    required = (
-        "positive-events",
-        "not-truncated",
-        "event-order",
-        "event-families",
-        "signal-fields",
-    )
     if (
         manifest.error is not None
         or manifest.planned_event_count != manifest.event_count
         or result.expected_events != manifest.event_count
         or result.observed_events < 0
-        or result.dimensions.get("detection") != "not_run"
-        or len(checks) != len(result.checks)
-        or any(checks.get(key) not in ("pass", "fail") for key in required)
     ):
         raise ValueError("inconsistent validation measurements")
 
-    plan = _plan_verdict([c for c in result.checks if not c.id.startswith("ingest-")])
-    receipt = {key: status for key, status in checks.items() if key.startswith("ingest-")}
+    plan_verdict = verify_plan(orch, plan, manifest, result)
+    receipt = {c.id: c.status for c in result.checks if c.id.startswith("ingest-")}
+    if len(receipt) != sum(c.id.startswith("ingest-") for c in result.checks):
+        raise ValueError("duplicate receipt checks")
     counts_match = result.observed_events == result.expected_events
     delivery = "not_run"
     if result.tier == "plan":
@@ -178,12 +171,8 @@ def _check_result(manifest: RunManifest, result: ValidationResult) -> None:
         delivery = "fail_no_events" if "fail" in receipt.values() else "pass"
 
     # A plan failure takes precedence, even when delivery independently failed.
-    verdict = delivery if plan == "pass" and result.tier == "ingest" else plan
-    if (
-        result.dimensions.get("plan") != plan
-        or result.dimensions.get("delivery") != delivery
-        or result.verdict != verdict
-    ):
+    verdict = delivery if plan_verdict == "pass" and result.tier == "ingest" else plan_verdict
+    if result.dimensions.get("delivery") != delivery or result.verdict != verdict:
         raise ValueError("verdict disagrees with checks")
 
 
@@ -230,17 +219,18 @@ def _run(
     if recipe.schema_version != "1.1":
         reasons.append("unverifiable recipe")
     else:
-        replay = replay_evidence(pack, catalog, Settings(vendor=vendor)).model_dump()
-        if replay["warning"]:
+        settings = Settings(vendor=vendor)
+        replay, plan = replay_with_plan(pack, catalog, settings)
+        if replay.warning:
             reasons.append("version")
-        if not replay["matches"]:
+        if not replay.matches:
             reasons.append("plan")
-        if replay.get("artifacts_match") is not True:
+        if replay.artifacts_match is not True:
             reasons.append("artifacts")
-            artifacts = replay["changed_artifacts"]
-        if replay.get("changed_components") != []:
+            artifacts = replay.changed_artifacts
+        if replay.changed_components != []:
             reasons.append("components")
-            components = replay["changed_components"] or []
+            components = replay.changed_components or []
         # Old evaluators may use different checks. Retain their stale history.
         # A history can expose verdicts from age-only packs, including the
         # final valid second just before an expiry at the window boundary.
@@ -253,7 +243,7 @@ def _run(
             started = datetime.fromisoformat(manifest.started_at)
             if started.utcoffset() is None or started > date:
                 raise ValueError("invalid run interval")
-            _check_result(manifest, result)
+            _check_result(manifest, result, plan, Orchestrator(catalog, settings))
     row: dict[str, Any] = dict(
         technique=manifest.technique_id,
         run=pack.name,

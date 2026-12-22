@@ -491,6 +491,10 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 
 ### Reconcile Coverage claims with individual checks
 
+- Coverage and parser review now [recompute plan checks](tools/coverage_snapshot.md#verify-plan-measurements)
+  and verify planned and rendered counts for each control. Rehashing
+  contradictory evidence can no longer give it current credit.
+
 - [Coverage](tools/coverage_snapshot.md) marks results from a different
   Replicant version stale. A relabeled plan or a receipt verdict that
   contradicts its checks can no longer appear as a current pass.

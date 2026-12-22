@@ -435,6 +435,8 @@ and checks the seven files listed in the recipe separately. CLI packs default to
 
 [Coverage](tools/coverage_snapshot.md#check-loopback-send-statistics) checks
 the loopback destination and send counters before crediting a receipt.
+Coverage and parser review also [recheck both control streams](tools/coverage_snapshot.md#verify-plan-measurements)
+and the recorded plan decisions against the full replay.
 If the totals contradict the manifest, preserve the pack and repeat validation.
 
 The [CEF schema check](tools/schema_drift.md) compares every low-preset

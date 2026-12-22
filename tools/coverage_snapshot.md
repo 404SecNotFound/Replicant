@@ -64,6 +64,23 @@ smaller directories. No upload or server-side evidence listing is involved.
   These are ordered joins in generated plans, with no claim of a matched
   identity, transmitted scenario or correlated alert.
 
+## Verify plan measurements
+
+For current plan and ingest packs, the reviewer uses the entire replay
+even when the evidence sample is smaller. It counts positive and negative
+events separately. Each count must match both `planned_control_counts`
+and `emitted_control_counts` in the completed manifest, including zeros.
+A dropped record at the receiver can still produce a real receipt failure.
+
+The reviewer reruns the plan evaluator and compares check IDs, statuses
+and plan dimensions, including presence and separation of controls.
+An unsupported comparison must stay `not_run`. An omitted check,
+a changed decision or an invented check excludes the pack even if the
+total event count and file digests agree. Matching failures remain
+visible. The same checks apply to previously current evidence used in
+scorecard history. Preserve a contradictory pack and regenerate it from
+the original settings. These checks cannot prove the origin of a file.
+
 ## Check loopback send statistics
 
 For a current ingest pack, the target must be `127.0.0.1` with a port

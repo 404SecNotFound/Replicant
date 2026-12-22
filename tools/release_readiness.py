@@ -27,6 +27,7 @@ from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.verdict import ValidationResult
 from tools import coverage_snapshot, parser_check, specificity
 from tools.evidence_json import load_evidence
+from tools.plan_evidence import MissingPlanChecks
 from tools.review_inputs import Once, export_age
 
 REQUIRED = ("negative-control", "observation-window", "axis:cadence", "control-separated")
@@ -162,6 +163,12 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
             for key, status in plan["checks"].items():
                 if status == "not_run":
                     gaps["check:" + key] = "required measurement unavailable"
+    except MissingPlanChecks as exc:
+        gaps["plan"] = "missing plan measurements, regenerate the pack"
+        missing = sorted(exc.missing.intersection(required))
+        report["plan"] = {"checks": {key: "not_run" for key in missing}}
+        for key in missing:
+            gaps["check:" + key] = "required measurement unavailable"
     except INPUT_ERRORS:
         gaps["plan"] = "check the plan pack, vendor, technique, preset and seed"
 

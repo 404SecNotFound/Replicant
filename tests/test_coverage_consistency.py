@@ -219,3 +219,80 @@ def test_loopback_failure_remains_visible_and_cannot_be_promoted(tmp_path, trans
     rewrite(pack, "result.json", **result)
     data = read(pack)
     assert data["invalid"] == [pack.name] and not data["runs"]
+
+
+@pytest.fixture(scope="module")
+def paired_plan(tmp_path_factory):
+    root = tmp_path_factory.mktemp("paired")
+    orch = Orchestrator(load_catalog(TECHNIQUE_CATALOG), Settings(manifest_dir=str(root)))
+    result = orch.validate(RunRequest(technique_id="REP-001", intensity="medium", seed=1337))
+    return Path(result.evidence_path)
+
+
+@pytest.mark.parametrize("change", ["planned", "emitted", "both", "missing", "extra", "negative"])
+def test_replayed_control_counts_outweigh_rehashed_totals(tmp_path, paired_plan, change):
+    pack = shutil.copytree(paired_plan, tmp_path / paired_plan.name)
+    manifest = json.loads((pack / "manifest.json").read_bytes())
+    counts = manifest["planned_control_counts"]
+    assert counts["positive"] and counts["negative"]
+    wrong = dict(positive=counts["positive"] - 1, negative=counts["negative"] + 1)
+    if change == "missing":
+        wrong = None
+    elif change == "extra":
+        wrong = dict(counts, unknown=0)
+    elif change == "negative":
+        wrong = dict(positive=manifest["event_count"] + 1, negative=-1)
+    rewrite(
+        pack,
+        "manifest.json",
+        planned_control_counts=counts if change == "emitted" else wrong,
+        emitted_control_counts=counts if change == "planned" else wrong,
+    )
+    data = read(pack)
+    assert data["invalid"] == [pack.name] and not data["runs"]
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "control_present",
+        "control_separated",
+        "negative_control",
+        "omit",
+        "replace",
+        "unmeasured",
+        "false_failure",
+    ],
+)
+def test_plan_claims_must_agree_with_recomputed_measurements(tmp_path, paired_plan, change):
+    pack = shutil.copytree(paired_plan, tmp_path / paired_plan.name)
+    result = json.loads((pack / "result.json").read_bytes())
+    check = next(c for c in result["checks"] if c["id"] == "control-separated")
+    assert check["status"] == "pass"
+    if change == "omit":
+        result["checks"].remove(check)
+    elif change == "replace":
+        check["id"] = "invented"
+    elif change == "unmeasured":
+        check["status"] = "not_run"
+    elif change == "false_failure":
+        check["status"] = "fail"
+        for key in ("plan", "control_separated", "negative_control"):
+            result["dimensions"][key] = "fail_contract"
+        result["verdict"] = "fail_contract"
+    else:
+        result["dimensions"][change] = "not_run"
+    rewrite(pack, "result.json", **result)
+    data = read(pack)
+    assert data["invalid"] == [pack.name] and not data["runs"]
+
+
+def test_unsupported_control_cannot_be_credited_on_a_receipt(tmp_path, receipts):
+    original = receipts["tcp"]
+    pack = shutil.copytree(original, tmp_path / original.name)
+    result = json.loads((pack / "result.json").read_bytes())
+    assert result["dimensions"]["negative_control"] == "not_run"
+    result["dimensions"]["negative_control"] = "pass"
+    rewrite(pack, "result.json", **result)
+    data = read(pack)
+    assert data["invalid"] == [pack.name] and not data["runs"]

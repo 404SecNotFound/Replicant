@@ -3,7 +3,10 @@
 Use this checkout tool to find field loss, time conversion errors and
 incorrect values before testing a rule. It reads files locally. Each
 comparison uses the typed events in a replayed plan as the expected values.
-All reports carry `detection: not_run`.
+All reports carry `detection: not_run`. The reviewer also verifies the
+[control counts and plan checks](coverage_snapshot.md#verify-plan-measurements)
+against the full replay. A contradiction makes the review inconclusive
+before any field comparison.
 
 To check every catalog entry's held and varied fields on a freshly
 generated plan, use [cross-profile value review](value_review.md).

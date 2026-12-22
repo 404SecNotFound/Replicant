@@ -114,7 +114,10 @@ complete. The checker still verifies the supplied files.
 - The report requires the negative control, observation window, cadence
   and control separation checks in addition to the core plan checks.
   Repeat `--require-check ID` to require more plan checks. A missing or
-  unmeasured requirement prevents a pass.
+  unmeasured requirement prevents a pass. If the pack omits a check
+  found in the [replayed plan](coverage_snapshot.md#verify-plan-measurements),
+  `untested` flags the plan and any missing required checks. The parser
+  comparison waits for a consistent pack.
 - A parser fault in the candidate blocks sign-off, even if the baseline
   already failed. Under `parser`, `change_counts` counts row and field
   checks by status. `first_changes` gives the first affected source
