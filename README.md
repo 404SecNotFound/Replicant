@@ -535,6 +535,8 @@ to catch persistent misses and noise even when the totals stay flat.
 to see how many detections exceeded a limit and when consecutive failures began.
 [Limit increases against both baselines](tools/specificity.md#limit-increases-against-both-baselines)
 to catch gradual slowdowns or extra repeats on the same detected cases.
+When moving from an older [REP-001 benchmark](tools/specificity.md#what-the-fixture-measures),
+regenerate both exports if the fixture digest changed at the 45-minute boundary.
 
 [Track plan and receipt regressions](tools/scorecard.md#review-regressions-and-recoveries)
 with `--history-days 30` on retained evidence packs. The timeline keeps

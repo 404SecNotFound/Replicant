@@ -57,6 +57,16 @@ the first 15 minutes. The next 30 minutes are scored. Asset roles and
 expected outcomes live in `truth.json` separately from `telemetry.cef`.
 Some matched cases reuse event shapes by design.
 
+The last irregular callback in each group belongs to the exclusive
+45-minute endpoint. The fixture excludes it even when floating-point
+rounding places it one second early. At seed 1337 this yields 820 events
+on Python 3.11 and 3.12. Older fixtures can have a different input digest.
+Keep the old exports with their original checkout. Regenerate the fixture
+and evaluate **both** rule revisions against the same new CEF before
+comparing them again. Never edit the digest to reuse an old export.
+This applies to synthetic rule comparisons, reports, quality gates and
+trends. The standalone REP-001 generator and paired lab runs are unchanged.
+
 The local numeric example parses FortiGate CEF from the evaluation window,
 groups by tuple, requires at least eight events and applies the REP-001
 gap and byte CV limits with an empty allowlist. It records fixture alerts at

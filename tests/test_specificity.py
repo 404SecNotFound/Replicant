@@ -694,3 +694,26 @@ def test_positive_limits_require_verified_rows(tmp_path, sample, monkeypatch, ca
         monkeypatch, capsys, tmp_path, "--score", tmp_path / "after.json", flag, 0
     )
     assert code == 2 and "positive_checks" not in report
+
+
+def test_benchmark_excludes_normalized_endpoint_even_if_it_rounds_down(sample, monkeypatch):
+    from replicant.core.orchestrator import Orchestrator
+
+    # Each irregular control ends exactly at the exclusive 45-minute boundary.
+    # Emulate both integer timestamps produced by floating-point summation.
+    build = Orchestrator.build_plan
+    outputs = []
+    for stamp in (END, END - 1):
+
+        def shifted(self, request, stamp=stamp):
+            plan = build(self, request)
+            final = next(e for e in reversed(plan.events) if e.control == "negative")
+            assert final.eventtime in (END, END - 1)
+            plan.events[plan.events.index(final)] = final.model_copy(update={"eventtime": stamp})
+            return plan
+
+        monkeypatch.setattr(Orchestrator, "build_plan", shifted)
+        outputs.append(dataset(1337))
+    assert outputs[0][1]["events"] == 820
+    assert outputs[0][1]["telemetry_sha256"] == outputs[1][1]["telemetry_sha256"]
+    assert sample[:2] == outputs[0] == outputs[1]

@@ -75,6 +75,8 @@ for a local inventory only.
   `--observed-at`. You can repeat this flag in any order. Every time
   must be valid and the oldest sets the deadline. Re-exporting old
   results does not refresh them. Verify dates at the source.
+  If the [benchmark input changed](specificity.md#what-the-fixture-measures),
+  rerun both revisions before generating new reports.
   Missing, nonpositive or future times and incomplete comparisons
   are inconclusive. Expired comparisons stay stale. Both withhold scores.
   A relative regression means a new miss or increased false alerts on
