@@ -260,6 +260,8 @@ def test_local_check_uses_the_actual_parsed_value(tmp_path, monkeypatch, capsys,
         "policy",
         "count",
         "check",
+        "controls",
+        "absent",
         "version",
         "ended",
         "intensity",
@@ -274,7 +276,7 @@ def test_inconsistent_plan_cannot_pass_with_refresh_of_file_digest(
     path = pack / "result.json"
     if defect in ("links", "policy", "count"):
         path = pack / "telemetry.json"
-    if defect in ("version", "ended"):
+    if defect in ("version", "ended", "controls"):
         path = pack / "manifest.json"
     recipe = json.loads((pack / "replay.json").read_bytes())
     data = json.loads(path.read_text())
@@ -288,6 +290,10 @@ def test_inconsistent_plan_cannot_pass_with_refresh_of_file_digest(
         data["sample_count"] = 2.0
     elif defect == "check":
         data["checks"][0]["status"] = "fail"
+    elif defect == "controls":
+        data["emitted_control_counts"]["positive"] -= 1
+    elif defect == "absent":
+        data["checks"].pop()
     elif defect == "version":
         recipe["replicant_version"] = data["replicant_version"] = "0.0.0"
     elif defect == "ended":

@@ -37,6 +37,7 @@ from replicant.validation.verdict import ValidationResult, Verdict
 from tools import count_windows, dns_review, session_review
 from tools.evidence_json import load_evidence
 from tools.parser_faults import Faults, compare_faults
+from tools.plan_evidence import verify_plan
 
 # Each reference currently covers one logical family. Compare only its documented pivots.
 _NETWORK = ("src", "dst", "dpt", "proto", "eventtime")
@@ -370,6 +371,7 @@ def check(
 
     local_keys = (*keys, "session_id") if sessions else keys
     orchestrator = Orchestrator(catalog, settings)
+    verify_plan(orchestrator, plan, manifest, result)
     if full_cef is not None:
         digest, rows = _full_input(
             full_cef,
