@@ -18,6 +18,8 @@ Use the same seed for the plan and the benchmark. They have distinct inputs.
    Both must use the candidate parser revision. Supply the complete parsed
    rows and the same query bounds for each rule. The checker rebuilds the
    expected fixture from the seed and checks the exported digest and rows.
+   If an [older fixture](specificity.md#what-the-fixture-measures) has a
+   different digest, rerun both rule revisions on the same new fixture.
 3. Set `OLDEST` to the earliest actual observation time across all four
    exports in Unix seconds. Alternatively, repeat `--observed-at` for
    the individual times. The oldest wins in any order. A future or

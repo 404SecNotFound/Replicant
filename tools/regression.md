@@ -173,6 +173,9 @@ Evidence replay and baseline checks continue to compare the original hash.
 
 The gate independently scores `reference.json` and `unchanged.json`
 from the [REP-001 exercise](specificity.md#try-the-comparison-without-lab-data).
+Generate both exports in the checkout being reviewed. Earlier
+[fixture boundaries](specificity.md#what-the-fixture-measures) can
+produce a different input digest and leave the gate inconclusive.
 The numeric fixture permits zero missed positives and at most six benign
 alerts, the six known scheduled services. A per-entity regression still
 blocks the check. These limits apply only to this synthetic example.

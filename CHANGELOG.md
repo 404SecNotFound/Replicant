@@ -254,6 +254,15 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Track REP-001 quality over time
 
+- The [synthetic benchmark](tools/specificity.md#what-the-fixture-measures)
+  excludes the final irregular callback consistently across Python
+  versions. Re-evaluate both revisions if the fixture digest changes.
+
+- [Relative limits](tools/specificity.md#limit-increases-against-both-baselines)
+  flag per-case increases in delay and repeats against the previous and
+  first revisions. A comparison without shared detections cannot pass
+  those checks.
+
 - [Delay and repeat limits](tools/specificity.md#check-delay-and-repeats-across-revisions)
   track failures and recoveries for each rule revision. Missing alerts
   leave these checks unmeasured. Repeated seed options stop the review.

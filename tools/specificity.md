@@ -57,6 +57,16 @@ the first 15 minutes. The next 30 minutes are scored. Asset roles and
 expected outcomes live in `truth.json` separately from `telemetry.cef`.
 Some matched cases reuse event shapes by design.
 
+The last irregular callback in each group belongs to the exclusive
+45-minute endpoint. The fixture excludes it even when floating-point
+rounding places it one second early. At seed 1337 this yields 820 events
+on Python 3.11 and 3.12. Older fixtures can have a different input digest.
+Keep the old exports with their original checkout. Regenerate the fixture
+and evaluate **both** rule revisions against the same new CEF before
+comparing them again. Never edit the digest to reuse an old export.
+This applies to synthetic rule comparisons, reports, quality gates and
+trends. The standalone REP-001 generator and paired lab runs are unchanged.
+
 The local numeric example parses FortiGate CEF from the evaluation window,
 groups by tuple, requires at least eight events and applies the REP-001
 gap and byte CV limits with an empty allowlist. It records fixture alerts at
@@ -254,9 +264,10 @@ the changed denominator.
   per-entity comparisons. Recovering one case cannot offset losing another.
 - Exit 1 flags new misses or increased alerts on any benign entity in
   **either** comparison for the final point. Slower first alerts and
-  extra repeats on retained positives are informational in relative
-  comparisons. Set [per-detection limits](#check-delay-and-repeats-across-revisions)
-  to enforce absolute targets.
+  extra repeats on retained positives are informational unless you
+  [limit increases](#limit-increases-against-both-baselines).
+  [Per-detection limits](#check-delay-and-repeats-across-revisions)
+  enforce absolute targets.
 - Without limits, exit 0 means neither final comparison regressed. In the example, the
   second revision misses six positives. The third recovers them and
   alerts on six additional benign entities. The final revision returns
@@ -339,6 +350,42 @@ to 1,369 seconds passes both points.
   a count violation or an excessive gap. Otherwise a missing final
   measurement yields `inconclusive` and exit 2 with the history intact.
   Expired final evidence still takes precedence over all other outcomes.
+
+## Limit increases against both baselines
+
+A sequence of small delays can add up. To flag a first alert that gets
+more than five seconds slower or any increase in repeat alerts, use
+either or both options below. Use the actual observation times for
+your exports. These example times and limits are illustrative.
+
+```sh
+python -m tools.quality_trends --seed 1337 \
+  --max-delay-increase 5 --max-extra-repeats 0 \
+  --point 1700000000 out/exercise/reference.json \
+  --point 1700086400 out/exercise/unchanged.json
+```
+
+The two example revisions give identical alerts. For a case that slows
+by five seconds in each of two successive revisions, the last change
+meets this limit. The ten-second increase since the first observation
+still flags a regression. An improvement on another case cannot offset it.
+
+- Either option selects `replicant-trends-6` and records the inclusive
+  nonnegative thresholds in `relative_limits`. Each `vs_previous` and
+  `vs_first` comparison reports `relative_checks` for the requested
+  measures. `evaluated` counts positives detected by both revisions,
+  including unchanged cases. `observed` is the largest increase, zero
+  if none increased. `exceeded` counts cases over the limit.
+- If there are no shared detections, `observed` and `passed` are null.
+  New misses and increased benign alerts still count as regressions.
+  Recovered detections can be scored against absolute targets.
+- The latest two comparisons decide `trend_verdict`. Either regression
+  wins, followed by an inconclusive comparison. Older results stay
+  visible after recovery. Absolute checks keep their own `limits_verdict`.
+- A final regression, failed absolute check or excessive gap returns
+  exit 1. Otherwise an unmeasured final comparison returns exit 2.
+  An expired latest observation always returns exit 2. Omit the new
+  options to keep the previous schema and behavior.
 
 ## Check the age of the latest observation
 

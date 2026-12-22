@@ -116,7 +116,10 @@ def _fixture(seed: int) -> tuple[bytes, dict[str, Any], list[Event]]:
             ("callback", callbacks, True),
             ("minimum", callbacks[:8], True),
             ("below_minimum", callbacks[:7], False),
-            ("workstation", [e for e in irregular if e.eventtime < END], False),
+            # The final irregular callback is normalized to the exclusive
+            # endpoint. Float summation can put it at END - 1 after truncation.
+            # Exclude just that callback by position on every Python version.
+            ("workstation", [e for e in irregular[:-1] if e.eventtime < END], False),
             ("scheduled_service", [e for e in regular if e.eventtime < END], False),
         ):
             src, dst = hosts.pop(), destinations.pop()
