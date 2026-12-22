@@ -419,3 +419,153 @@ def test_negative_warning_does_not_write(tmp_path, monkeypatch, capsys):
     out = tmp_path / "review"
     run(tmp_path, out, monkeypatch, capsys, "--warn-days", -1, expected=2)
     assert not out.exists()
+
+
+@pytest.mark.parametrize(("seconds", "late"), [(1368, 2), (1369, 0)])
+def test_report_distinguishes_existing_limits_from_regression(
+    tmp_path, examples, monkeypatch, capsys, seconds, late
+):
+    pages = run(
+        tmp_path,
+        tmp_path / "report",
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / "unchanged.json",
+        "--observed-at",
+        int(time.time()),
+        "--max-delay-seconds",
+        seconds,
+        "--max-positive-repeats",
+        0,
+        "--max-false-alerts",
+        5,
+        "--max-missed-positives",
+        0,
+    )
+    for page in pages:
+        assert "No relative regression" in page
+        assert (
+            f"<td>First alert (seconds)</td><td>{seconds}</td><td>1369</td><td>{late} of 12" in page
+        )
+        assert "<td>Repeat alerts</td><td>0</td><td>0</td><td>0 of 12" in page
+        assert "<td>False alerts</td><td>5</td><td>6</td><td>Exceeded" in page
+        assert "<td>Missed positives</td><td>0</td><td>0</td><td>Within limit" in page
+        assert "Review the exceeded candidate limits" in page
+        assert "Lab rule outcome</dt><dd>Not measured" in page
+
+
+def test_report_keeps_regression_even_when_limits_pass(tmp_path, examples, monkeypatch, capsys):
+    pages = run(
+        tmp_path,
+        tmp_path / "report",
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / "missed.json",
+        "--observed-at",
+        int(time.time()),
+        "--max-missed-positives",
+        6,
+        "--max-positive-repeats",
+        0,
+    )
+    for page in pages:
+        assert "<h3>Regression</h3>" in page and "6 newly missed" in page
+        assert "<td>Repeat alerts</td><td>0</td><td>0</td><td>0 of 6" in page
+        assert "Review the exceeded candidate limits" not in page
+
+
+@pytest.mark.parametrize("empty", [True, False])
+def test_report_repeats_and_unmeasured_delay_are_private(
+    tmp_path, examples, monkeypatch, capsys, empty
+):
+    case = next(c for c in specificity._fixture(1337)[1]["cases"] if c["positive"])
+    for name in ("reference", "unchanged"):
+        data = json.loads((examples / f"{name}.json").read_bytes())
+        if empty:
+            data["alerts"] = []
+        elif name == "unchanged":
+            hit = next(
+                a for a in data["alerts"] if all(a[k] == case[k] for k in ("src", "dst", "dpt"))
+            )
+            data["alerts"].append(dict(hit, alert_id="private-value"))
+        (tmp_path / name).write_text(json.dumps(data))
+    pages = run(
+        tmp_path,
+        tmp_path / "report",
+        monkeypatch,
+        capsys,
+        "--rules",
+        tmp_path / "reference",
+        tmp_path / "unchanged",
+        "--observed-at",
+        int(time.time()),
+        "--max-delay-seconds",
+        1369,
+        "--max-positive-repeats",
+        0,
+    )
+    for page in pages:
+        assert "No relative regression" in page
+        assert case["src"] not in page and case["dst"] not in page
+        if empty:
+            assert "12 of 12 positive cases missed" in page
+            assert page.count("<td>Not measured</td><td>No detections</td>") == 2
+            assert "Review the exceeded candidate limits" not in page
+        else:
+            assert "<td>Repeat alerts</td><td>0</td><td>1</td><td>1 of 12" in page
+            assert "Review the exceeded candidate limits" in page
+
+
+@pytest.mark.parametrize(("case", "age"), [("unchanged", 31), ("incomplete", 0)])
+def test_unusable_pair_withholds_limits(tmp_path, examples, monkeypatch, capsys, case, age):
+    pages = run(
+        tmp_path,
+        tmp_path / "report",
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / f"{case}.json",
+        "--observed-at",
+        int(time.time()) - age * 86400,
+        "--max-false-alerts",
+        0,
+    )
+    for page in pages:
+        assert "Candidate limits" not in page and "of 12" not in page
+        assert "Review the exceeded candidate limits" not in page
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--max-false-alerts", -1],
+        ["--max-missed-positives", -1],
+        ["--max-positive-repeats", 0, "--max-positive-repeats", 1],
+        ["--max-delay-seconds", -1],
+    ],
+)
+def test_invalid_report_limits_write_nothing(tmp_path, examples, monkeypatch, capsys, args):
+    out = tmp_path / "review"
+    run(
+        tmp_path,
+        out,
+        monkeypatch,
+        capsys,
+        "--rules",
+        examples / "reference.json",
+        examples / "unchanged.json",
+        *args,
+        expected=2,
+    )
+    assert not out.exists()
+
+
+def test_report_limits_require_rules(tmp_path, monkeypatch, capsys):
+    out = tmp_path / "review"
+    run(tmp_path, out, monkeypatch, capsys, "--max-delay-seconds", 0, expected=2)
+    assert not out.exists()

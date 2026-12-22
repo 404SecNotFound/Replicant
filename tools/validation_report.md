@@ -32,6 +32,37 @@ synthetic cases missed and no measured lab outcome.
   transferability, plan and receipt results and follow-up actions. A
   complete comparison includes false alerts by role and both export hashes.
 
+## Show candidate limits
+
+An unchanged revision can still miss its targets. Using the exercise
+above, compare two equivalent revisions and set illustrative limits.
+
+```bash
+python -m tools.validation_report "$dir/packs" --out "$dir/limits" \
+  --rules "$dir/rules/reference.json" "$dir/rules/unchanged.json" \
+  --observed-at "$oldest" --seed 1337 \
+  --max-missed-positives 0 --max-false-alerts 5 \
+  --max-delay-seconds 1368 --max-positive-repeats 0
+```
+
+Both pages show no relative regression. The candidate still raises
+six false alerts and two of twelve detections exceed the delay limit.
+Raising the delay limit to 1369 seconds keeps all twelve within it.
+
+- Supply any subset of the four options with `--rules`. Limits are
+  inclusive, nonnegative integers. Repeated or invalid limits and
+  limits without rule exports stop generation with exit 2.
+- Misses and false alerts are totals. Other rows show the highest
+  observed value and how many detected positives exceeded the limit.
+  Delay starts at the eighth callback. Repeats count additional alerts
+  on each detected positive, including newly recovered cases.
+- A complete comparison with no candidate detections still reports
+  misses and noise. Delay and repeats stay unmeasured. Stale or
+  incomplete comparisons withhold the entire limits table.
+- These are private, point-in-time reports. The exit code describes
+  file generation. Use the [release review](release_readiness.md) for
+  a decision that can block an offline release.
+
 ## Plan the next review
 
 Both pages list the first UTC second when evidence in each category

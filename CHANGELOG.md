@@ -459,6 +459,10 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 
 ### Prepare two private validation reports
 
+- [Candidate limits](tools/validation_report.md#show-candidate-limits)
+  in both reports highlight missed cases, false alerts, late detections
+  and repeats independently of changes from the baseline.
+
 - [Generate a printable executive brief and an analyst review](tools/validation_report.md)
   from local packs. Both separate stale evidence, loopback receipt, synthetic
   rule comparisons and paired lab results. The analyst view adds run IDs,
