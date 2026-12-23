@@ -364,6 +364,13 @@ Claims that have not been validated against a live vendor build or a real host a
 - The web installer checks the locked Node engine range. The sample cache evicts
   one least recently used entry at capacity.
 
+### Rerun selected regression cases
+
+- [Select exact case IDs](tools/regression.md#rerun-selected-cases)
+  with `--case` in suite or catalog runs. Results identify skipped cases.
+  Baseline validation still covers the full source suite before any
+  selected case runs.
+
 ### Keep regression requirements and measured field counts intact
 
 - The [regression runner](tools/regression.md#compare-with-a-reviewed-run)

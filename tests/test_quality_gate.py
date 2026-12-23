@@ -167,7 +167,8 @@ def test_catalog_receipt_command_uses_only_tcp_cases(tmp_path, monkeypatch):
     )
     seen = []
 
-    def collect(suite, directory, baseline):
+    def collect(suite, directory, baseline, *, case_ids):
+        assert case_ids is None
         seen.extend(suite.cases)
         return 0
 
