@@ -19,6 +19,7 @@ import argparse
 import json
 import time
 from collections import defaultdict
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools.coverage_snapshot import DAY, RUN, expires_at, inventory, latest_run
 from tools.regression import Case, Suite
+from tools.review_inputs import evidence_inputs
 
 
 def _failed(row: dict[str, Any]) -> bool:
@@ -38,13 +40,19 @@ def _failed(row: dict[str, Any]) -> bool:
 
 
 def plan(
-    root: Path, vendor: str, now: int, days: int, warn_days: int | None = None
+    root: Path,
+    vendor: str,
+    now: int,
+    days: int,
+    warn_days: int | None = None,
+    *,
+    also_from: Sequence[Path] = (),
 ) -> dict[str, Any]:
     """Group equivalent default requests. Do not reuse stale verdicts."""
     if warn_days is not None and warn_days < 0:
         raise ValueError("negative warning period")
     rows, invalid = inventory(
-        root, load_catalog(TECHNIQUE_CATALOG), vendor, now, days, details=True
+        root, load_catalog(TECHNIQUE_CATALOG), vendor, now, days, details=True, also_from=also_from
     )
     report: dict[str, Any] = dict(
         schema="replicant-refresh-1",
@@ -175,7 +183,7 @@ def _write_suite(report: dict[str, Any], path: Path, limit: int) -> dict[str, An
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("directory", type=Path)
+    evidence_inputs(cli)
     cli.add_argument("--vendor", choices=VENDORS, action="append")
     cli.add_argument("--max-days", type=int, action="append")
     cli.add_argument(
@@ -204,6 +212,7 @@ def main() -> int:
             int(time.time()),
             (args.max_days or [30])[0],
             args.warn_days[0] if args.warn_days else None,
+            also_from=args.also_from,
         )
         if args.write_suite:
             report["suite"] = _write_suite(report, args.write_suite[0], (args.limit or [500])[0])

@@ -66,10 +66,10 @@ original packs with the same Python version and the checkout under review.
 
 ## Review regressions and recoveries
 
-Keep successive original evidence packs in one trusted directory. Add
-`--history-days` with a value from 1 through 90. Omit it to keep the
-original scorecard format. Only `--technique` can be repeated. Repeating
-a limit, selection option or pilot path returns exit 2.
+Keep successive original packs. [Include other trusted directories](coverage_snapshot.md#review-several-evidence-directories)
+with `--also-from`. Add `--history-days` with a value from 1 through 90.
+Omit it to keep the original scorecard format. Only `--technique` and
+`--also-from` can repeat. Repeating a limit or pilot path returns exit 2.
 
 ```bash
 python -m tools.scorecard manifests/evidence --vendor fortigate \

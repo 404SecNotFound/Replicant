@@ -4,6 +4,7 @@ Run from a trusted source checkout with Replicant installed. Point the
 helper at a private directory of unpacked evidence packs. It reviews the
 originals again using the [snapshot checks](coverage_snapshot.md). Replay
 may take several minutes for a full catalog. It needs no SIEM connection.
+Use `--also-from` to [include earlier evidence directories](coverage_snapshot.md#review-several-evidence-directories).
 
 ## Try a local example
 
@@ -135,7 +136,7 @@ second for each valid time. An export can have a current date even
 if its contents are incomplete. Only a complete, current comparison
 gets scores and a single entry in the evidence deadlines table.
 Use one date format per review. Mixing the two time options, supplying
-dates without `--rules` or repeating any option except `--observed-at`
+dates without `--rules` or repeating any option except `--observed-at` or `--also-from`
 returns 2 before either page is written.
 
 Use a new private output directory outside the checkout. Keep both pages

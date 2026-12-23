@@ -15,6 +15,30 @@ The board reads up to 2 MiB locally and clears the snapshot when you
 change profiles or select Clear snapshot. Split large collections into
 smaller directories. No upload or server-side evidence listing is involved.
 
+## Review several evidence directories
+
+Keep each regression output intact. Supply its `evidence` directory as
+the first input or add it with `--also-from`. For example, to check a
+receipt across three runs and see when its status changed, use
+
+```bash
+python -m tools.scorecard out/first/evidence --also-from out/second/evidence \
+  --also-from out/third/evidence --technique REP-011 --history-days 7
+```
+
+`coverage_snapshot`, `scorecard`, `attack_gaps`, `refresh_plan` and
+`validation_report` all accept this option. Each reads only immediate
+`RUN-*` packs in trusted directories. The same vendor and age settings
+apply to all directories. No files are copied. Look up a relative report
+path in the original directory containing that run ID.
+
+Directory order gives no preference to a run. The usual measurement
+times and tie rules apply across all packs. Missing or unreadable
+directories, two references to the same directory, or duplicate run IDs
+(even across vendors) stop the review with exit 2. Resolve duplicates
+before retrying. Individual malformed packs still appear as invalid.
+Pilot inputs remain separate.
+
 ## Interpreting the dossier
 
 - Each row represents a single run. Expand it for the seed, original
@@ -206,9 +230,9 @@ python -m tools.regression --suite refresh.yaml --out out/retest
 - The suite places stale requests first, then expiring passes in deadline
   order. Each case keeps the vendor, preset, seed, tier and original
   loopback transport. The runner creates new evidence under `out/retest/evidence`.
-  Include the new packs in the inventory before exporting another batch.
+  Add the new evidence directory with `--also-from` before the next batch.
 - `cases` counts exported requests. `remaining` counts eligible requests
-  beyond the limit (1 to 500, default 500). Use each option once.
+  beyond the limit (1 to 500, default 500). Only `--also-from` can repeat.
 - Current passes, known current failures and manual review items stay
   outside the suite. An invalid pack withholds the whole export
   (`withheld`). An empty queue gives `empty`. Neither writes a file.

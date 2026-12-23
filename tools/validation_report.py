@@ -28,7 +28,7 @@ from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools import specificity
 from tools.coverage_snapshot import DAY, expires_at, snapshot
-from tools.review_inputs import Once, export_age
+from tools.review_inputs import Once, evidence_inputs, export_age
 
 LABELS = {
     "pass": "Passed",
@@ -327,7 +327,7 @@ No live systems were contacted to create this report.</footer></main></body></ht
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("directory", type=Path)
+    evidence_inputs(cli)
     cli.add_argument(
         "--out", action=Once, type=Path, required=True, help="new private report directory"
     )
@@ -392,7 +392,13 @@ def main() -> int:
         ):
             raise ValueError("invalid benchmark scope")
         data = snapshot(
-            args.directory, args.vendor, now, args.max_days, args.pilot, args.current_scope
+            args.directory,
+            args.vendor,
+            now,
+            args.max_days,
+            args.pilot,
+            args.current_scope,
+            also_from=args.also_from,
         )
         benchmark = _benchmark(args, now, limits)
         brief = _page(data, benchmark, analyst=False, warn_days=args.warn_days)

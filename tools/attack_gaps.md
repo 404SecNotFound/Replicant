@@ -2,6 +2,8 @@
 
 From an installed source checkout, scan a trusted directory of unpacked
 `RUN-*` packs. This reads local files and replays plans. It never sends events.
+Use `--also-from` to [include earlier evidence directories](coverage_snapshot.md#review-several-evidence-directories).
+Specify the vendor, seed, intensity, transport and age settings once.
 
 ```sh
 python -m tools.attack_gaps manifests/evidence --vendor fortigate \

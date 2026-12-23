@@ -489,6 +489,8 @@ Both pages distinguish an existing problem from a new regression.
 
 The following helpers run from a source checkout with Replicant installed.
 Use a new output directory for each run. Keep lab data outside the repository.
+[Review several evidence directories](tools/coverage_snapshot.md#review-several-evidence-directories)
+with `--also-from` to include earlier runs without copying packs.
 
 | Question | Start here | Result |
 |---|---|---|

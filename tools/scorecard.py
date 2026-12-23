@@ -28,7 +28,7 @@ from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools.attack_gaps import ACTIONS, _priority
 from tools.coverage_snapshot import DAY, expires_at, latest_run, snapshot
-from tools.review_inputs import Once
+from tools.review_inputs import Once, evidence_inputs
 
 
 def latest(rows: list[dict[str, Any]], key: str) -> dict[str, Any]:
@@ -194,6 +194,7 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
         args.pilot,
         args.current_scope,
         details=True,
+        also_from=getattr(args, "also_from", ()),
         recheck_since=now - args.history_days * DAY if args.history_days else None,
     )
     groups: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -300,7 +301,7 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("directory", type=Path)
+    evidence_inputs(cli)
     cli.add_argument("--technique", action="append", default=[], help="Repeat to limit catalog IDs")
     cli.add_argument("--vendor", action=Once, choices=VENDORS, default="fortigate")
     cli.add_argument("--transport", action=Once, choices=("tcp", "udp"), default="tcp")
@@ -335,7 +336,8 @@ def main() -> int:
             verdict="inconclusive",
             local_detection="not_run",
             reason=(
-                "Check evidence, preset, ages and pilot scope. Only --technique can repeat. "
+                "Check evidence, preset, ages and pilot scope. "
+                "Only --technique and --also-from can repeat. "
                 "Gap limits require --history-days."
             ),
         )
