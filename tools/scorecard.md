@@ -127,6 +127,36 @@ receipt failure followed by a passing run still returns `action_required`
 `current_verdict`, `entries` and `totals` show the latest assessment.
 A passing gap check cannot clear a current failure or warning.
 
+### Flag recurring gaps
+
+Two three-minute interruptions can each meet the five-minute limit
+above while leaving six minutes without passing evidence. Set a total
+time limit or a count limit to catch that pattern.
+
+```bash
+python -m tools.scorecard manifests/evidence --technique REP-011 \
+  --history-days 7 --max-gap-seconds 300 \
+  --max-total-gap-seconds 300 --max-gap-count 1
+```
+
+| Option | Field under `history` | What it limits |
+| --- | --- | --- |
+| `--max-gap-seconds` | `gap_check` | Longest uninterrupted gap |
+| `--max-total-gap-seconds` | `total_gap_check` | Seconds in all gaps combined |
+| `--max-gap-count` | `gap_count_check` | Number of distinct gaps with elapsed time |
+
+Each limit is optional, inclusive and nonnegative. Supply each once
+with `--history-days`. Each decision lists its largest observed value
+and every violation. Limits apply separately to the plan and receipt
+of each technique. A change from failed to stale during the same gap
+still counts as one interruption. Time before the first observation
+counts, so choose a window covered by the retained packs.
+
+Exceeding any limit returns exit 1 even after recovery. A gap that
+starts at the exact review second has no elapsed time yet, but the
+latest failure still needs attention. Inconclusive history produces
+no decisions. Historical violations alone generate no suite cases.
+
 ### Read the timeline
 
 Inspect `history` for the selected techniques. It tracks the plan and receipt independently and excludes

@@ -21,8 +21,11 @@ Claims that have not been validated against a live vendor build or a real host a
 - Scorecard history now measures seconds by status and the number,
   length and start of gaps in passing local evidence for each check.
 - Use [a maximum gap](tools/scorecard.md#flag-a-long-interruption-after-recovery)
-  to flag a long interruption even after recovery. Repeated options
-  other than `--technique` now return an inconclusive scorecard.
+  to flag a long interruption even after recovery. Only `--technique`
+  and `--also-from` can repeat.
+- [Limit recurring gaps](tools/scorecard.md#flag-recurring-gaps) by
+  total seconds or number of interruptions per plan and receipt, with
+  separate decisions for every requested limit.
 
 ### Keep REP-014 sessions stable and rank mapping gaps
 

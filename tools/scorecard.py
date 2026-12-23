@@ -156,18 +156,16 @@ def _history(
     )
 
 
-def _gap_check(durations: dict[str, Any], maximum: int) -> dict[str, Any]:
-    """Evaluate each continuous gap independently, even after a recovery."""
+def _gap_check(durations: dict[str, Any], metric: str, maximum: int) -> dict[str, Any]:
+    """Apply one limit per technique and check, even after a recovery."""
     violations = []
     observed = 0
     for technique, checks in durations.items():
         for check, duration in checks.items():
-            longest = duration["longest_gap_seconds"]
-            observed = max(observed, longest)
-            if longest > maximum:
-                violations.append(
-                    dict(technique=technique, check=check, longest_gap_seconds=longest)
-                )
+            value = duration[metric]
+            observed = max(observed, value)
+            if value > maximum:
+                violations.append({"technique": technique, "check": check, metric: value})
     return dict(maximum=maximum, observed=observed, passed=not violations, violations=violations)
 
 
@@ -175,13 +173,20 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     ids = {t.id for t in catalog.techniques}
     selected = set(args.technique) or ids
-    maximum = getattr(args, "max_gap_seconds", None)
+    limits = (
+        ("gap_check", "longest_gap_seconds", getattr(args, "max_gap_seconds", None)),
+        ("total_gap_check", "gap_seconds", getattr(args, "max_total_gap_seconds", None)),
+        ("gap_count_check", "gap_count", getattr(args, "max_gap_count", None)),
+    )
     limit = getattr(args, "limit", None)
     destination = getattr(args, "write_suite", None)
     if (
         getattr(args, "repeated", False)
         or (limit is not None and (not destination or not 1 <= limit <= 500))
-        or (maximum is not None and (maximum < 0 or args.history_days is None))
+        or any(
+            maximum is not None and (maximum < 0 or args.history_days is None)
+            for _, _, maximum in limits
+        )
         or args.warn_days < 0
         or (args.history_days is not None and not 1 <= args.history_days <= 90)
         or args.seed < 0
@@ -294,10 +299,12 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
         else:
             history = _history(groups, now, args.history_days, args.max_days, args.warn_days)
             report["history"] = history
-            if maximum is not None:
+            for name, metric, maximum in limits:
+                if maximum is None:
+                    continue
                 report["current_verdict"] = verdict
-                history["gap_check"] = _gap_check(history["durations"], maximum)
-                if not history["gap_check"]["passed"]:
+                history[name] = _gap_check(history["durations"], metric, maximum)
+                if not history[name]["passed"]:
                     report["verdict"] = "action_required"
     if destination:
         pending = [
@@ -342,6 +349,18 @@ def main() -> int:
         action=Once,
         type=int,
         help="Maximum uninterrupted gap in passing evidence per check (requires --history-days)",
+    )
+    cli.add_argument(
+        "--max-total-gap-seconds",
+        action=Once,
+        type=int,
+        help="Maximum combined gap duration per check (requires --history-days)",
+    )
+    cli.add_argument(
+        "--max-gap-count",
+        action=Once,
+        type=int,
+        help="Maximum number of gaps per check (requires --history-days)",
     )
     cli.add_argument("--pilot", action=Once, type=Path)
     cli.add_argument("--current-scope", action=Once, type=Path)
