@@ -6,6 +6,13 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Export checks from the local scorecard
+
+- [Write a regression suite](tools/scorecard.md#export-the-next-checks)
+  for missing plans, missing receipts and expiring pairs. Keep the selected
+  preset and transport, limit the batch and review the YAML before use.
+  An inconclusive review withholds the suite.
+
 ### Track local evidence regressions and recoveries
 
 - [Scorecard history](tools/scorecard.md#review-regressions-and-recoveries)

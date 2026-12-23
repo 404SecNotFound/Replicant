@@ -183,31 +183,44 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
     return result
 
 
+NEXT_CHECK: dict[str, Literal["plan", "ingest"]] = {
+    "missing_plan": "plan",
+    "missing_receipt": "ingest",
+    "expiring": "ingest",
+}
+
+
 def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, Any]:
     """Propose one missing or expiring check per entry. Never rerun an observed failure."""
+    if args.only_focus and (not args.focus or data["unmapped"]):
+        raise ValueError("invalid focus for export")
+    pending = [
+        (row["technique"], NEXT_CHECK[row["priority"]])
+        for row in data["entries"]
+        if row["priority"] in NEXT_CHECK
+        and (row["priority"] == "expiring") == args.expiring_only
+        and (not args.only_focus or row["focus"])
+    ]
+    return write_check_suite(args, pending, withheld=bool(data["invalid"]))
+
+
+def write_check_suite(
+    args: argparse.Namespace,
+    pending: list[tuple[str, Literal["plan", "ingest"]]],
+    *,
+    withheld: bool,
+) -> dict[str, Any]:
+    """Write the ordered local checks for one reviewed preset, preserving the originals."""
     path: Path = args.write_suite
     if (
         (args.limit is not None and args.limit < 1)
-        or (args.only_focus and (not args.focus or data["unmapped"]))
         or path.exists()
         or path.is_symlink()
         or any(RUN.fullmatch(part) for part in path.resolve().parts)
     ):
         raise ValueError("invalid suite destination or scope")
-    if data["invalid"]:
+    if withheld:
         return dict(status="withheld", cases=0)
-
-    tiers: dict[str, Literal["plan", "ingest"]] = {
-        "missing_plan": "plan",
-        "missing_receipt": "ingest",
-    }
-    if args.expiring_only:
-        tiers = {"expiring": "ingest"}
-    pending = [
-        row
-        for row in data["entries"]
-        if row["priority"] in tiers and (not args.only_focus or row["focus"])
-    ]
     if not pending:
         return dict(status="empty", cases=0, remaining=0)
 
@@ -215,15 +228,15 @@ def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, An
         version=1,
         cases=[
             Case(
-                id=f'{row["technique"]}-{args.vendor}',
-                technique=row["technique"],
+                id=f"{technique}-{args.vendor}",
+                technique=technique,
                 vendor=args.vendor,
                 seed=args.seed,
                 intensity=args.intensity,
-                tier=tiers[row["priority"]],
-                transport=args.transport if tiers[row["priority"]] == "ingest" else None,
+                tier=tier,
+                transport=args.transport if tier == "ingest" else None,
             )
-            for row in pending[: args.limit]
+            for technique, tier in pending[: args.limit]
         ],
     )
     content = yaml.safe_dump(
