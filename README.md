@@ -549,6 +549,9 @@ short failures visible even after a successful rerun. For each check,
 see how long evidence was missing, failed or stale and when any open gap began.
 Add `--max-gap-seconds 300` to flag an interruption longer than five
 minutes even after the latest plan and receipt checks pass.
+[Export the next checks](tools/scorecard.md#export-the-next-checks)
+with `--write-suite next.yaml` to turn missing or expiring checks for the
+selected techniques into a local regression suite.
 
 ## Three ways to run it
 

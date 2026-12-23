@@ -219,3 +219,156 @@ def test_requested_pilot_failure_blocks_otherwise_current_scorecard(tmp_path, mo
     assert failed["totals"] == {"current": 1}
     assert failed["pilot"]["parsed"] == "pass" and failed["pilot"]["alerted"] == "fail"
     assert failed["verdict"] == "action_required"
+
+
+def test_export_missing_steps_preserves_scope_and_runs_locally(tmp_path, monkeypatch, capsys):
+    from tools.regression import Suite, run
+
+    root = tmp_path / "input"
+    generate(root, seed=42)
+    originals = set(root.iterdir())
+    path = tmp_path / "private-value.yaml"
+    args = [
+        "--technique",
+        "REP-011",
+        "--technique",
+        "REP-018",
+        "--seed",
+        "42",
+        "--transport",
+        "udp",
+        "--write-suite",
+        str(path),
+    ]
+    data = check(root, monkeypatch, capsys, *args)
+    assert data["suite"] == {"status": "written", "cases": 2, "remaining": 0}
+    assert set(root.iterdir()) == originals
+    assert "RUN-" not in path.read_text()
+    raw = yaml.safe_load(path.read_text())
+    assert "transport" not in raw["cases"][0]
+    suite = Suite.model_validate(raw)
+    assert [(c.id, c.tier, c.transport) for c in suite.cases] == [
+        ("REP-018-fortigate", "plan", None),
+        ("REP-011-fortigate", "ingest", "udp"),
+    ]
+    assert all(c.seed == 42 and c.intensity == "low" for c in suite.cases)
+    output = tmp_path / "checks"
+    assert run(suite, output) == 0
+    checked = check(output / "evidence", monkeypatch, capsys, *args[:-2])
+    assert checked["totals"] == {"missing_receipt": 1, "current": 1}
+    assert "suite" not in checked and checked["local_detection"] == "not_run"
+
+
+def test_export_limits_selected_checks_in_review_order(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "next.yaml"
+    data = check(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        "--vendor",
+        "checkpoint",
+        "--intensity",
+        "medium",
+        "--technique",
+        "REP-018",
+        "--technique",
+        "REP-011",
+        "--technique",
+        "REP-011",
+        "--write-suite",
+        str(path),
+        "--limit",
+        "1",
+    )
+    assert data["suite"] == {"status": "written", "cases": 1, "remaining": 1}
+    [case] = yaml.safe_load(path.read_text())["cases"]
+    assert case["technique"] == "REP-011" and case["vendor"] == "checkpoint"
+    assert case["intensity"] == "medium"
+
+
+def test_export_only_renews_passing_pairs_in_warning_window(tmp_path, monkeypatch, capsys):
+    pack = generate(tmp_path, transport="tcp")
+    path = tmp_path / "next.yaml"
+    args = ["--technique", "REP-011", "--write-suite", str(path), "--warn-days", "1"]
+    end = ended(pack)
+    for age, status, code in [(0, "current", 0), (31, "stale", 1), (30, "expiring", 1)]:
+        data = check(tmp_path, monkeypatch, capsys, *args, now=end + age * 86400, code=code)
+        assert data["totals"] == {status: 1}
+        if status != "expiring":
+            assert data["suite"]["status"] == "empty" and not path.exists()
+    [case] = yaml.safe_load(path.read_text())["cases"]
+    assert case["tier"] == "ingest" and case["transport"] == "tcp"
+
+
+def test_export_never_retries_failure_or_history_gap(tmp_path, monkeypatch, capsys):
+    path = tmp_path / "next.yaml"
+    args = ["--technique", "REP-011", "--write-suite", str(path)]
+    generate(tmp_path, transport="tcp", drop=True)
+    generate(tmp_path)
+    data = check(tmp_path, monkeypatch, capsys, *args)
+    assert data["totals"] == {"failed": 1} and data["suite"]["status"] == "empty"
+    other = tmp_path / "recovered"
+    pack = generate(other, transport="tcp")
+    data = check(
+        other,
+        monkeypatch,
+        capsys,
+        *args,
+        "--history-days",
+        "1",
+        "--max-gap-seconds",
+        "0",
+        now=ended(pack) + 2,
+    )
+    assert data["current_verdict"] == "current" and data["suite"]["status"] == "empty"
+    assert not path.exists()
+
+
+@pytest.mark.parametrize("invalid", ["bad_pack", "future_history"])
+def test_export_withheld_on_inconclusive_review(tmp_path, monkeypatch, capsys, invalid):
+    pack = generate(tmp_path)
+    now = ended(pack)
+    if invalid == "bad_pack":
+        (pack / "result.json").write_text("{}")
+    else:
+        now -= 1
+    path = tmp_path / "next.yaml"
+    data = check(
+        tmp_path,
+        monkeypatch,
+        capsys,
+        "--write-suite",
+        str(path),
+        "--history-days",
+        "1",
+        code=2,
+        now=now,
+    )
+    assert data["suite"] == {"status": "withheld", "cases": 0} and not path.exists()
+
+
+@pytest.mark.parametrize(
+    "kind", ["existing", "linked_pack", "repeat", "limit", "zero", "large", "no_suite"]
+)
+def test_export_rejects_ambiguous_or_unsafe_output(tmp_path, monkeypatch, capsys, kind):
+    path = tmp_path / "private-value.yaml"
+    if kind == "existing":
+        path.write_text("original")
+    if kind == "linked_pack":
+        (tmp_path / "link").symlink_to(generate(tmp_path), target_is_directory=True)
+        path = tmp_path / "link" / "next.yaml"
+    options = ["--write-suite", str(path)]
+    if kind == "repeat":
+        options += ["--write-suite", str(tmp_path / "other.yaml")]
+    if kind == "limit":
+        options += ["--limit", "2", "--limit", "1"]
+    if kind in ("zero", "large"):
+        options += ["--limit", "0" if kind == "zero" else "501"]
+    if kind == "no_suite":
+        options = ["--limit", "1"]
+    data = check(tmp_path, monkeypatch, capsys, *options, code=2)
+    assert data["verdict"] == "inconclusive" and not (tmp_path / "other.yaml").exists()
+    if kind == "existing":
+        assert path.read_text() == "original"
+    else:
+        assert not path.exists()

@@ -58,6 +58,41 @@ deadline exactly seven days away already triggers a warning.
   entries appear current. The helper cannot safely assign every damaged
   pack to a selection.
 
+## Export the next checks
+
+Use `--write-suite` with a new path outside the evidence packs. Select
+the techniques you own, or omit `--technique` for the full catalog.
+
+```bash
+python -m tools.scorecard manifests/evidence --technique REP-011 \
+  --technique REP-018 --vendor fortigate --seed 1337 --intensity low \
+  --transport udp --warn-days 7 --write-suite next.yaml --limit 2
+```
+
+Read the verdict and the `suite` field. Export leaves the scorecard exit
+code intact, so a successful export can accompany exit 1. With
+`status: written`, review the YAML before running it separately with
+`python -m tools.regression --suite next.yaml --out out/recheck`.
+Export itself runs no validation. It preserves the reviewed preset.
+
+| Status | Next local check |
+| --- | --- |
+| `missing_plan` | Run the plan first. Review the new evidence before requesting receipt. |
+| `missing_receipt` | Check ingestion over the selected loopback transport. |
+| `expiring` | Renew the passing pair with a single ingest check. |
+
+The suite follows this order, then technique ID within each group.
+`--limit` accepts 1 to 500 with `--write-suite`. By default all eligible
+checks are included. `cases` counts exported checks and `remaining` counts
+eligible checks beyond the limit. Update the inventory before exporting
+again.
+
+Failures and stale results need investigation. Current checks, historical
+gaps and private pilot findings add no cases. An empty selection of
+eligible checks returns `empty`. An inconclusive review with invalid packs,
+unusable history or inconclusive pilot results returns `withheld`. Neither
+writes a file. Invalid arguments or an unsafe destination return exit 2.
+
 The [scheduled and manual offline workflow](regression.md#match-full-catalog-tcp-receipts)
 uses the full receipt matrix. It saves one JSON file per profile under
 `scorecards/` in the synthetic artifact. A nonzero result fails the job.

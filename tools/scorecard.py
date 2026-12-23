@@ -26,7 +26,7 @@ from typing import Any
 from replicant.config.settings import VENDORS
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
-from tools.attack_gaps import ACTIONS, _priority
+from tools.attack_gaps import ACTIONS, NEXT_CHECK, _priority, write_check_suite
 from tools.coverage_snapshot import DAY, expires_at, latest_run, snapshot
 from tools.review_inputs import Once
 
@@ -176,8 +176,11 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
     ids = {t.id for t in catalog.techniques}
     selected = set(args.technique) or ids
     maximum = getattr(args, "max_gap_seconds", None)
+    limit = getattr(args, "limit", None)
+    destination = getattr(args, "write_suite", None)
     if (
         getattr(args, "repeated", False)
+        or (limit is not None and (not destination or not 1 <= limit <= 500))
         or (maximum is not None and (maximum < 0 or args.history_days is None))
         or args.warn_days < 0
         or (args.history_days is not None and not 1 <= args.history_days <= 90)
@@ -295,6 +298,15 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
                 history["gap_check"] = _gap_check(history["durations"], maximum)
                 if not history["gap_check"]["passed"]:
                     report["verdict"] = "action_required"
+    if destination:
+        pending = [
+            (row["technique"], NEXT_CHECK[row["status"]])
+            for row in entries
+            if row["status"] in NEXT_CHECK
+        ]
+        report["suite"] = write_check_suite(
+            args, pending, withheld=report["verdict"] == "inconclusive"
+        )
     return report
 
 
@@ -314,6 +326,10 @@ def main() -> int:
         default=0,
         help="Flag checks expiring within this many days",
     )
+    cli.add_argument(
+        "--write-suite", action=Once, type=Path, help="New YAML file for missing or expiring checks"
+    )
+    cli.add_argument("--limit", action=Once, type=int, help="Maximum checks to export (1 to 500)")
     cli.add_argument(
         "--history-days",
         action=Once,
