@@ -19,7 +19,7 @@ import argparse
 import json
 import time
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,21 @@ def _failed(row: dict[str, Any]) -> bool:
     return bool(
         row["generated"] != "pass" or (row["tier"] == "ingest" and row["received"] != "pass")
     )
+
+
+def latest_requests(
+    rows: list[dict[str, Any]],
+) -> Iterator[tuple[dict[str, Any], list[dict[str, Any]]]]:
+    """Select the latest run of each comparable request in one vendor's detailed inventory."""
+    groups: dict[tuple[str, str, int, str, str], list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if row["reason"] == "nonstandard validation settings":
+            continue
+        key = row["technique"], row["intensity"], row["seed"], row["tier"], row["transport"]
+        groups[key].append(row)
+    for (_, _, _, tier, _), runs in sorted(groups.items()):
+        dimensions = ("generated", "received") if tier == "ingest" else ("generated",)
+        yield latest_run(runs, *dimensions), runs
 
 
 def plan(
@@ -69,15 +84,15 @@ def plan(
     deadlines: list[int] = []
     if warn_days is not None:
         report.update(schema="replicant-refresh-2", warn_days=warn_days, expiring=[])
-    groups: dict[tuple[str, str, int, str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         if row["reason"]:
             report["review"].append(dict(run=row["run"], reason=row["reason"], stale=row["stale"]))
-            if row["reason"] == "nonstandard validation settings":
-                continue
-        key = row["technique"], row["intensity"], row["seed"], row["tier"], row["transport"]
-        groups[key].append(row)
-    for (technique, intensity, seed, tier, transport), runs in sorted(groups.items()):
+    for latest, runs in latest_requests(rows):
+        if latest["reason"]:
+            # Only manual review is safe if the latest request cannot be verified.
+            continue
+        technique, intensity, seed = latest["technique"], latest["intensity"], latest["seed"]
+        tier, transport = latest["tier"], latest["transport"]
         history = [
             {key: r[key] for key in ("run", "ended", "stale", "artifacts", "components")}
             for r in runs
@@ -91,11 +106,6 @@ def plan(
             transport=transport,
             history=history,
         )
-        dimensions = ("generated", "received") if tier == "ingest" else ("generated",)
-        latest = latest_run(runs, *dimensions)
-        if latest["reason"]:
-            # Only manual review is safe if the latest request cannot be verified.
-            continue
         action = "refresh"
         if not latest["stale"]:
             item.update({k: latest[k] for k in ("run", "ended", "generated", "received")})

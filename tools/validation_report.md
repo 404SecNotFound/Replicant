@@ -85,6 +85,39 @@ these limits. At the default maximum age, a run is still current exactly
 excluded, unmeasured and inconclusive inputs contribute no deadlines
 to the current evidence table. The pages are static. Regenerate them when a deadline passes.
 
+## Identify recoveries and outstanding failures
+
+Read **Latest local requests** first. For each profile the pages use
+the [refresh planner's request selection](coverage_snapshot.md#plan-a-targeted-refresh).
+Only standard requests with the same technique, intensity, seed, tier
+and transport can replace each other. A plan or a UDP pass cannot
+resolve a failed TCP receipt.
+
+```bash
+python -m tools.validation_report out/first/evidence \
+  --also-from out/retest/evidence --out out/review --warn-days 7
+```
+
+- The latest completion wins. Within the same second a verified failure
+  takes precedence, followed by stale evidence and then a pass. A newer
+  stale run prevents reuse of an older pass.
+- **Passed after failure** counts requests whose latest result passed
+  after an earlier verified failure still within the age limit. Each
+  counts once under passing, even with multiple previous failures.
+  An expired or changed pack cannot establish a recovery.
+- The analyst table labels the selected run and shows its transport.
+  Earlier runs include the other observations from a tied second.
+  Nonstandard requests stay outside this comparison. The raw totals
+  and deadline table still include them and all earlier measurements.
+  A replaced run alone no longer prompts a refresh.
+- Unknown request identity, suspect completion clocks or an excluded
+  pack withhold the summary. Inspect the original runs. Without a
+  reliable comparison, all eligible deadlines can prompt a refresh.
+
+This view covers observed requests only. Use the
+[scorecard](scorecard.md) to check for missing plans or receipts
+across a selection of techniques.
+
 ## Interpret a review
 
 Supply `--vendor` to change the default FortiGate profile. The helper scans

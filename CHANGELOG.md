@@ -128,6 +128,13 @@ Claims that have not been validated against a live vendor build or a real host a
   now reports which whole-second timeouts preserve planned groups and
   when tuple reuse makes recovery impossible. Session ID gaps stay open.
 
+### Distinguish recovered requests from outstanding failures
+
+- Both [validation reports](tools/validation_report.md#identify-recoveries-and-outstanding-failures)
+  identify the latest result of each comparable local request while
+  retaining run counts and individual failures. Replaced observations
+  alone no longer prompt a refresh.
+
 ### Keep newer stale evidence visible
 
 - The [ATT&CK backlog](tools/attack_gaps.md) and
