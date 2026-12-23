@@ -352,3 +352,112 @@ def test_report_changed_family_counts_even_when_total_and_hashes_agree(
     assert result["events"] == row["events"] and result["plan_sha256"] == row["plan_sha256"]
     assert result["differences"] == ["baseline field event:vpn/duser checked 3 -> 2"]
     assert ET.parse(out / "junit.xml").findtext("testcase/failure") == result["differences"][0]
+
+
+def test_case_selection_keeps_assertions_and_output_scope(tmp_path, monkeypatch, capsys):
+    from tools.regression import _suite_digest
+
+    definitions = [
+        {**CASE, "id": "receipt", "tier": "ingest", "transport": "udp", "require_fields": ["src"]},
+        {**CASE, "id": "skipped"},
+        {**CASE, "id": "mismatch", "expected_events": 99},
+    ]
+    suite = Suite.model_validate(dict(version=1, cases=definitions))
+    path = tmp_path / "checks.yaml"
+    path.write_text(yaml.safe_dump(dict(version=1, cases=definitions)))
+    out = tmp_path / "focused"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "regression",
+            "--suite",
+            str(path),
+            "--case",
+            "mismatch",
+            "--out",
+            str(out),
+            "--case",
+            "receipt",
+        ],
+    )
+    assert main() == 1
+    assert "2 of 3" in capsys.readouterr().err
+    data = json.loads((out / "results.json").read_bytes())
+    assert data["selection"] == {
+        "source_suite_sha256": _suite_digest(suite),
+        "total": 3,
+        "selected": ["receipt", "mismatch"],
+        "omitted": ["skipped"],
+    }
+    assert data["suite_sha256"] == _suite_digest(Suite(version=1, cases=suite.cases[::2]))
+    assert data["suite_sha256"] != data["selection"]["source_suite_sha256"]
+    receipt, mismatch = data["results"]
+    assert receipt["case"]["transport"] == "udp" and receipt["status"] == "pass"
+    assert receipt["field_coverage"]["src"]["checked"] == 98
+    assert "99, observed 98" in mismatch["differences"][0]
+    assert len(list((out / "evidence").glob("RUN-*/REPORT.md"))) == 2
+    junit = ET.parse(out / "junit.xml").getroot()
+    assert junit.get("name") == "replicant-offline-selection"
+    assert junit.get("tests") == "2" and junit.get("failures") == "1"
+    assert [node.get("name") for node in junit.findall("testcase")] == ["receipt", "mismatch"]
+
+
+def test_case_selection_checks_entire_baseline_and_matches_by_id(tmp_path, baseline):
+    suite, path = baseline
+    ref = json.loads(path.read_bytes())
+    assert "selection" not in ref
+    out = tmp_path / "focused"
+    assert run(suite, out, path, case_ids=["other"]) == 0
+    assert len(suite.cases) == 2
+    data = json.loads((out / "results.json").read_bytes())
+    [row] = data["results"]
+    assert row["baseline_run_id"] == ref["results"][1]["run_id"]
+    assert data["selection"]["source_suite_sha256"] == ref["suite_sha256"]
+    assert data["baseline_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+    rejected = tmp_path / "invalid"
+    with pytest.raises(ValueError, match="baseline suite differs"):
+        run(suite, rejected, out / "results.json", case_ids=["other"])
+    suite.cases[0].seed += 1
+    with pytest.raises(ValueError, match="paired changed seed"):
+        run(suite, rejected, path, case_ids=["other"])
+    assert not rejected.exists()
+
+
+@pytest.mark.parametrize("mode", ["--catalog", "--catalog-receipts"])
+def test_case_selection_for_catalog(tmp_path, monkeypatch, mode):
+    out = tmp_path / "focused"
+    key = "REP-011-checkpoint"
+    monkeypatch.setattr(sys, "argv", ["regression", mode, "--case", key, "--out", str(out)])
+    assert main() == 0
+    data = json.loads((out / "results.json").read_bytes())
+    [row] = data["results"]
+    assert row["case"]["id"] == key and row["case"]["seed"] == 1337
+    assert row["case"]["transport"] == (None if mode == "--catalog" else "tcp")
+    assert data["selection"]["total"] > 1
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        ["--case", "absent"],
+        ["--case", ""],
+        ["--case", "paired", "--case", "paired"],
+        ["--case", "paired", "--case", "absent"],
+        ["--out", "other"],
+        ["--suite", "other"],
+        ["--baseline", "first", "--baseline", "second"],
+    ],
+)
+def test_case_selection_rejects_ambiguous_requests(tmp_path, monkeypatch, capsys, flags):
+    path = tmp_path / "checks.yaml"
+    path.write_text(yaml.safe_dump(dict(version=1, cases=[CASE])))
+    out = tmp_path / "focused"
+    monkeypatch.setattr("tools.regression._case", lambda *_: pytest.fail("should not run"))
+    monkeypatch.setattr(
+        sys, "argv", ["regression", *flags, "--suite", str(path), "--out", str(out)]
+    )
+    assert main() == 3
+    expected = "--case" if "--case" in flags else "repeat"
+    assert expected in capsys.readouterr().err.lower()
+    assert not out.exists()

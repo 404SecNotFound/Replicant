@@ -528,6 +528,10 @@ python -m tools.specificity out/cadence --seed 1337 --exercise
 python -m tools.regression --suite tools/regression.yaml --out out/smoke
 ```
 
+[Rerun selected cases](tools/regression.md#rerun-selected-cases)
+with `--case cadence --case login-path` and a new output directory.
+The runner keeps the original field and event expectations.
+
 [Track synthetic rule quality over time](tools/specificity.md#track-changes-across-revisions)
 to compare each revision with its predecessor and the first observation.
 [Set an age limit](tools/specificity.md#check-the-age-of-the-latest-observation)

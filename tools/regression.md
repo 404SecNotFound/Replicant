@@ -39,6 +39,34 @@ fields a case overrides.
   It uses seed 1337 and the low preset for plan checks. No sockets are
   needed for this mode. Historical anchors in the TCP smoke test are expected.
 
+## Rerun selected cases
+
+Use one `--case` per exact case ID to narrow a rerun without editing the
+source suite. For example, after reviewing a passing `out/first` above,
+check the cadence and login cases against that full baseline.
+
+```bash
+python -m tools.regression --suite tools/regression.yaml \
+  --case cadence --case login-path --baseline out/first/results.json \
+  --out out/recheck
+python -m tools.regression --catalog-receipts --case REP-011-checkpoint \
+  --out out/receipt
+```
+
+- Selection works with `--suite`, `--catalog` and `--catalog-receipts`.
+  Catalog IDs use the technique and vendor joined by a hyphen. Cases
+  run in suite order with their original checks, fields and transport.
+  Unknown, empty or duplicate IDs and repeated `--suite`, `--baseline`
+  or `--out` options return exit 3 before creating output.
+- The optional baseline must pass validation for the entire source suite.
+  Changes to an omitted case still stop comparison. A partial report
+  cannot supply the full suite baseline.
+- Exit 0 applies only to selected cases. The console gives their count.
+  JUnit labels the run `replicant-offline-selection`. In `results.json`,
+  `selection` records the source suite digest, total case count, selected
+  IDs and omitted IDs. `suite_sha256` identifies the cases actually run.
+  Omit `--case` to run and report on the full suite as usual.
+
 ## Check fields on a mixed stream
 
 Use `log_type:subtype/key` to require a nonblank native key on every row

@@ -20,6 +20,7 @@ import hashlib
 import json
 import re
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from xml.etree import ElementTree as ET
@@ -33,6 +34,7 @@ from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.sources.file import parse_cef_line
 from replicant.validation.verdict import ValidationResult
+from tools.review_inputs import Once
 
 
 class _SuiteLoader(yaml.SafeLoader):
@@ -390,15 +392,39 @@ def _case(case: Case, catalog: Catalog, directory: Path) -> dict[str, Any]:
     )
 
 
-def run(suite: Suite, directory: Path, baseline: Path | None = None) -> int:
+def run(
+    suite: Suite,
+    directory: Path,
+    baseline: Path | None = None,
+    *,
+    case_ids: Sequence[str] | None = None,
+) -> int:
     baseline_hash = None
     references: dict[str, _BaselineRow] = {}
+    # A focused rerun must still match the full reviewed suite.
     if baseline is not None:
         baseline_hash, references = _read_baseline(baseline, suite)
+    selection = None
+    if case_ids is not None:
+        requested = set(case_ids)
+        if not requested or len(requested) != len(case_ids):
+            raise ValueError("select each --case ID once")
+        selected = [case for case in suite.cases if case.id in requested]
+        if len(selected) != len(requested):
+            raise ValueError("unknown --case ID, use exact IDs from the suite")
+        selection = dict(
+            source_suite_sha256=_suite_digest(suite),
+            total=len(suite.cases),
+            selected=[case.id for case in selected],
+            omitted=[case.id for case in suite.cases if case.id not in requested],
+        )
+        print(f"Selected {len(selected)} of {len(suite.cases)} cases", file=sys.stderr)
+        suite = Suite(version=suite.version, cases=selected)
     directory.mkdir(parents=True, exist_ok=False)
     catalog = load_catalog(TECHNIQUE_CATALOG)
     results = []
-    junit = ET.Element("testsuite", name="replicant-offline", tests=str(len(suite.cases)))
+    name = "replicant-offline-selection" if selection else "replicant-offline"
+    junit = ET.Element("testsuite", name=name, tests=str(len(suite.cases)))
     failures = errors = 0
     for case in suite.cases:
         node = ET.SubElement(
@@ -436,6 +462,8 @@ def run(suite: Suite, directory: Path, baseline: Path | None = None) -> int:
         failures=failures,
         results=results,
     )
+    if selection:
+        report["selection"] = selection
     if baseline_hash:
         report["baseline_sha256"] = baseline_hash
     (directory / "results.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -445,19 +473,29 @@ def run(suite: Suite, directory: Path, baseline: Path | None = None) -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument("--suite", type=Path)
+    choice.add_argument("--suite", action=Once, type=Path)
     choice.add_argument(
         "--catalog", action="store_true", help="low preset on every vendor, plan only"
     )
     choice.add_argument(
         "--catalog-receipts", action="store_true", help="low preset on every vendor, TCP loopback"
     )
-    parser.add_argument("--out", type=Path, required=True, help="new evidence directory")
     parser.add_argument(
-        "--baseline", type=Path, help="require a match to a trusted passing results.json"
+        "--case", action="append", metavar="ID", help="Run only this case ID. Repeat for more."
+    )
+    parser.add_argument(
+        "--out", action=Once, type=Path, required=True, help="new evidence directory"
+    )
+    parser.add_argument(
+        "--baseline",
+        action=Once,
+        type=Path,
+        help="require a match to a trusted passing results.json",
     )
     args = parser.parse_args()
     try:
+        if getattr(args, "repeated", False):
+            raise ValueError("do not repeat --suite, --out or --baseline")
         suite = (
             catalog_suite(
                 load_catalog(TECHNIQUE_CATALOG), tier="ingest" if args.catalog_receipts else "plan"
@@ -465,7 +503,7 @@ def main() -> int:
             if args.catalog or args.catalog_receipts
             else Suite.model_validate(yaml.load(args.suite.read_bytes(), Loader=_SuiteLoader))
         )
-        return run(suite, args.out, args.baseline)
+        return run(suite, args.out, args.baseline, case_ids=args.case)
     except (ValueError, OSError, yaml.YAMLError) as exc:
         print(exc, file=sys.stderr)
         return 3
