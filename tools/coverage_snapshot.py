@@ -19,8 +19,10 @@ import argparse
 import hashlib
 import json
 import re
+import stat
 import sys
 import time
+from collections.abc import Sequence
 from datetime import datetime
 from importlib import import_module
 from pathlib import Path
@@ -40,6 +42,7 @@ from replicant.validation.sources import file as parser
 from replicant.validation.verdict import ValidationResult
 from tools.evidence_json import load_evidence
 from tools.plan_evidence import verify_plan
+from tools.review_inputs import Once, evidence_inputs
 
 DAY = 86400
 RUN = re.compile(r"RUN-\d{8}T\d{6}Z-[a-f0-9]{6}")
@@ -344,6 +347,25 @@ def pilot_status(
     )
 
 
+def _packs(roots: Sequence[Path]) -> list[Path]:
+    """Reject ambiguous input before reviewing any run, including across vendors."""
+    directories = set()
+    packs = {}
+    for root in roots:
+        info = root.stat()
+        identity = info.st_dev, info.st_ino
+        if not stat.S_ISDIR(info.st_mode) or identity in directories:
+            raise ValueError("provide distinct directories of unpacked evidence")
+        directories.add(identity)
+        for path in root.iterdir():
+            if not RUN.fullmatch(path.name):
+                continue
+            if path.name in packs:
+                raise ValueError("duplicate run ID across evidence directories")
+            packs[path.name] = path
+    return [packs[key] for key in sorted(packs)]
+
+
 def inventory(
     root: Path,
     catalog: Catalog,
@@ -353,17 +375,16 @@ def inventory(
     *,
     details: bool = False,
     recheck_since: int | None = None,
+    also_from: Sequence[Path] = (),
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Read the same local packs for Coverage and offline refresh planning."""
     if vendor not in VENDORS:
         raise ValueError("unknown vendor")
-    if days < 1 or not root.is_dir():
+    if days < 1:
         raise ValueError("provide a directory of unpacked evidence and a positive maximum age")
     records: list[dict[str, Any]] = []
     invalid = []
-    for pack in sorted(root.iterdir()):
-        if not RUN.fullmatch(pack.name):
-            continue
+    for pack in _packs((root, *also_from)):
         try:
             row = _run(
                 pack, catalog, vendor, now, days, details=details, recheck_since=recheck_since
@@ -383,12 +404,20 @@ def snapshot(
     pilot: Path | None = None,
     current_scope: Path | None = None,
     *,
+    also_from: Sequence[Path] = (),
     details: bool = False,
     recheck_since: int | None = None,
 ) -> dict[str, Any]:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     records, invalid = inventory(
-        root, catalog, vendor, now, days, details=details, recheck_since=recheck_since
+        root,
+        catalog,
+        vendor,
+        now,
+        days,
+        details=details,
+        recheck_since=recheck_since,
+        also_from=also_from,
     )
     orch = Orchestrator(catalog, Settings(vendor=vendor))
     scenario = load_scenario_catalog(SCENARIO_CATALOG, catalog).by_id("SCEN-005")
@@ -433,13 +462,15 @@ def snapshot(
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("directory", type=Path)
-    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
-    cli.add_argument("--max-days", type=int, default=30)
-    cli.add_argument("--pilot", type=Path)
-    cli.add_argument("--current-scope", type=Path)
+    evidence_inputs(cli)
+    cli.add_argument("--vendor", action=Once, choices=VENDORS, default="fortigate")
+    cli.add_argument("--max-days", action=Once, type=int, default=30)
+    cli.add_argument("--pilot", action=Once, type=Path)
+    cli.add_argument("--current-scope", action=Once, type=Path)
     args = cli.parse_args()
     try:
+        if getattr(args, "repeated", False):
+            raise ValueError("only --also-from can repeat")
         data = snapshot(
             args.directory,
             args.vendor,
@@ -447,6 +478,7 @@ def main() -> int:
             args.max_days,
             args.pilot,
             args.current_scope,
+            also_from=args.also_from,
         )
     except (ValidationError, OSError):
         # Schema and file errors may include private data or paths.

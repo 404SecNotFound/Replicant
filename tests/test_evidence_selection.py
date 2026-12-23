@@ -84,3 +84,107 @@ def test_same_second_failure_precedes_stale_and_pass(tmp_path, monkeypatch, caps
     assert not planner["current"] and not planner["refresh"]
     [item] = planner["investigate"]
     assert item["run"] == bad.name and "argv" not in item
+
+
+def test_review_across_directories_keeps_full_history_and_no_private_paths(
+    tmp_path, monkeypatch, capsys
+):
+    from tests.test_validation_report import run as pages
+
+    first, second, third = (tmp_path / name for name in ("old", "private-value", "latest"))
+    a = capture(first, monkeypatch, NOW - 30)
+    b = capture(second, monkeypatch, NOW - 20, drop=True)
+    c = capture(third, monkeypatch, NOW - 10, transport=None)
+    monkeypatch.setattr("time.time", lambda: NOW)
+    more = ["--also-from", str(second), "--also-from", str(third)]
+    args = ["--technique", "REP-011", "--history-days", "1"]
+    report = check(first, monkeypatch, capsys, *args, *more)
+    assert report == check(
+        third, monkeypatch, capsys, *args, "--also-from", str(first), "--also-from", str(second)
+    )
+    row = report["entries"][0]
+    assert row["receipt"]["run"] == b.name and row["status"] == "failed"
+    assert row["plan"]["run"] == c.name
+    assert report["history"]["totals"]["regression"] == 1
+    code, backlog = run(first, monkeypatch, capsys, *more)
+    assert code == 0 and backlog["entries"][0]["receipt"]["run"] == b.name
+    brief, detail = pages(first, tmp_path / "reports", monkeypatch, capsys, *more)
+    assert "2 passed · 1 failed" in brief
+    assert all(pack.name in detail for pack in (a, b, c))
+
+
+def test_combined_refresh_retains_replaced_runs(tmp_path, monkeypatch, capsys):
+    import json
+    import sys
+
+    from tools import coverage_snapshot
+
+    old = capture(tmp_path / "old", monkeypatch, NOW - 31 * 86400, transport=None)
+    new = capture(tmp_path / "new", monkeypatch, NOW - 1, transport=None)
+    monkeypatch.setattr("time.time", lambda: NOW)
+    for tool in (coverage_snapshot, refresh_plan):
+        monkeypatch.setattr(
+            sys, "argv", ["review", str(old.parent), "--also-from", str(new.parent)]
+        )
+        capsys.readouterr()
+        assert tool.main() == 0
+        output = capsys.readouterr()
+        assert str(tmp_path) not in output.out + output.err
+        result = json.loads(output.out)
+        if tool is coverage_snapshot:
+            assert [r["run"] for r in result["runs"]] == [new.name, old.name]
+        else:
+            assert not result["refresh"]
+            assert result["current"][0]["history"][0]["run"] == old.name
+
+
+@pytest.mark.parametrize(
+    "tool", ["coverage_snapshot", "attack_gaps", "scorecard", "refresh_plan", "validation_report"]
+)
+def test_conflicting_run_ids_stop_review_before_output(tmp_path, tool, monkeypatch, capsys):
+    import shutil
+    import sys
+    from importlib import import_module
+
+    pack = generate(tmp_path / "old")
+    other = tmp_path / "private-value"
+    copy = shutil.copytree(pack, other / pack.name)
+    (copy / "result.json").write_text("{}")
+    output = tmp_path / "output"
+    options = []
+    if tool == "validation_report":
+        options = ["--out", str(output)]
+    if tool in ("attack_gaps", "refresh_plan"):
+        options = ["--write-suite", str(output)]
+    monkeypatch.setattr(sys, "argv", [tool, str(pack.parent), "--also-from", str(other), *options])
+    capsys.readouterr()
+    assert import_module("tools." + tool).main() == 2
+    captured = capsys.readouterr()
+    assert "private-value" not in captured.out + captured.err and not output.exists()
+
+
+@pytest.mark.parametrize("kind", ["missing", "file", "same", "alias"])
+def test_invalid_directory_never_returns_partial_history(tmp_path, monkeypatch, capsys, kind):
+    root = tmp_path / "original"
+    root.mkdir()
+    extra = tmp_path / "private-value"
+    if kind == "file":
+        extra.write_text("")
+    elif kind == "same":
+        extra = root
+    elif kind == "alias":
+        extra.symlink_to(root, target_is_directory=True)
+    result = check(root, monkeypatch, capsys, "--also-from", str(extra), code=2)
+    assert "entries" not in result
+
+
+@pytest.mark.parametrize("tool", ["coverage_snapshot", "attack_gaps"])
+def test_repeated_scope_cannot_replace_earlier_choice(tmp_path, tool, monkeypatch, capsys):
+    import sys
+    from importlib import import_module
+
+    monkeypatch.setattr(
+        sys, "argv", [tool, str(tmp_path), "--vendor", "checkpoint", "--vendor", "fortigate"]
+    )
+    assert import_module("tools." + tool).main() == 2
+    assert '"runs"' not in capsys.readouterr().out

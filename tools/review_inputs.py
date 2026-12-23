@@ -16,9 +16,21 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import Any
 
-from tools.coverage_snapshot import expires_at
+
+def evidence_inputs(cli: argparse.ArgumentParser) -> None:
+    """Select unpacked local evidence without copying runs into one directory."""
+    cli.add_argument("directory", type=Path)
+    cli.add_argument(
+        "--also-from",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="DIRECTORY",
+        help="Include another directory of unpacked runs. Repeat for more directories.",
+    )
 
 
 class Once(argparse.Action):
@@ -41,6 +53,8 @@ class Once(argparse.Action):
 
 
 def export_age(stamp: int | None, now: int, days: int) -> dict[str, Any]:
+    from tools.coverage_snapshot import expires_at
+
     if stamp is None:
         return dict(observed_at=None, expires_at=None, status="missing")
     if not 0 < stamp <= now:

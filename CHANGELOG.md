@@ -305,6 +305,13 @@ Claims that have not been validated against a live vendor build or a real host a
   flag upcoming expiration and keep any independent REP-001 pilot result
   separate. Scheduled and manual offline runs retain all three profiles.
 
+### Review runs across directories
+
+- [Combine evidence directories](tools/coverage_snapshot.md#review-several-evidence-directories)
+  with `--also-from` in snapshots, scorecards, ATT&CK reviews, refresh
+  plans and validation reports. Duplicate run IDs or repeated directories
+  stop the review before any output files are written.
+
 ### Plan a targeted evidence refresh
 
 - [Refresh planning](tools/coverage_snapshot.md#plan-a-targeted-refresh)

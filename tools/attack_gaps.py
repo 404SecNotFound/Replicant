@@ -31,6 +31,7 @@ from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from tools.coverage_snapshot import DAY, RUN, expires_at, latest_run, snapshot
 from tools.regression import Case, Suite
+from tools.review_inputs import Once, evidence_inputs
 
 ACTIONS = {
     "failed": "inspect failed measurement",
@@ -69,7 +70,14 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
         not re.fullmatch(r"T(?:A[0-9]{4}|[0-9]{4}(?:\.[0-9]{3})?)", key) for key in focus
     ):
         raise ValueError("invalid preset or ATT&CK identifier")
-    data = snapshot(args.directory, args.vendor, now, args.max_days, details=True)
+    data = snapshot(
+        args.directory,
+        args.vendor,
+        now,
+        args.max_days,
+        details=True,
+        also_from=getattr(args, "also_from", ()),
+    )
     catalog = load_catalog(TECHNIQUE_CATALOG)
     settings = Settings(vendor=args.vendor)
     profile = Orchestrator(catalog, settings).profile
@@ -228,13 +236,14 @@ def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, An
 
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("directory", type=Path)
-    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
-    cli.add_argument("--intensity", choices=("low", "medium", "high"), default="low")
-    cli.add_argument("--seed", type=int, default=1337)
-    cli.add_argument("--max-days", type=int, default=30)
+    evidence_inputs(cli)
+    cli.add_argument("--vendor", action=Once, choices=VENDORS, default="fortigate")
+    cli.add_argument("--intensity", action=Once, choices=("low", "medium", "high"), default="low")
+    cli.add_argument("--seed", action=Once, type=int, default=1337)
+    cli.add_argument("--max-days", action=Once, type=int, default=30)
     cli.add_argument(
         "--warn-days",
+        action=Once,
         type=int,
         help="Flag passing plan and receipt pairs due within this many days",
     )
@@ -248,19 +257,22 @@ def main() -> int:
         "--focus", action="append", default=[], help="prioritize a tactic or technique ID"
     )
     cli.add_argument(
-        "--write-suite", type=Path, help="new YAML file for missing plan or receipt checks"
+        "--write-suite",
+        action=Once,
+        type=Path,
+        help="new YAML file for missing plan or receipt checks",
     )
     cli.add_argument(
         "--expiring-only",
         action="store_true",
         help="Export only expiring pairs as ingest checks with --write-suite and --warn-days",
     )
-    cli.add_argument("--limit", type=int, help="maximum number of cases to export")
+    cli.add_argument("--limit", action=Once, type=int, help="maximum number of cases to export")
     cli.add_argument("--only-focus", action="store_true", help="export only exact focus matches")
     args = cli.parse_args()
     try:
-        if args.transport and len(args.transport) > 1:
-            raise ValueError("choose one transport")
+        if getattr(args, "repeated", False) or (args.transport and len(args.transport) > 1):
+            raise ValueError("ambiguous scope")
         args.transport = args.transport[0] if args.transport else "tcp"
         if args.expiring_only and (args.warn_days is None or not args.write_suite):
             raise ValueError("expiry export needs a warning period and a destination")
