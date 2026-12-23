@@ -6,6 +6,13 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Review local evidence across vendor profiles
+
+- Use [`--vendor all`](tools/scorecard.md#compare-all-vendor-profiles) on
+  a scorecard to compare technique status and expiration across all three
+  profiles and export one suite of follow-up checks. An inconclusive
+  review withholds the combined results and export.
+
 ### Export checks from the local scorecard
 
 - [Write a regression suite](tools/scorecard.md#export-the-next-checks)

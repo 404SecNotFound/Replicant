@@ -195,7 +195,7 @@ def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, An
     if args.only_focus and (not args.focus or data["unmapped"]):
         raise ValueError("invalid focus for export")
     pending = [
-        (row["technique"], NEXT_CHECK[row["priority"]])
+        (row["technique"], args.vendor, NEXT_CHECK[row["priority"]])
         for row in data["entries"]
         if row["priority"] in NEXT_CHECK
         and (row["priority"] == "expiring") == args.expiring_only
@@ -206,7 +206,7 @@ def _write_suite(args: argparse.Namespace, data: dict[str, Any]) -> dict[str, An
 
 def write_check_suite(
     args: argparse.Namespace,
-    pending: list[tuple[str, Literal["plan", "ingest"]]],
+    pending: list[tuple[str, str, Literal["plan", "ingest"]]],
     *,
     withheld: bool,
 ) -> dict[str, Any]:
@@ -228,15 +228,15 @@ def write_check_suite(
         version=1,
         cases=[
             Case(
-                id=f"{technique}-{args.vendor}",
+                id=f"{technique}-{vendor}",
                 technique=technique,
-                vendor=args.vendor,
+                vendor=vendor,
                 seed=args.seed,
                 intensity=args.intensity,
                 tier=tier,
                 transport=args.transport if tier == "ingest" else None,
             )
-            for technique, tier in pending[: args.limit]
+            for technique, vendor, tier in pending[: args.limit]
         ],
     )
     content = yaml.safe_dump(
