@@ -17,6 +17,41 @@ profile is FortiGate and the default receipt transport is TCP. Only
 standard local validation requests count. Other profiles are excluded.
 `outside_scope` counts runs in this profile outside the selection.
 
+## Compare all vendor profiles
+
+Run the same technique selection against FortiGate, Palo Alto and Check
+Point in a single review. Use trusted evidence directories that will stay
+unchanged during the review. Each profile replays its own packs at the
+same review time. Allow extra time for a full catalog.
+
+```bash
+python -m tools.scorecard out/first/evidence --also-from out/second/evidence \
+  --vendor all --technique REP-011 --technique REP-018 --transport tcp \
+  --warn-days 7 --write-suite next.yaml --limit 4
+```
+
+The `replicant-scorecard-matrix-1` report gives these views.
+
+| Field | What to read |
+| --- | --- |
+| `latest` | Status of each selected technique in each profile. A receipt only counts for its own vendor and selected transport. |
+| `totals` | Counts across technique and vendor combinations. Two techniques across three vendors give six entries. |
+| `next_expiry` | Earliest deadline across the profiles, or null with no dated measurements. |
+| `profiles` | Individual scorecards with original run IDs, any history decisions and transferability limits. |
+| `verdict` | Exit 0 requires every profile to be current. Any profile needing attention gives exit 1 unless a review is inconclusive. |
+
+A historical gap can require attention even when every entry in `latest`
+is current. An inconclusive profile gives exit 2 and withholds the combined
+latest statuses, totals, deadline and suite. Review the individual results.
+Keep the private REP-001 pilot in a separate FortiGate review.
+
+Optional [suite export](#export-the-next-checks) applies one limit across
+all vendors. Cases are ordered by missing plan, missing receipt and
+expiring pair, then technique ID and profile order (FortiGate, Palo Alto,
+Check Point). Each case keeps its vendor in its ID, such as
+`REP-011-checkpoint`. Review the new YAML before running it. A successful
+local check establishes no live device or SIEM behavior.
+
 ## Decide what to repeat
 
 Each entry scores the plan and local receipt independently. An ingest

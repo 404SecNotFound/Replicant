@@ -503,6 +503,7 @@ with `--also-from` to include earlier runs without copying packs.
 | Did a scenario alert cite the full chain or benign records? | [Compare two rule revisions](tools/scenario_alerts.md) | Missed chains, false alerts by stage, [benign source lines](tools/scenario_alerts.md#trace-benign-records-across-revisions), [records cited together](tools/scenario_alerts.md#check-which-records-were-cited-together), repeats and [alert delay](tools/scenario_alerts.md#check-alert-delay) |
 | Does a candidate rule also alert on scheduled services? | [Score the synthetic benchmark](tools/specificity.md) | Misses, repeat alerts, false alerts by role, latency and optional limits |
 | Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, field gaps, scenario joins and a [targeted refresh plan](tools/coverage_snapshot.md#plan-a-targeted-refresh) |
+| Where do vendor profiles disagree? | [Compare all three scorecards](tools/scorecard.md#compare-all-vendor-profiles) | Latest status per technique and vendor, earliest expiry and one optional follow-up suite |
 | Which checks expire first? | [Build an evidence scorecard](tools/scorecard.md) | Plan and loopback deadlines, optional advance warnings and a separate private pilot result |
 | What does a completed lab test establish? | [Review private REP-001 exports](docs/detection-specs/pilot-review.md) | Receipt, parsing, rule outcome and delay for a specific pair |
 

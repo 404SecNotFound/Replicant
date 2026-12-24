@@ -194,6 +194,10 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
         or (args.pilot and "REP-001" not in selected)
     ):
         raise ValueError("invalid scope")
+    if args.vendor == "all":
+        if args.pilot or args.current_scope:
+            raise ValueError("review the FortiGate pilot separately")
+        return _matrix(args, now)
     data = snapshot(
         args.directory,
         args.vendor,
@@ -308,7 +312,7 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
                     report["verdict"] = "action_required"
     if destination:
         pending = [
-            (row["technique"], NEXT_CHECK[row["status"]])
+            (row["technique"], args.vendor, NEXT_CHECK[row["status"]])
             for row in entries
             if row["status"] in NEXT_CHECK
         ]
@@ -318,11 +322,59 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
     return report
 
 
+def _matrix(args: argparse.Namespace, now: int) -> dict[str, Any]:
+    """Review the same scope at one time and write at most one suite for all profiles."""
+    profiles = {}
+    for vendor in VENDORS:
+        options = vars(args) | dict(vendor=vendor, write_suite=None, limit=None)
+        profiles[vendor] = scorecard(argparse.Namespace(**options), now)
+    verdicts = {card["verdict"] for card in profiles.values()}
+    verdict = next(v for v in ("inconclusive", "action_required", "current") if v in verdicts)
+    report: dict[str, Any] = dict(
+        schema="replicant-scorecard-matrix-1",
+        as_of=now,
+        scope="Local plans and loopback receipts across vendor profiles",
+        local_detection="not_run",
+        verdict=verdict,
+        profiles=profiles,
+    )
+    pending = []
+    if verdict != "inconclusive":
+        latest: dict[str, dict[str, str]] = defaultdict(dict)
+        for vendor, card in profiles.items():
+            for row in card["entries"]:
+                latest[row["technique"]][vendor] = row["status"]
+        report.update(
+            latest=dict(sorted(latest.items())),
+            totals=Counter(status for group in latest.values() for status in group.values()),
+            next_expiry=min(
+                (c["next_expiry"] for c in profiles.values() if c["next_expiry"] is not None),
+                default=None,
+            ),
+        )
+        pending = [
+            (technique, vendor, tier)
+            for status, tier in NEXT_CHECK.items()
+            for technique in sorted(latest)
+            for vendor in VENDORS
+            if latest[technique][vendor] == status
+        ]
+    if args.write_suite:
+        report["suite"] = write_check_suite(args, pending, withheld=verdict == "inconclusive")
+    return report
+
+
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     evidence_inputs(cli)
     cli.add_argument("--technique", action="append", default=[], help="Repeat to limit catalog IDs")
-    cli.add_argument("--vendor", action=Once, choices=VENDORS, default="fortigate")
+    cli.add_argument(
+        "--vendor",
+        action=Once,
+        choices=(*VENDORS, "all"),
+        default="fortigate",
+        help="Review one vendor or use all for a side-by-side scorecard",
+    )
     cli.add_argument("--transport", action=Once, choices=("tcp", "udp"), default="tcp")
     cli.add_argument("--seed", action=Once, type=int, default=1337)
     cli.add_argument("--intensity", action=Once, choices=("low", "medium", "high"), default="low")
