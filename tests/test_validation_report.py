@@ -569,3 +569,89 @@ def test_report_limits_require_rules(tmp_path, monkeypatch, capsys):
     out = tmp_path / "review"
     run(tmp_path, out, monkeypatch, capsys, "--max-delay-seconds", 0, expected=2)
     assert not out.exists()
+
+
+def test_latest_review_identifies_recovery_and_keeps_earlier_failure(tmp_path, monkeypatch, capsys):
+    from tests.test_evidence_selection import capture
+
+    now = 1800000000
+    failed = capture(tmp_path / "first", monkeypatch, now - 29 * 86400, drop=True)
+    passed = capture(tmp_path / "next", monkeypatch, now - 1)
+    monkeypatch.setattr(time, "time", lambda: now)
+    brief, detail = run(
+        failed.parent, tmp_path / "review", monkeypatch, capsys, "--also-from", passed.parent
+    )
+    for page in (brief, detail):
+        assert "Latest local requests" in page
+        assert "1 passing · 0 failed · 0 stale" in page
+        assert "Passed after failure</dt><dd>1</dd>" in page
+        assert "1 passed · 1 failed" in page
+        assert "Investigate earlier failures" in page
+        assert "Refresh due evidence" not in page
+        assert "1 earlier · 0 nonstandard" in page
+    assert f"{passed.name} · " in detail and f"{failed.name} · " in detail
+    assert "Latest after failure" in detail and "Earlier run" in detail
+    assert "fail_no_events" in detail and "ingest · tcp" in detail
+
+
+def test_latest_review_keeps_ties_and_unrelated_requests_separate(tmp_path, monkeypatch, capsys):
+    from tests.test_attack_gaps import generate as make
+    from tests.test_evidence_selection import capture
+
+    now = 1800000000
+    failed = capture(tmp_path, monkeypatch, now - 60, drop=True)
+    capture(tmp_path, monkeypatch, now - 60)
+    capture(tmp_path, monkeypatch, now - 5, transport="udp")
+    capture(tmp_path, monkeypatch, now - 4, transport=None)
+    with monkeypatch.context() as ctx:
+        ctx.setattr(
+            "replicant.core.orchestrator.now_dubai_iso",
+            lambda: datetime.fromtimestamp(now - 3, UTC).isoformat(),
+        )
+        make(tmp_path, transport="tcp", seed=42)
+        make(tmp_path, transport="tcp", param_overrides={"logins": 2})
+    monkeypatch.setattr(time, "time", lambda: now)
+    brief, detail = run(tmp_path, tmp_path / "review", monkeypatch, capsys)
+    for page in (brief, detail):
+        assert "3 passing · 1 failed · 0 stale" in page
+        assert "Passed after failure</dt><dd>0</dd>" in page
+        assert "1 earlier · 1 nonstandard" in page
+        assert "Investigate the latest failed" in page
+    bad_row = detail.split(failed.name)[1].split("</tr>")[0]
+    assert "Latest request" in bad_row
+    assert "ingest · udp" in detail and "Nonstandard request" in detail
+
+
+@pytest.mark.parametrize("delta", [0, 1])
+def test_latest_review_drift_blocks_older_or_tied_pass(tmp_path, monkeypatch, capsys, delta):
+    from tests.test_evidence_selection import capture
+
+    now = 1800000000
+    capture(tmp_path, monkeypatch, now - 10)
+    stale = capture(tmp_path, monkeypatch, now - 10 + delta)
+    (stale / "REPORT.md").write_text("private-value")
+    monkeypatch.setattr(time, "time", lambda: now)
+    for page in run(tmp_path, tmp_path / "review", monkeypatch, capsys):
+        assert "0 passing · 0 failed · 1 stale" in page
+        assert "1 passed · 0 failed" in page
+        assert "Passed after failure</dt><dd>0</dd>" in page
+
+
+@pytest.mark.parametrize("problem", ["invalid", "future"])
+def test_latest_review_withheld_for_uncertain_comparisons(tmp_path, monkeypatch, capsys, problem):
+    from tests.test_evidence_selection import capture
+
+    now = 1800000000
+    good = capture(tmp_path, monkeypatch, now - 5, transport=None)
+    bad = capture(tmp_path, monkeypatch, now + 1, transport=None)
+    if problem == "invalid":
+        (bad / "result.json").write_text("{}")
+    monkeypatch.setattr(time, "time", lambda: now)
+    brief, detail = run(
+        tmp_path, tmp_path / "review", monkeypatch, capsys, expected=int(problem == "invalid")
+    )
+    for page in (brief, detail):
+        assert "Latest request summary withheld" in page
+        assert "Passed after failure" not in page and "1 passed · 0 failed" in page
+    assert good.name in detail and bad.name in detail
+    assert "Earlier run" not in detail

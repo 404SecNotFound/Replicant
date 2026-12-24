@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html import escape
 from pathlib import Path
@@ -28,6 +29,7 @@ from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools import specificity
 from tools.coverage_snapshot import DAY, expires_at, snapshot
+from tools.refresh_plan import latest_requests
 from tools.review_inputs import Once, evidence_inputs, export_age
 
 LABELS = {
@@ -160,26 +162,85 @@ def _passed(row: dict[str, Any]) -> bool:
     return bool(row["generated"] == "pass" and (row["tier"] == "plan" or row["received"] == "pass"))
 
 
-def _deadlines(data: dict[str, Any], benchmark: dict[str, Any], warn_days: int) -> tuple[str, bool]:
+@dataclass
+class _Requests:
+    earlier: set[str] = field(default_factory=set)
+    recovered: set[str] = field(default_factory=set)
+    passing: int = 0
+    failed: int = 0
+    stale: int = 0
+    nonstandard: int = 0
+
+
+def _requests(data: dict[str, Any]) -> _Requests | None:
+    """Compare like requests without crediting stale or unverifiable observations."""
+    if data["invalid"]:
+        return None
+    result = _Requests()
+    for row in data["runs"]:
+        if row["reason"] == "nonstandard validation settings":
+            result.nonstandard += 1
+        elif row["reason"]:
+            return None
+    for latest, runs in latest_requests(data["runs"]):
+        result.earlier.update(r["run"] for r in runs if r["run"] != latest["run"])
+        if latest["stale"]:
+            result.stale += 1
+        elif not _passed(latest):
+            result.failed += 1
+        else:
+            result.passing += 1
+            if any(
+                r["ended"] < latest["ended"] and not r["stale"] and not _passed(r) for r in runs
+            ):
+                result.recovered.add(latest["run"])
+    return result
+
+
+def _summary(requests: _Requests | None) -> str:
+    title = "<section><h2>Latest local requests</h2>"
+    if requests is None:
+        return title + (
+            "<p>Latest request summary withheld. Review excluded packs, request identity "
+            "and completion clocks before comparing runs.</p></section>"
+        )
+    return title + f"""<dl>
+<div><dt>Latest results</dt>
+<dd>{requests.passing} passing · {requests.failed} failed · {requests.stale} stale</dd></div>
+<div><dt>Passed after failure</dt><dd>{len(requests.recovered)}</dd></div>
+<div><dt>Other runs</dt>
+<dd>{len(requests.earlier)} earlier · {requests.nonstandard} nonstandard</dd></div>
+</dl><p>Each standard request groups one technique, preset, seed, tier and transport.
+A later pass after a verified failure counts once under passing. The run totals below
+retain every observation.</p></section>"""
+
+
+def _deadlines(
+    data: dict[str, Any], benchmark: dict[str, Any], warn_days: int, requests: _Requests | None
+) -> tuple[str, bool]:
     """Count every current observation once, even when it failed."""
     observations: dict[str, list[int]] = {"Plan only": [], "Ingest": []}
+    active = []
     for row in data["runs"]:
         if not row["stale"]:
             category = "Plan only" if row["tier"] == "plan" else "Ingest"
             observations[category].append(row["ended"])
+            if requests is None or row["run"] not in requests.earlier:
+                active.append(row["ended"])
     if "observed" in benchmark:
         observations["Synthetic comparison"] = [benchmark["observed"]]
+        active.append(benchmark["observed"])
     if "ended" in data["pilot"]:
         observations["Lab pair"] = [data["pilot"]["ended"]]
+        active.append(data["pilot"]["ended"])
 
     horizon = data["as_of"] + warn_days * DAY
     rows = []
-    due = False
+    due = any(expires_at(t, data["max_days"]) <= horizon for t in active)
     for label, times in observations.items():
         if times:
             deadlines = [expires_at(t, data["max_days"]) for t in times]
             n = sum(deadline <= horizon for deadline in deadlines)
-            due = due or bool(n)
             rows.append([label, str(len(times)), str(n), _utc(min(deadlines))])
     if not rows:
         return (
@@ -193,12 +254,13 @@ def _deadlines(data: dict[str, Any], benchmark: dict[str, Any], warn_days: int) 
         '<section class="deadlines"><h2>Evidence deadlines</h2>'
         + table
         + "<p>These are the first seconds outside the age limit. Counts include failed "
-        "checks. Regenerate this report before relying on it after a deadline.</p></section>",
+        "checks and earlier runs. Only unreplaced runs prompt a refresh. "
+        "Regenerate this report before relying on it after a deadline.</p></section>",
         due,
     )
 
 
-def _inventory(data: dict[str, Any]) -> str:
+def _inventory(data: dict[str, Any], requests: _Requests | None) -> str:
     catalog = load_catalog(TECHNIQUE_CATALOG)
     limits = {t.id: t.transferability for t in catalog.techniques}
     rows = []
@@ -213,11 +275,22 @@ def _inventory(data: dict[str, Any]) -> str:
             action = "Check separate receipt evidence"
         else:
             action = "Review the rule independently"
+        role = ""
+        if requests is not None:
+            if item["reason"]:
+                role = " · Nonstandard request"
+            elif item["run"] in requests.earlier:
+                role = " · Earlier run"
+                action = "Retain for history and review the latest request"
+            elif item["run"] in requests.recovered:
+                role = " · Latest after failure"
+            else:
+                role = " · Latest request"
         rows.append(
             [
                 technique + " · " + limits.get(technique, "unknown"),
-                f'{item["run"]} · {_utc(item["ended"])}',
-                f'{item["intensity"]} · {item["seed"]} · {item["tier"]}',
+                f'{item["run"]} · {_utc(item["ended"])}{role}',
+                f'{item["intensity"]} · {item["seed"]} · {item["tier"]} · {item["transport"]}',
                 "Stale" if stale else item["generated"],
                 (
                     "Not measured"
@@ -234,7 +307,7 @@ def _inventory(data: dict[str, Any]) -> str:
             [
                 "Entry · scope",
                 "Run · completion",
-                "Preset · seed · tier",
+                "Preset · seed · tier · transport",
                 "Plan",
                 "Receipt",
                 "First stale",
@@ -270,12 +343,18 @@ def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool, war
         if receipt
         else "No current loopback measurements"
     )
-    deadlines, due = _deadlines(data, benchmark, warn_days)
+    requests = _requests(data)
+    deadlines, due = _deadlines(data, benchmark, warn_days, requests)
     advice = []
     if lab["alerted"] == "fail":
         advice.append("Investigate the failed paired rule outcome with the lab owner.")
-    if failed:
-        advice.append("Investigate the current local failures before relying on these checks.")
+    if requests is not None and requests.failed:
+        advice.append("Investigate the latest failed local requests.")
+    if failed and (requests is None or failed > requests.failed):
+        if requests is None or requests.nonstandard:
+            advice.append("Investigate the failed runs in the local inventory.")
+        else:
+            advice.append("Investigate earlier failures and compare them with the latest runs.")
     if due:
         advice.append("Refresh due evidence before its deadline.")
     if stale or excluded:
@@ -296,7 +375,7 @@ def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool, war
     reason = escape(lab.get("reason", ""))
     note = f"<p>Review the pilot evidence ({reason}).</p>" if reason else ""
     unit = "day" if data["max_days"] == 1 else "days"
-    detail = _inventory(data) if analyst else ""
+    detail = _inventory(data, requests) if analyst else ""
     style = Path(__file__).with_suffix(".css").read_text(encoding="utf-8")
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
@@ -307,6 +386,7 @@ def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool, war
 <h1>{title}</h1><p>{_utc(data["as_of"])} · Maximum evidence age {data["max_days"]} {unit}</p>
 </header>
 <section><h2>Review priorities</h2><ul>{findings}</ul></section>
+{_summary(requests)}
 {deadlines}
 <section><h2>Local validation</h2>
 <dl><div><dt>Current runs</dt><dd>{local}</dd></div>
@@ -398,6 +478,7 @@ def main() -> int:
             args.max_days,
             args.pilot,
             args.current_scope,
+            details=True,
             also_from=args.also_from,
         )
         benchmark = _benchmark(args, now, limits)

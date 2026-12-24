@@ -479,6 +479,8 @@ to check whether one sequence meets both timing requirements.
 
 For a review meeting, [create a printable validation brief and analyst report](tools/validation_report.md).
 The reports separate current runs, stale evidence, synthetic rule results and paired lab observations.
+[Review the latest requests](tools/validation_report.md#identify-recoveries-and-outstanding-failures)
+to see which checks passed after a failure and which still need attention.
 Both pages give [evidence deadlines](tools/validation_report.md#plan-the-next-review).
 Use `--warn-days` to flag measurements due before your next review.
 With `--rules`, add `--rules-observed-at BASELINE CANDIDATE` to see
