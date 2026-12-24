@@ -155,6 +155,22 @@ jobs:
           assert report["verdict"] == "limits_exceeded"
           assert report["points"][-1]["checks"]["false_alerts"]["consecutive_failures"] == 2
           PYTHON
+      - name: Reject scheduled service noise even within the overall allowance
+        run: |
+          status=0
+          python -m tools.specificity out/cadence --seed 1337 \
+            --compare out/cadence/reference.json out/cadence/unchanged.json \
+            --max-false-alerts 6 --max-role-alerts scheduled_service 5 \
+            --max-role-alerts workstation 0 > out/role-limits.json || status=$?
+          test "$status" -eq 1
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("out/role-limits.json").read_bytes())
+          assert result["candidate_checks"]["false_alerts"]["passed"]
+          assert result["role_checks"]["workstation"]["passed"]
+          assert result["role_checks"]["scheduled_service"] == dict(maximum=5, observed=6, passed=False)
+          PYTHON
       - name: Check that stale synthetic rule history cannot pass as current
         run: |
           status=0
