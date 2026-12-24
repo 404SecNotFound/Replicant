@@ -6,6 +6,13 @@
 
 <!-- Commands, manual checks, and red-to-green positive controls. -->
 
+## Review
+
+<!--
+One read of the finished diff by someone, or a session, that did not write it.
+Say what it found and what was fixed or left. Prose-only or screenshot-only: say so.
+-->
+
 ## Documentation impact
 
 <!--

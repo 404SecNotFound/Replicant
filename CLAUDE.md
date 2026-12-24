@@ -533,6 +533,11 @@ decision records by adding a dated implementation note rather than silently
 rewriting their original context. If a surface is unaffected, say why in the PR's
 documentation-impact section.
 
+One recorded review before merge. Someone, or a session, that did not write the change reads
+the finished diff once, and the PR's Review section says what it found and what was done
+about it. One pass is enough: re-review only what a fix changed. A PR that changes only prose
+or screenshots does not need one.
+
 Two testing rules this project has paid for more than once:
 
 - **A new guard must be run against the unfixed code and observed to fail.** Not "it looks
