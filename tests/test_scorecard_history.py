@@ -328,3 +328,105 @@ def test_history_workflow_uses_advance_warnings():
     )
     [step] = [s for s in wf["jobs"]["regression"]["steps"] if "tools.scorecard" in s.get("run", "")]
     assert "--history-days 30" in step["run"] and "--warn-days 7" in step["run"]
+
+
+@pytest.mark.parametrize(("total", "count", "code"), [(9, 2, 0), (8, 2, 1), (9, 1, 1), (8, 1, 1)])
+def test_recurring_gap_limits_include_recoveries_without_double_counting(
+    tmp_path, monkeypatch, capsys, total, count, code
+):
+    start = 10 * DAY
+    now = start + 3 * DAY
+    rows = [
+        row(start - 1),
+        row(start + 100, "fail_no_events"),
+        row(start + 101, "fail_partial"),
+        row(start + 102, tier="plan", transport="none", received="not_run"),
+        row(start + 106),
+        row(start + DAY + 1),
+        row(now - 10, "fail_partial"),
+        row(now - 7),
+    ]
+    out = tmp_path / "no-rerun.yaml"
+    report = report_with(
+        rows,
+        now,
+        tmp_path,
+        monkeypatch,
+        capsys,
+        code=code,
+        extra=(
+            "--max-gap-seconds",
+            "6",
+            "--max-total-gap-seconds",
+            str(total),
+            "--max-gap-count",
+            str(count),
+            "--write-suite",
+            str(out),
+        ),
+    )
+    assert report["current_verdict"] == "current"
+    history = report["history"]
+    assert history["gap_check"]["passed"] and history["gap_check"]["observed"] == 6
+    for name, metric, maximum, observed in (
+        ("total_gap_check", "gap_seconds", total, 9),
+        ("gap_count_check", "gap_count", count, 2),
+    ):
+        assert history[name] == dict(
+            maximum=maximum,
+            observed=observed,
+            passed=maximum >= observed,
+            violations=(
+                []
+                if maximum >= observed
+                else [{"technique": "REP-011", "check": "receipt", metric: observed}]
+            ),
+        )
+    assert report["suite"]["status"] == "empty" and not out.exists()
+
+
+def test_recurring_limits_use_only_elapsed_time_in_each_selected_check(
+    tmp_path, monkeypatch, capsys
+):
+    now = 10 * DAY
+    args = ("--max-total-gap-seconds", "0", "--max-gap-count", "0")
+    rows = [row(now - 3 * DAY), row(now - DAY), row(now, "fail_no_events")]
+    report = report_with(rows, now, tmp_path, monkeypatch, capsys, code=1, extra=args)
+    assert report["current_verdict"] == "action_required"
+    for key in ("gap_count_check", "total_gap_check"):
+        assert report["history"][key]["observed"] == 0 and report["history"][key]["passed"]
+    assert "gap_check" not in report["history"]
+
+
+@pytest.mark.parametrize(
+    ("flag", "name", "value"),
+    [
+        ("--max-gap-count", "gap_count_check", 1),
+        ("--max-total-gap-seconds", "total_gap_check", DAY),
+    ],
+)
+def test_recurring_limit_per_check_includes_initial_missing_time(
+    tmp_path, monkeypatch, capsys, flag, name, value
+):
+    args = ("--history-days", "1", "--technique", "REP-018", flag, "0")
+    result = check(tmp_path, monkeypatch, capsys, *ARGS, *args)
+    decision = result["history"][name]
+    assert decision["observed"] == value and not decision["passed"]
+    assert [(v["technique"], v["check"]) for v in decision["violations"]] == [
+        (t, c) for t in ("REP-011", "REP-018") for c in ("plan", "receipt")
+    ]
+
+
+@pytest.mark.parametrize("flag", ["--max-total-gap-seconds", "--max-gap-count"])
+@pytest.mark.parametrize("problem", ["no_window", "negative", "repeated", "invalid_pack"])
+def test_recurring_limit_needs_unambiguous_history(tmp_path, monkeypatch, capsys, flag, problem):
+    args = [flag, "-1" if problem == "negative" else "0"]
+    if problem != "no_window":
+        args.extend(HISTORY)
+    if problem == "repeated":
+        args.extend([flag, "1"])
+    if problem == "invalid_pack":
+        (tmp_path / "RUN-20261220T000000Z-abcdef").mkdir()
+    data = check(tmp_path, monkeypatch, capsys, *ARGS, *args, code=2)
+    assert data["verdict"] == "inconclusive" and "history" not in data
+    assert "current_verdict" not in data
