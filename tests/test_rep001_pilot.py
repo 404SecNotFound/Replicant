@@ -23,6 +23,7 @@ from replicant.config.settings import Settings
 from replicant.core.models import RunRequest, load_catalog
 from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
+from replicant.transport.syslog import SendStats
 from tools.rep001_pilot import review
 
 NOW = 1_750_100_000
@@ -72,14 +73,16 @@ def make_pair(tmp_path: Path) -> Path:
             controls=c,
             planned_control_counts=counts,
             emitted_control_counts=counts,
-            marker_attestation="applied: ReplicantSynthetic (fixture)",
+            marker_attestation="applied: ReplicantSynthetic (forced by --mark-synthetic)",
             started_at=stamp(anchor),
             ended_at=stamp(anchor + 900),
             transport="udp",
-            target="fixture",
+            target="fixture.test:514/udp",
+            rate=2000,
+            updated_at=stamp(anchor + 900),
             syslog_format="rfc3164",
             syslog_timezone="utc",
-            send_stats=dict(errors=0, sends=count, oversize=0),
+            send_stats=SendStats(sends=count, bytes=count * 500).as_dict(),
         )
         (tmp_path / f"{c}.manifest.json").write_text(json.dumps(manifest))
         events = [
@@ -441,3 +444,92 @@ def test_later_empty_array_cannot_hide_a_benign_alert(pair):
     assert report["verdict"] == "inconclusive"
     assert report["file"] == "negative.json" and "private-benign" not in json.dumps(report)
     assert path.read_text() == raw
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "status",
+        "error",
+        "partial",
+        "speed",
+        "updated_at",
+        "rate",
+        "send_stats.bytes",
+        "send_stats.reconnects",
+        "send_stats.resent",
+    ],
+)
+def test_missing_final_fields_do_not_inherit_loader_defaults(pair, key):
+    path = pair / "negative.manifest.json"
+    data = json.loads(path.read_bytes())
+    section, sep, name = key.partition(".")
+    if sep:
+        del data[section][name]
+    else:
+        del data[key]
+    path.write_text(json.dumps(data))
+    result = review(pair, NOW)
+    assert result["verdict"] == "inconclusive"
+    row = result["negative"]
+    assert row["stage"] == "manifest" and row["matched"] is None
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "issue"),
+    [
+        ("bytes", -1, "send_stats"),
+        ("bytes", 15, "send_stats"),
+        ("reconnects", 1, "send_stats"),
+        ("resent", 1, "send_stats"),
+        ("resent", -1, "send_stats"),
+        ("rate", 0, "final_state"),
+        ("error", "", "final_state"),
+        ("updated_at", "private-value", "final_state"),
+        ("marker_attestation", "applied: ReplicantSyntheticFake", "marker_attestation"),
+        (
+            "marker_attestation",
+            "applied: ReplicantSynthetic (default for non-loopback send to private-value)",
+            "marker_attestation",
+        ),
+    ],
+)
+def test_contradictory_final_fields_stop_before_counting_alerts(pair, field, value, issue):
+    path = pair / "positive.manifest.json"
+    data = json.loads(path.read_bytes())
+    (data if field in data else data["send_stats"])[field] = value
+    path.write_text(json.dumps(data))
+    result = review(pair, NOW)
+    assert result["verdict"] == "inconclusive"
+    row = result["positive"]
+    assert row["stage"] == "manifest" and row["matched"] is None
+    assert row["issues"] == [issue] and "private-value" not in json.dumps(result)
+
+
+@pytest.mark.parametrize(
+    ("target", "transport", "verdict"),
+    [
+        ("2001:db8::1:514/udp", "udp", "pass"),
+        ("2001:db8::1:514/tcp", "tcp", "pass"),
+        ("2001:db8::1:6514/tls", "tls", "pass"),
+        ("2001:db8::1:6514/tcp", "tls", "inconclusive"),
+        ("2001:db8::1:0/udp", "udp", "inconclusive"),
+        ("2001:db8::1:99999/udp", "udp", "inconclusive"),
+        ("2001:db8::1:abc/udp", "udp", "inconclusive"),
+    ],
+)
+def test_final_target_matches_transport_and_default_marker(pair, target, transport, verdict):
+    for side in ("positive", "negative"):
+        path = pair / f"{side}.manifest.json"
+        data = json.loads(path.read_bytes())
+        data.update(
+            target=target,
+            transport=transport,
+            marker_attestation=(
+                "applied: ReplicantSynthetic " "(default for non-loopback send to 2001:db8::1)"
+            ),
+        )
+        path.write_text(json.dumps(data))
+    result = review(pair, NOW)
+    assert result["verdict"] == verdict
+    assert "2001:db8" not in json.dumps(result)

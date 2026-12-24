@@ -234,3 +234,16 @@ def test_exclude_conflicting_local_verdicts(pack, file, key):
     path.write_text(path.read_text().replace(token, f'{token}"fail_no_events", {token}', 1))
     data = snapshot(pack.parent, "fortigate", int(time.time()), 30)
     assert data["invalid"] == [pack.name] and not data["runs"]
+
+
+def test_incomplete_send_record_cannot_promote_coverage(tmp_path):
+    pilot = make_pair(tmp_path)
+    root = tmp_path / "empty"
+    root.mkdir()
+    (pilot / "baseline.json").write_text(json.dumps(snapshot(root, "fortigate", NOW - 4001, 1)))
+    path = pilot / "positive.manifest.json"
+    data = json.loads(path.read_bytes())
+    del data["send_stats"]["bytes"]
+    path.write_text(json.dumps(data))
+    row = snapshot(root, "fortigate", NOW, 1, pilot, independent_scope(pilot))["pilot"]
+    assert row["parsed"] == row["alerted"] == "inconclusive"

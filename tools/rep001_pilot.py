@@ -27,8 +27,8 @@ from typing import Annotated, Any, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from replicant.config.settings import Settings
-from replicant.core.models import RunManifest, RunRequest, load_catalog
-from replicant.core.orchestrator import Orchestrator
+from replicant.core.models import CollectorProfile, RunManifest, RunRequest, load_catalog
+from replicant.core.orchestrator import SYNTHETIC_MARKER_LABEL, Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.transport.syslog import HeaderTimezone, SyslogFormat
 from tools.evidence_json import load_evidence
@@ -43,6 +43,47 @@ class Manifest(RunManifest):
     controls: Control
     planned_control_counts: dict[str, int]
     emitted_control_counts: dict[str, int]
+
+
+def _manifest_issues(manifest: Manifest) -> list[str]:
+    """Check the terminal send record without relying on legacy loader defaults."""
+    issues = []
+    if not (
+        {"status", "partial", "error", "speed"} <= manifest.model_fields_set
+        and manifest.status == "done"
+        and not manifest.partial
+        and manifest.error is None
+        and manifest.updated_at == manifest.ended_at
+        and manifest.rate is not None
+        and manifest.rate > 0
+    ):
+        issues.append("final_state")
+
+    # CollectorProfile.endpoint() writes host:port/transport, including IPv6 hosts.
+    address, _, transport = manifest.target.rpartition("/")
+    host, _, port = address.rpartition(":")
+    try:
+        endpoint = CollectorProfile.model_validate(dict(host=host, port=port, transport=transport))
+    except ValidationError:
+        issues.append("collector_endpoint")
+    else:
+        if endpoint.endpoint() != manifest.target or transport != manifest.transport:
+            issues.append("collector_endpoint")
+    marker = f"applied: {SYNTHETIC_MARKER_LABEL}"
+    if manifest.marker_attestation not in (
+        f"{marker} (forced by --mark-synthetic)",
+        f"{marker} (default for non-loopback send to {host})",
+    ):
+        issues.append("marker_attestation")
+
+    stats = manifest.send_stats or {}
+    if not (
+        stats.get("sends") == manifest.planned_event_count == manifest.event_count
+        and stats.get("bytes", 0) >= manifest.event_count > 0
+        and all(stats.get(k) == 0 for k in ("errors", "oversize", "reconnects", "resent"))
+    ):
+        issues.append("send_stats")
+    return issues
 
 
 class Record(BaseModel):
@@ -134,7 +175,6 @@ def _review(
     control: Control, manifest: Manifest, export: Export, scope: Scope, now: int
 ) -> dict[str, Any]:
     run = manifest.run_id
-    stats = manifest.send_stats or {}
     count = manifest.event_count
     counts = {"positive": 0, "negative": 0, control: count}
     report: dict[str, Any] = {
@@ -146,6 +186,9 @@ def _review(
         "verdict": "inconclusive",
         "stage": "manifest",
     }
+    issues = _manifest_issues(manifest)
+    if issues:
+        return dict(report, issues=issues)
     if not (
         run.startswith("RUN-")
         and manifest.technique_id == "REP-001"
@@ -157,14 +200,7 @@ def _review(
         and manifest.pace == "plan"
         and manifest.speed == 1
         and manifest.transport in ("udp", "tcp", "tls")
-        and manifest.target.strip() not in ("", "dry-run")
-        and manifest.status == "done"
-        and not manifest.partial
-        and not manifest.error
-        and manifest.marker_attestation.startswith("applied: ReplicantSynthetic")
         and manifest.planned_control_counts == manifest.emitted_control_counts == counts
-        and stats.get("errors") == stats.get("oversize") == 0
-        and stats.get("sends") == manifest.planned_event_count == count
         and manifest.ended_at
         and 0 < manifest.anchor_epoch <= now
         and abs(_epoch(manifest.started_at) - manifest.anchor_epoch) <= 5
