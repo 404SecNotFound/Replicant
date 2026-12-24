@@ -114,6 +114,37 @@ the eighth event, the minimum sample in this spec. Unrelated or out-of-window
 alerts require review. SHA-256 digests identify inputs but cannot authenticate
 them. Keep the report private along with the source files.
 
+## Set pilot acceptance limits
+
+Agree on limits with the lab owner before the review. From the checkout,
+supply any combination once per option. For example, to require evidence
+at most seven days old, a first alert within 60 seconds and no repeats,
+run the following command.
+
+```bash
+python -m tools.rep001_pilot /private/pilot --max-days 7 --max-delay-seconds 60 --max-positive-repeats 0
+```
+
+| Option | Inclusive maximum |
+| --- | --- |
+| `--max-days` | Positive whole days of 86,400 seconds since the earlier run end. A later query cannot renew it. `checks.age.expires_at` is the first stale second. |
+| `--max-delay-seconds` | Seconds from the eighth positive event to the earliest matching alert. Zero requires an alert in the same second. |
+| `--max-positive-repeats` | Additional distinct positive alerts after the first. Zero allows one alert in total. |
+
+With limits, `measured_verdict` preserves the paired result and `verdict`
+drives the exit code. Review `checks` for each requested limit. Missing
+measurements stay null. A missed positive, benign alert or earlier measured
+failure still fails (exit 1). An inconclusive pair stays inconclusive.
+A stale pass requires fresh runs (exit 2), even when the old delay or
+repeat count exceeded a limit. A current pass exceeding either limit
+fails (exit 1). Passing every requested check exits 0.
+
+Use whole nonnegative values for delay and repeats. Invalid ranges and
+repeated options stop the review before it reads private inputs. Omitting
+all limits preserves the original output. These limits apply only to this
+invocation. Coverage and scorecard checks still require their own current
+scope and baseline. Keep the review and source records private.
+
 ## Diagnose a failed or incomplete pair
 
 Read the positive and negative reports separately. Check `stage` first.

@@ -232,6 +232,12 @@ Claims that have not been validated against a live vendor build or a real host a
   can check a single export or candidate against explicit maxima.
   Unchanged but unacceptable results now fail when limits are set.
 
+### Apply optional limits to paired REP-001 exports
+
+- Check evidence age from the earlier run end, first alert delay and
+  repeat alerts. Preserve the measured verdict and show each requested
+  check. A later query cannot renew stale evidence.
+
 ### Check REP-001 alert delays and repeats per entity
 
 - The [offline comparison](tools/specificity.md#check-first-alert-delay-and-repeat-alerts)
