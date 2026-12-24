@@ -6,6 +6,12 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Check REP-001 alert priority against earlier traffic
+
+- [Compare two analyst queues](tools/specificity.md#prioritize-alerts-with-earlier-observations)
+  in a synthetic trial. CI checks that the primary queue retains all
+  positives and every original alert remains available for review.
+
 ### Review local evidence across vendor profiles
 
 - Use [`--vendor all`](tools/scorecard.md#compare-all-vendor-profiles) on

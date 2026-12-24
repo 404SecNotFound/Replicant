@@ -138,6 +138,8 @@ jobs:
           test -s out/renewal.yaml
       - name: Verify synthetic REP-001 regression and missing telemetry outcomes
         run: python -m tools.specificity out/cadence --seed 1337 --exercise
+      - name: Retain every REP-001 alert across both synthetic review queues
+        run: python -m tools.cadence_trial out/cadence-trial --seed 1337
       - name: Reject a flat series above the synthetic false alert limit
         run: |
           status=0
