@@ -51,6 +51,23 @@ review procedure. No live rule result is recorded here.
    Keep the recorded `scope.json` intact. A link to it is rejected and
    a copy alone cannot establish current approval.
 
+## Check final manifests
+
+Keep the original final record for each control. If the review stops at
+`manifest`, check the preset, run ID, timing, control counts and any
+reported issues.
+
+| Issue | What the final record must show |
+| --- | --- |
+| `final_state` | Explicit `status` of `done`, `partial` false, `error` null, recorded `speed` of 1 and a positive rate. The last `updated_at` must equal `ended_at`. |
+| `collector_endpoint` | The recorded host and port have a transport suffix matching the run. |
+| `marker_attestation` | Replicant recorded the forced synthetic marker or its default for that collector host. |
+| `send_stats` | Sends equal planned and rendered counts, with at least one byte per record in total. Errors, oversize records, reconnects and resends must all be present and zero. |
+
+If an older record lacks these details, preserve it and repeat the pair.
+Never fill gaps by copying values from another run. The sender counters
+describe local delivery attempts. Check receipt independently.
+
 ## Check the JSON inputs
 
 Use one value per key in every JSON object, including nested events, alerts,

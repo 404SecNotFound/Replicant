@@ -148,7 +148,9 @@ python -m tools.coverage_snapshot manifests/evidence --vendor fortigate \
   --pilot /private/pilot --current-scope /private/current.json > /private/coverage.json
 ```
 
-The helper rechecks both exports. A positive observation overlapping
+The helper rechecks both exports. An incomplete
+[final send record](../docs/detection-specs/pilot-review.md#check-final-manifests)
+cannot establish parsing or rule coverage. A positive observation overlapping
 the benign start or event anchor leaves the pair inconclusive. So do
 missing, unknown or mismatched syslog formats or header time zones.
 The baseline must be a FortiGate

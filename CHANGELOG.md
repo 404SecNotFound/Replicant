@@ -142,6 +142,12 @@ Claims that have not been validated against a live vendor build or a real host a
   case. JSON reports per-field counts and JUnit identifies missing values.
   Matched loopback evidence links now include the logical family.
 
+### Check final REP-001 send records
+
+- Require explicit completion fields, a consistent collector and marker,
+  and complete send counters before scoring a private pilot. Missing
+  evidence now leaves the affected control inconclusive.
+
 ### Correct session identifier mappings and receipt checks
 
 - PAN-OS now maps logical `externalId` to `cn1` for IPS. VPN tunnel IDs

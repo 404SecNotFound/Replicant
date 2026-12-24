@@ -268,6 +268,8 @@ the original file and repeat the export before drawing a conclusion.
 Confirm the marker survives parsing before starting. Check the manifest's
 `marker_attestation` on each run. A standing `no_marker` override takes precedence
 over `--mark-synthetic`. Exclude any unmarked run from this review.
+[Check the final records](../docs/detection-specs/pilot-review.md#check-final-manifests)
+for complete send counters and matching completion timestamps before scoring.
 
 ### 4.1 The attack fires the rule  (SIEM-08)
 
