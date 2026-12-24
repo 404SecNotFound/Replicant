@@ -36,6 +36,7 @@ from replicant.validation.sources.file import parse_cef_line
 from tools.evidence_json import load_evidence
 from tools.review_inputs import Once
 
+PLAN_GROUPS = 6
 START = DEFAULT_ANCHOR_EPOCH + 900
 END = START + 1800
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
@@ -98,7 +99,7 @@ def _fixture(seed: int) -> tuple[bytes, dict[str, Any], list[Event]]:
     destinations = rng.sample(orch.entities.adversary_external, 30)
     events: list[EventRecord] = []
     cases = []
-    for group in range(6):
+    for group in range(PLAN_GROUPS):
         plan = orch.build_plan(
             RunRequest(
                 technique_id="REP-001",

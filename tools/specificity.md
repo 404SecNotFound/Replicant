@@ -304,6 +304,51 @@ allows both. These are fixture timings only.
 - Both modes require complete parsed rows. A count-only export cannot
   establish timing or repeats for this check.
 
+## Compare revisions across separate samples
+
+A tuning change can help on one fixture and hurt on another. Compare
+the same baseline and candidate on at least two disjoint sets of plans.
+From the checkout, generate two independent exercises. Use the seven-event
+rule as the baseline and the eight-event reference as the candidate.
+
+```bash
+python -m tools.specificity out/first --seed 1337 --exercise
+python -m tools.specificity out/second --seed 1343 --exercise
+python -m tools.rule_panel \
+  --pair 1337 out/first/noisy.json out/first/reference.json \
+  --pair 1343 out/second/noisy.json out/second/reference.json \
+  --min-fewer-false-alerts 6 --max-false-alerts 6
+```
+
+Each fixture uses six consecutive plan seeds. The first spans 1337 to
+1342 and the second spans 1343 to 1348. Overlapping ranges would count
+some of the same behavior twice. Separate plans still share the same
+generator and assumptions. This exercise gives no live detection credit.
+
+The example removes six seven-event boundary alerts on **each** sample.
+All 24 positives still alert. Each sample retains six scheduled-service
+alerts. Review the per-sample results before interpreting the totals.
+
+- Exit 0 requires every sample to pass. A candidate must catch every
+  positive. A later first alert, extra positive repeat or increased
+  benign count on any tuple fails even when the overall count improves.
+- Exit 1 identifies a measured failure. `--min-fewer-false-alerts`
+  defaults to zero and `--max-false-alerts` is optional. Each applies
+  separately to each pair. Both accept nonnegative integers once.
+  Inspect `failed`, `delayed_positives`, `increased_repeats`,
+  `noisier_entities` and the counts by role. Use the [pair comparison](#compare-rule-revisions)
+  to inspect individual entities.
+- Exit 2 withholds totals for overlapping seeds, missing or incomplete
+  exports, input drift or mismatched revisions. Each export must contain
+  the parsed rows for that seed. Use the same rule, ordered revision
+  pair, parser revision and query bounds throughout. Correct the inputs
+  and rerun the full set.
+
+The report includes seeds and export digests. It omits file paths, entity
+addresses and revision names. Keep the original files for reproduction.
+Choose samples and limits before evaluating a change. Reserve fresh
+samples for a final check if you used earlier runs for tuning.
+
 ## Track changes across revisions
 
 Use `tools.quality_trends` with two or more complete [rule exports](#compare-rule-revisions).

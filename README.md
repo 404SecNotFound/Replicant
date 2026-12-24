@@ -545,6 +545,10 @@ python -m tools.regression --suite tools/regression.yaml --out out/smoke
 with `--case cadence --case login-path` and a new output directory.
 The runner keeps the original field and event expectations.
 
+[Check a rule change across separate samples](tools/specificity.md#compare-revisions-across-separate-samples)
+to require fewer false alerts on every fixture while retaining positives,
+first-alert timing and repeat counts.
+
 [Track synthetic rule quality over time](tools/specificity.md#track-changes-across-revisions)
 to compare each revision with its predecessor and the first observation.
 [Set an age limit](tools/specificity.md#check-the-age-of-the-latest-observation)

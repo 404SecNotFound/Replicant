@@ -214,6 +214,12 @@ Claims that have not been validated against a live vendor build or a real host a
   ordered span across profiles and checks the reversed control. Offline
   CI exercises the high preset, including its outbound final stage.
 
+### Verify rule improvements on separate REP-001 samples
+
+- [Compare two revisions across fixtures](tools/specificity.md#compare-revisions-across-separate-samples)
+  with disjoint plan seeds. Check misses, timing, repeats and false
+  alert reductions on each sample before reporting combined counts.
+
 ### Review rule fields across multiple seeds
 
 - [Rule reports](tools/rule_report.md#check-several-seeds-together)
