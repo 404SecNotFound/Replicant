@@ -171,6 +171,34 @@ of each configured limit. Choose limits for your own fixture review.
 - Absolute counts can be assessed when neither revision detects a positive.
   Only relative delay and repeat checks require shared positive detections.
 
+### Limit alerts by benign role
+
+An overall count can hide a new source of noise. Use `--max-role-alerts`
+once for each role that has its own limit. For example, after running the
+[exercise](#try-the-comparison-without-lab-data), allow six alerts on
+scheduled services and none on workstations or seven-event boundary cases.
+
+```bash
+python -m tools.specificity out/exercise --seed 1337 \
+  --compare out/exercise/reference.json out/exercise/unchanged.json \
+  --max-missed-positives 0 --max-false-alerts 6 \
+  --max-role-alerts scheduled_service 6 --max-role-alerts workstation 0 \
+  --max-role-alerts below_minimum 0
+```
+
+At seed 1337 this passes. Reducing the scheduled service ceiling to five
+fails even though the overall count is within its limit. The same option
+works with `--score` on one export. Each matching alert in the evaluation
+window counts, including repeats. Warm-up alerts are excluded.
+
+Read `role_checks` for the inclusive maximum, measured count and pass
+decision for each requested role. The three names above come from the
+synthetic answer key and are available only during scoring. Use nonnegative
+integers. Duplicate, positive or unknown roles and incomplete parsed rows
+leave the result inconclusive (exit 2). A breach exits 1. Existing
+per-tuple and overall checks still apply. Omitting this option preserves
+the original output.
+
 ### Check first-alert delay and repeat alerts
 
 For each positive tuple detected by both revisions, the tool compares the

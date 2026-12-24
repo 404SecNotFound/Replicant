@@ -255,6 +255,12 @@ Claims that have not been validated against a live vendor build or a real host a
   results, missed positives, increased benign alerts and missing telemetry.
   The offline regression workflow retains the synthetic exports and reports.
 
+### Check synthetic false alerts by benign role
+
+- Use [`--max-role-alerts`](tools/specificity.md#limit-alerts-by-benign-role)
+  with REP-001 scoring or comparison to set separate ceilings for
+  scheduled services, workstations and seven-event boundary cases.
+
 ### Enforce absolute limits on synthetic misses and false alerts
 
 - [REP-001 scoring](tools/specificity.md#set-absolute-limits-on-misses-and-false-alerts)

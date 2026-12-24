@@ -623,6 +623,35 @@ def _exercise(
     return summary
 
 
+def _role_limits(options: list[list[str]], truth: dict[str, Any]) -> dict[str, int]:
+    benign = {case["role"] for case in truth["cases"] if not case["positive"]}
+    limits = {}
+    for role, raw in options:
+        if role not in benign or role in limits:
+            raise ValueError("specify each known benign role at most once")
+        if not raw.isascii() or not raw.isdecimal():
+            raise ValueError("role limits must be nonnegative integers")
+        limits[role] = int(raw)
+    return limits
+
+
+def _check_roles(report: dict[str, Any], limits: dict[str, int], *, comparison: bool) -> None:
+    """Use only verified observations. An incomplete export has no measured zeroes."""
+    if not limits:
+        return
+    metrics = report.get("candidate") if comparison else report
+    if metrics is None:
+        return
+    counts = metrics["false_alerts_by_role"]
+    checks = {
+        role: dict(maximum=maximum, observed=counts[role], passed=counts[role] <= maximum)
+        for role, maximum in limits.items()
+    }
+    report["role_checks"] = checks
+    if any(not check["passed"] for check in checks.values()):
+        report["verdict"] = "regression" if comparison else "fail"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -670,6 +699,14 @@ def main() -> int:
         help="maximum benign alerts including repeats in the scored export or candidate",
     )
     parser.add_argument(
+        "--max-role-alerts",
+        nargs=2,
+        metavar=("ROLE", "COUNT"),
+        action="append",
+        default=[],
+        help="Maximum alerts for a benign fixture role. Repeat for distinct roles.",
+    )
+    parser.add_argument(
         "--max-delay-seconds",
         type=int,
         action=Once,
@@ -685,7 +722,7 @@ def main() -> int:
     )
     args = parser.parse_args()
     root = args.directory
-    absolute = any(
+    absolute = bool(args.max_role_alerts) or any(
         value is not None
         for value in (
             args.max_missed_positives,
@@ -712,6 +749,7 @@ def main() -> int:
         if absolute and not (args.compare or args.score):
             raise ValueError("candidate limits require --score or --compare")
         data, truth, expected = _fixture(args.seed)
+        roles = _role_limits(args.max_role_alerts, truth)
         if args.score or args.compare:
             if (root / "telemetry.cef").read_bytes() != data or load_evidence(
                 (root / "truth.json").read_bytes()
@@ -720,6 +758,7 @@ def main() -> int:
             if args.compare:
                 baseline, candidate = args.compare
                 result = _comparison(truth, expected, baseline, candidate, **limits)
+                _check_roles(result, roles, comparison=True)
                 print(json.dumps(result, indent=2))
                 return {"no_regression": 0, "regression": 1, "inconclusive": 2}[result["verdict"]]
             export, digest = _read_export(args.score, "score")
@@ -743,6 +782,7 @@ def main() -> int:
                         metrics.update(
                             verdict="inconclusive", reason="no positive alerts to measure"
                         )
+                _check_roles(metrics, roles, comparison=False)
                 print(json.dumps(metrics, indent=2))
                 return {"pass": 0, "fail": 1, "inconclusive": 2}[metrics["verdict"]]
         else:
