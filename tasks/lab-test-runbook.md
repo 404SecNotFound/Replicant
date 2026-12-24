@@ -286,6 +286,10 @@ to complete and isolate rule state before testing the benign case.
 Keep the syslog format and header time zone unchanged. The benign start
 and event anchor must both fall after the last positive observation
 second. If the windows overlap, preserve the records and repeat the pair.
+Run `python -m tools.rep001_windows /private/pilot positive` after the
+positive run to [plan the query](../docs/detection-specs/pilot-review.md#plan-an-observation-window).
+Repeat with `negative` after the benign run. Record actual observation
+times even when the search extends past the calculated minimum.
 
 Use the original cadence. Compression rounds timestamps to whole seconds and
 can change gap variation enough to invalidate this pilot.

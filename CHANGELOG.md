@@ -125,6 +125,12 @@ Claims that have not been validated against a live vendor build or a real host a
   with `family@action/field`. Reports list action counts for each family.
   A required action with no matching rows leaves the result inconclusive.
 
+### Plan private REP-001 query windows
+
+- Calculate the latest query start, minimum observation end and remaining
+  wait from one completed run and its scope. The local helper shares the
+  pilot reviewer's timeline and gives no detection credit.
+
 ### Check one session timeout across independent samples
 
 - [Idle review](tools/mapping_gaps.md#check-a-common-timeout-across-samples)

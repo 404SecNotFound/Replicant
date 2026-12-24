@@ -856,6 +856,8 @@ alert limits on relevant pull requests. Weekly and manual runs also
 
 The next milestone is a paired [REP-001 lab test](tasks/lab-test-runbook.md) against an owner-approved LogRhythm rule. Record the source type, parser and rule revisions, event-time mapping, received counts, positive alert, alert latency and a completed benign observation window. Missing evidence stays inconclusive.
 
+[Calculate query bounds](docs/detection-specs/pilot-review.md#plan-an-observation-window) after each run. The calculation needs only the approved scope and that run's manifest.
+
 Use the [current workflows](#workflows-for-detection-engineers) for checkout tools.
 The [September roadmap](docs/roadmap-2026-09.md), [earlier proposal review](docs/10x-roadmap-triage.md)
 and [execution plan](tasks/detection-validation-roadmap.md) preserve historical
