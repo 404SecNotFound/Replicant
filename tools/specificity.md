@@ -8,6 +8,49 @@ python -m tools.specificity out/cadence --seed 1337
 python -m tools.specificity out/cadence --seed 1337 --score out/cadence/reference.json
 ```
 
+## Prioritize alerts with earlier observations
+
+Run the local trial in a new directory. It generates the same synthetic
+FortiGate input as the benchmark and keeps the original numeric alerts.
+
+```bash
+python -m tools.cadence_trial out/cadence-trial --seed 1337
+```
+
+Open `summary.json` first. At seed 1337 the reference raises 18 alerts.
+The primary queue retains all 12 positives. The other six alerts move to
+a separate review queue. **Review both queues.** An ongoing positive can
+have exactly the same history as a scheduled service. The fixture assigns
+that history only to benign traffic. Its result cannot establish that the
+six alerts are safe to suppress.
+
+| File | Analyst use |
+| --- | --- |
+| `reference.json` | Inspect all alerts and parsed events before prioritization. |
+| `primary.json` | Evaluate just the proposed primary queue using the benchmark comparator. |
+| `review.json` | Inspect the other original alerts, earlier and current sample sizes, mean intervals, bytes and gap between windows. |
+| `comparison.json` | Inspect each change and any missed positive. The candidate represents the primary queue alone. |
+
+The trial assigns alerts before consulting `truth.json`. For the same
+source, destination, port and protocol it requires eight or more events
+in **each** interval, a 15-minute warm-up and a 30-minute evaluation.
+Both must meet the reference variation limits. The current mean gap,
+gap across the boundary and current mean outbound bytes must each be
+within 25% of the corresponding earlier mean. That tolerance is an
+illustrative trial setting. Missing history, a break in continuity or
+changed traffic keeps an alert in the primary queue. Only events up to
+the alert time count.
+
+`prior_activity_risk` counts distinct tuples in the review queue, the
+number that would be deprioritized if all were ongoing positives.
+Verify their ownership and purpose independently. The trial never updates
+a live rule or an allowlist.
+
+Exit 0 requires the expected split, zero primary misses or false alerts
+and exact preservation of all alerts. Exit 1 signals a failed trial.
+Exit 2 indicates an input or output error. The original benchmark and
+its six-alert reference limit stay in place.
+
 ## Try the comparison without lab data
 
 Run the exercise in a fresh directory. The helper generates one CEF file
