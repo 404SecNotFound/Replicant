@@ -522,6 +522,10 @@ Live detection stays unmeasured.
 to catch synthetic alerts that stay late across revisions. Use
 `--max-missed-positives 0` alongside these limits to require every positive.
 
+For a private REP-001 pair, [set pilot acceptance limits](docs/detection-specs/pilot-review.md#set-pilot-acceptance-limits)
+on evidence age, first alert delay and repeat alerts. The review retains
+the measured result alongside the decision under those limits.
+
 For a first comparison without lab exports, run the synthetic exercise.
 Open `out/cadence/EXERCISE.md` to see which positives were missed, where
 benign alerts increased and why a missing row is inconclusive. The second

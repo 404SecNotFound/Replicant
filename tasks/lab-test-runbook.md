@@ -368,3 +368,7 @@ the pair. For a missing result, inspect the [observation, receipt and mapping
 diagnostics](../docs/detection-specs/pilot-review.md#diagnose-a-failed-or-incomplete-pair)
 before interpreting silence. A pass applies to the observed lab configuration
 and revisions only.
+
+Record any agreed [pilot acceptance limits](../docs/detection-specs/pilot-review.md#set-pilot-acceptance-limits)
+for evidence age, first alert delay and repeat alerts. Retain the measured
+verdict and the result under those limits together.

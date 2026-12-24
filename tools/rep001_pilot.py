@@ -32,6 +32,7 @@ from replicant.core.orchestrator import SYNTHETIC_MARKER_LABEL, Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.transport.syslog import HeaderTimezone, SyslogFormat
 from tools.evidence_json import load_evidence
+from tools.review_inputs import Once, export_age
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
 Control = Literal["positive", "negative"]
@@ -399,10 +400,73 @@ def review(directory: Path, now: int) -> dict[str, Any]:
     return result
 
 
+def _limited_review(args: argparse.Namespace, now: int) -> dict[str, Any]:
+    days = args.max_days
+    limits = {
+        "delay_seconds": args.max_delay_seconds,
+        "positive_repeats": args.max_positive_repeats,
+    }
+    if (
+        getattr(args, "repeated", False)
+        or (days is not None and days < 1)
+        or any(value is not None and value < 0 for value in limits.values())
+    ):
+        return dict(verdict="inconclusive", stage="limits")
+
+    result = review(args.directory, now)
+    if days is None and all(value is None for value in limits.values()):
+        return result
+
+    # A single good control or a reused alert cannot establish a paired measurement.
+    measured = result["verdict"]
+    positive, negative = result.get("positive", {}), result.get("negative", {})
+    complete = (
+        measured != "inconclusive" and positive.get("stage") == negative.get("stage") == "rule"
+    )
+    ended = min(positive["ended"], negative["ended"]) if complete else None
+    matched = positive["matched"] if complete else None
+    observations = {
+        "delay_seconds": positive.get("seconds_from_eighth_event") if matched else None,
+        "positive_repeats": matched - 1 if matched else None,
+    }
+
+    checks: dict[str, Any] = {}
+    verdict = measured
+    if days is not None:
+        age = export_age(ended, now, days)
+        checks["age"] = dict(age, max_days=days)
+        if age["status"] != "current" and measured == "pass":
+            verdict = "inconclusive"
+    for name, maximum in limits.items():
+        if maximum is None:
+            continue
+        observed = observations[name]
+        passed = observed <= maximum if observed is not None else None
+        checks[name] = dict(maximum=maximum, observed=observed, passed=passed)
+        if verdict == "pass" and passed is not True:
+            verdict = "fail" if passed is False else "inconclusive"
+    return dict(result, measured_verdict=measured, verdict=verdict, checks=checks, as_of=now)
+
+
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
-    result = review(parser.parse_args().directory, int(time.time()))
+    parser.add_argument(
+        "--max-days", type=int, action=Once, help="Maximum age in days from the earlier run end"
+    )
+    parser.add_argument(
+        "--max-delay-seconds",
+        type=int,
+        action=Once,
+        help="Maximum seconds from the eighth positive event to the first matching alert",
+    )
+    parser.add_argument(
+        "--max-positive-repeats",
+        type=int,
+        action=Once,
+        help="Maximum additional matching positive alerts",
+    )
+    result = _limited_review(parser.parse_args(), int(time.time()))
     print(json.dumps(result, indent=2, sort_keys=True))
     return {"pass": 0, "fail": 1, "inconclusive": 2}[result["verdict"]]
 
