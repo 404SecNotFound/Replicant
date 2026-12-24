@@ -22,7 +22,7 @@ import time
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any, Literal, get_args
+from typing import Annotated, Any, Literal, NamedTuple, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
@@ -130,9 +130,17 @@ def _mapping_diff(expected: list[Event], observed: list[Event]) -> dict[str, Any
     )
 
 
-def _review(
-    control: Control, manifest: Manifest, export: Export, scope: Scope, now: int
-) -> dict[str, Any]:
+class PreparedRun(NamedTuple):
+    report: dict[str, Any]
+    expected: list[Event]
+    ended: int
+    deadline: int
+
+
+def prepare_run(
+    control: Control, manifest: Manifest, scope: Scope, now: int
+) -> PreparedRun | dict[str, Any]:
+    """Rebuild the expected timeline or return the failed manifest/plan check."""
     run = manifest.run_id
     stats = manifest.send_stats or {}
     count = manifest.event_count
@@ -140,8 +148,6 @@ def _review(
     report: dict[str, Any] = {
         "run_id": run,
         "rendered": count,
-        "received": export.raw_count,
-        "parsed": len(export.events),
         "matched": None,
         "verdict": "inconclusive",
         "stage": "manifest",
@@ -199,9 +205,22 @@ def _review(
         )
         for e in plan.events
     ]
-    first, last = expected[0].eventtime, expected[-1].eventtime
     ended = _epoch(manifest.ended_at)
-    deadline = max(last, ended) + scope.settle_seconds
+    deadline = max(expected[-1].eventtime, ended) + scope.settle_seconds
+    return PreparedRun(report, expected, ended, deadline)
+
+
+def _review(
+    control: Control, manifest: Manifest, export: Export, scope: Scope, now: int
+) -> dict[str, Any]:
+    prepared = prepare_run(control, manifest, scope, now)
+    received = dict(received=export.raw_count, parsed=len(export.events))
+    if isinstance(prepared, dict):
+        return dict(prepared, **received)
+    report, expected, ended, deadline = prepared
+    report.update(received)
+    run, count = manifest.run_id, manifest.event_count
+    first, last = expected[0].eventtime, expected[-1].eventtime
     report.update(
         stage="observation",
         started=_epoch(manifest.started_at),

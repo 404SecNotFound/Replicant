@@ -60,6 +60,36 @@ originals and repeat the export if fields conflict. A pilot review with
 duplicate keys reports `DuplicateKey`, the file name and an inconclusive
 verdict. The worksheet also stops without scoring ambiguous inputs.
 
+## Plan an observation window
+
+After each run, check the minimum search interval from the checkout.
+The first command needs only `scope.json` and `positive.manifest.json`.
+Run the second after completing and isolating the positive search and
+finishing the benign run.
+
+```bash
+python -m tools.rep001_windows /private/pilot positive
+python -m tools.rep001_windows /private/pilot negative
+```
+
+All times are inclusive Unix seconds. Start the search at or before
+`latest_query_start` and cover at least `earliest_observed_through`.
+That bound includes the approved allowance after the later of the last
+planned event and run end. An end before the last event requires review.
+Use the actual query bounds in the export.
+
+- Exit 1 (`waiting`) shows `seconds_remaining`. Wait and check again.
+- Exit 0 (`elapsed`) means the allowance has elapsed. Verify ingestion,
+  search completeness and rule state independently.
+- Exit 2 (`inconclusive`) gives a check stage. Inspect the original files,
+  scope and clocks before relying on a window.
+
+The positive run's `earliest_negative_start` assumes the query ends at
+the minimum bound. If it finishes later, both the benign start and its
+event anchor must be strictly after the **actual** positive
+`observed_through` second. This local calculation reads neither export,
+contacts no collector and always reports `detection` as `not_run`.
+
 ## Normalize the independent exports
 
 Create `positive.json` and `negative.json` from the SIEM. Times are integer
