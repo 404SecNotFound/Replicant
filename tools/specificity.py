@@ -89,7 +89,7 @@ def dataset(seed: int) -> tuple[bytes, dict[str, Any]]:
     return telemetry, truth
 
 
-def _fixture(seed: int) -> tuple[bytes, dict[str, Any], list[Event]]:
+def _fixture(seed: int, *, ongoing: bool = False) -> tuple[bytes, dict[str, Any], list[Event]]:
     """Assign synthetic entities without revealing the answer in a CEF custom field."""
     if not 0 <= seed <= 2**32 - 1:
         raise ValueError("seed must be an unsigned 32-bit integer")
@@ -113,15 +113,17 @@ def _fixture(seed: int) -> tuple[bytes, dict[str, Any], list[Event]]:
         regular = [e for e in plan.events if e.control == "positive"]
         irregular = [e for e in plan.events if e.control == "negative"]
         callbacks = [e for e in regular if START <= e.eventtime < END]
+        continuous = [e for e in regular if e.eventtime < END]
+        # Only the optional queue challenge gives positive cases matching history.
         for role, stream, positive in (
-            ("callback", callbacks, True),
+            ("ongoing", continuous, True) if ongoing else ("callback", callbacks, True),
             ("minimum", callbacks[:8], True),
             ("below_minimum", callbacks[:7], False),
             # The final irregular callback is normalized to the exclusive
             # endpoint. Float summation can put it at END - 1 after truncation.
             # Exclude just that callback by position on every Python version.
             ("workstation", [e for e in irregular[:-1] if e.eventtime < END], False),
-            ("scheduled_service", [e for e in regular if e.eventtime < END], False),
+            ("scheduled_service", continuous, False),
         ):
             src, dst = hosts.pop(), destinations.pop()
             cases.append(
@@ -131,7 +133,8 @@ def _fixture(seed: int) -> tuple[bytes, dict[str, Any], list[Event]]:
                     dpt=stream[0].dpt,
                     role=role,
                     positive=positive,
-                    eligible=stream[7].eventtime if positive else None,
+                    # Warm-up never counts toward the evaluation minimum.
+                    eligible=callbacks[7].eventtime if positive else None,
                 )
             )
             events.extend(e.model_copy(update={"src": src, "dst": dst}) for e in stream)

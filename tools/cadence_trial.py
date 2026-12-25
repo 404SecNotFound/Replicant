@@ -90,8 +90,8 @@ def partition(
     return primary, review
 
 
-def trial(root: Path, seed: int) -> dict[str, Any]:
-    telemetry, truth, expected = sp._fixture(seed)
+def trial(root: Path, seed: int, *, ongoing: bool = False) -> dict[str, Any]:
+    telemetry, truth, expected = sp._fixture(seed, ongoing=ongoing)
     reference = sp.reference(telemetry)
     if not reference.complete or reference.events is None:
         raise ValueError("incomplete reference")
@@ -113,7 +113,8 @@ def trial(root: Path, seed: int) -> dict[str, Any]:
     )
     original = Counter(a.model_dump_json() for a in reference.alerts)
     retained = Counter(a.model_dump_json() for a in primary)
-    retained.update(sp.Alert.model_validate(r["alert"]).model_dump_json() for r in review)
+    secondary = [sp.Alert.model_validate(r["alert"]) for r in review]
+    retained.update(a.model_dump_json() for a in secondary)
     complete = original == retained
     passed = (
         complete
@@ -133,10 +134,24 @@ def trial(root: Path, seed: int) -> dict[str, Any]:
         all_alerts_retained=complete,
         primary_false_alerts=comparison["candidate"]["false_alerts"],
         primary_misses=len(comparison["candidate"]["missed_positive_cases"]),
-        prior_activity_risk=len({sp.Alert.model_validate(r["alert"]).key for r in review}),
+        prior_activity_risk=len({alert.key for alert in secondary}),
         warning="An ongoing positive with the same history would also require review.",
         verdict="pass" if passed else "fail",
     )
+    if ongoing:
+        # Measure the actual queues, including the possibility of a lost alert.
+        combined = reference.model_copy(update=dict(alerts=primary + secondary))
+        combined_metrics = sp.score(truth, combined, expected)
+        review_keys = {a.key for a in secondary}
+        summary.update(
+            scenario="ongoing",
+            review_positive_cases=sum(
+                c["positive"] and (c["src"], c["dst"], c["dpt"]) in review_keys
+                for c in truth["cases"]
+            ),
+            both_queues_misses=len(combined_metrics["missed_positive_cases"]),
+            warning="The verdict checks the primary queue alone. Review both queues.",
+        )
     root.mkdir(parents=True, exist_ok=False)
     (root / "telemetry.cef").write_bytes(telemetry)
     for name, payload in (
@@ -155,11 +170,16 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--seed", type=int, action=Once, default=1337)
+    parser.add_argument(
+        "--ongoing",
+        action="store_true",
+        help="Match six positives to service history. Expect the primary queue to fail.",
+    )
     args = parser.parse_args()
     try:
         if getattr(args, "repeated", False):
             raise ValueError("supply --seed once")
-        result = trial(args.directory, args.seed)
+        result = trial(args.directory, args.seed, ongoing=args.ongoing)
     except (ValueError, OSError) as exc:
         print(json.dumps(dict(verdict="inconclusive", error=type(exc).__name__)))
         return 2

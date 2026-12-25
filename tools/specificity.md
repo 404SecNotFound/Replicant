@@ -51,6 +51,34 @@ and exact preservation of all alerts. Exit 1 signals a failed trial.
 Exit 2 indicates an input or output error. The original benchmark and
 its six-alert reference limit stay in place.
 
+### Test ongoing positives
+
+Run this separate challenge in a fresh directory. **Expect exit 1.**
+The primary queue alone misses six positives.
+
+```bash
+python -m tools.cadence_trial out/ongoing --seed 1337 --ongoing
+```
+
+The challenge adds earlier observations for the six full-length positive
+cases. Each has the same timing, protocol, destination port and outbound
+bytes as a scheduled service on another tuple. The evaluation rows stay
+the same. Eligibility still starts at the eighth event in the evaluation
+window. Labels stay out of the CEF and queue assignment.
+
+At seed 1337 the primary queue contains six of the twelve positives.
+The separate review queue contains the other six and six service alerts.
+In `summary.json`, verify that `primary_misses` and `review_positive_cases`
+are both six, `both_queues_misses` is zero and `all_alerts_retained` is
+true. Exit 1 by itself cannot distinguish this result from a lost alert.
+The combined count checks actual queue contents. It cannot establish
+that an analyst completed the reviews.
+
+Keep both queues available. Prior activity alone cannot establish service
+ownership. The challenge has a different telemetry digest. Keep its files
+separate from the standard benchmark and use its own `comparison.json`.
+The standard scoring and panel commands expect the original fixture.
+
 ## Try the comparison without lab data
 
 Run the exercise in a fresh directory. The helper generates one CEF file
