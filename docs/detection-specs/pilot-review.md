@@ -192,6 +192,40 @@ all limits preserves the original output. These limits apply only to this
 invocation. Coverage and scorecard checks still require their own current
 scope and baseline. Keep the review and source records private.
 
+## Prioritize repairs
+
+Run the same private pilot review with `--actions-only` to get an
+ordered list of recommendations and a verification step for each. Use
+the agreed acceptance limits for both reports. For example, run this
+command from the checkout.
+
+```bash
+python -m tools.rep001_pilot /private/pilot --max-days 7 --max-delay-seconds 60 \
+  --max-positive-repeats 0 --actions-only
+```
+
+The command returns `verdict`, `measured_verdict` and `actions`. The
+exit code is unchanged. With no limits the two verdicts agree. A passing
+pair has an empty action list. The output omits identifiers and paths.
+It can still disclose counts and control outcomes. Keep it private.
+
+| Priority | Resolve first | How to proceed |
+| --- | --- | --- |
+| 1 | Evidence and attribution | Fix invalid settings, incomplete records, observation windows, receipts, mapping or alert identity. A stale pair needs fresh observations. |
+| 2 | Rule outcome | Investigate a verified missed positive or benign match after restoring valid evidence. Retest both controls. |
+| 3 | Alert quality | Check ingestion lag, scheduling and repeated matches against the configured limits. |
+
+For example, if two benign receipts are missing and the positive run
+missed its alert, reconcile the receipt gap first. The positive miss
+remains visible. A reused alert ID invalidates joint attribution, so
+resolve that before acting on either control. When a pair is stale,
+the plan holds timing and repeat advice until a fresh pair is available
+and preserves any measured rule failure.
+
+Use the full private report for run identifiers and evidence digests.
+The action list proposes checks only. It never edits exports, runs a
+query or changes a rule.
+
 ## Diagnose a failed or incomplete pair
 
 Read the positive and negative reports separately. Check `stage` first.

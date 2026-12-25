@@ -32,6 +32,7 @@ from replicant.core.orchestrator import SYNTHETIC_MARKER_LABEL, Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.transport.syslog import HeaderTimezone, SyslogFormat
 from tools.evidence_json import load_evidence
+from tools.pilot_actions import action_plan
 from tools.review_inputs import Once, export_age
 
 Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
@@ -466,7 +467,15 @@ def main() -> int:
         action=Once,
         help="Maximum additional matching positive alerts",
     )
-    result = _limited_review(parser.parse_args(), int(time.time()))
+    parser.add_argument(
+        "--actions-only",
+        action="store_true",
+        help="Print verdicts and prioritized remediation steps without evidence identifiers",
+    )
+    args = parser.parse_args()
+    result = _limited_review(args, int(time.time()))
+    if args.actions_only:
+        result = action_plan(result)
     print(json.dumps(result, indent=2, sort_keys=True))
     return {"pass": 0, "fail": 1, "inconclusive": 2}[result["verdict"]]
 

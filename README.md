@@ -507,6 +507,7 @@ with `--also-from` to include earlier runs without copying packs.
 | Which evidence still applies to this checkout? | [Build a Coverage snapshot](tools/coverage_snapshot.md) | Per-vendor history, field gaps, scenario joins and a [targeted refresh plan](tools/coverage_snapshot.md#plan-a-targeted-refresh) |
 | Where do vendor profiles disagree? | [Compare all three scorecards](tools/scorecard.md#compare-all-vendor-profiles) | Latest status per technique and vendor, earliest expiry and one optional follow-up suite |
 | Which checks expire first? | [Build an evidence scorecard](tools/scorecard.md) | Plan and loopback deadlines, optional advance warnings and a separate private pilot result |
+| Which REP-001 pilot issue should I fix first? | [Prioritize repairs](docs/detection-specs/pilot-review.md#prioritize-repairs) | Ordered recommendations and verification steps without run or lab identifiers |
 | What does a completed lab test establish? | [Review private REP-001 exports](docs/detection-specs/pilot-review.md) | Receipt, parsing, rule outcome and delay for a specific pair |
 
 For an [offline REP-001 release review](tools/release_readiness.md), combine
