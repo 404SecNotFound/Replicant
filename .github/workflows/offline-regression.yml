@@ -140,6 +140,19 @@ jobs:
         run: python -m tools.specificity out/cadence --seed 1337 --exercise
       - name: Retain every REP-001 alert across both synthetic review queues
         run: python -m tools.cadence_trial out/cadence-trial --seed 1337
+      - name: Expose ongoing positives that require both REP-001 queues
+        run: |
+          status=0
+          python -m tools.cadence_trial out/ongoing --seed 1337 --ongoing || status=$?
+          test "$status" -eq 1
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          summary = json.loads(Path("out/ongoing/summary.json").read_bytes())
+          assert summary["all_alerts_retained"] and summary["both_queues_misses"] == 0
+          assert summary["primary_misses"] == summary["review_positive_cases"] == 6
+          assert summary["reference_alerts"] == 18 and summary["review_alerts"] == 12
+          PYTHON
       - name: Reject a flat series above the synthetic false alert limit
         run: |
           status=0

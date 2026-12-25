@@ -529,6 +529,8 @@ the measured result alongside the decision under those limits.
 [Try two review queues](tools/specificity.md#prioritize-alerts-with-earlier-observations)
 to check how earlier traffic changes alert priority. The trial retains
 every alert, including scheduled services that still need review.
+[Challenge the primary queue](tools/specificity.md#test-ongoing-positives)
+with ongoing positives that share the same history as services.
 
 For a first comparison without lab exports, run the synthetic exercise.
 Open `out/cadence/EXERCISE.md` to see which positives were missed, where

@@ -6,6 +6,12 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Measure ongoing REP-001 positives in both queues
+
+- [Test the primary queue](tools/specificity.md#test-ongoing-positives)
+  with matching service and positive histories. The optional trial
+  counts misses before and after including the separate review queue.
+
 ### Check REP-001 alert priority against earlier traffic
 
 - [Compare two analyst queues](tools/specificity.md#prioritize-alerts-with-earlier-observations)
