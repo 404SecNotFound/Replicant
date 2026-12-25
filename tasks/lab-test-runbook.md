@@ -372,3 +372,6 @@ and revisions only.
 Record any agreed [pilot acceptance limits](../docs/detection-specs/pilot-review.md#set-pilot-acceptance-limits)
 for evidence age, first alert delay and repeat alerts. Retain the measured
 verdict and the result under those limits together.
+Add [`--actions-only`](../docs/detection-specs/pilot-review.md#prioritize-repairs)
+to the same private review command to prioritize repairs. Verify the
+evidence before tuning the rule. Keep the full report for attribution.

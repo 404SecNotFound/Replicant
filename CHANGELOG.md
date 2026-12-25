@@ -291,6 +291,12 @@ Claims that have not been validated against a live vendor build or a real host a
   can check a single export or candidate against explicit maxima.
   Unchanged but unacceptable results now fail when limits are set.
 
+### Prioritize repairs for an incomplete or failed REP-001 pilot
+
+- Add [`--actions-only`](docs/detection-specs/pilot-review.md#prioritize-repairs)
+  to the paired review. Keep both verdicts and the exit status while
+  listing checks for evidence quality, rule outcomes and alert timing.
+
 ### Apply optional limits to paired REP-001 exports
 
 - Check evidence age from the earlier run end, first alert delay and
