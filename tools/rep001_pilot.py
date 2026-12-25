@@ -19,7 +19,6 @@ import argparse
 import hashlib
 import json
 import time
-from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple, get_args
@@ -31,6 +30,7 @@ from replicant.core.models import CollectorProfile, RunManifest, RunRequest, loa
 from replicant.core.orchestrator import SYNTHETIC_MARKER_LABEL, Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.transport.syslog import HeaderTimezone, SyslogFormat
+from tools.event_diff import mapping_diff
 from tools.evidence_json import load_evidence
 from tools.review_inputs import Once, export_age
 
@@ -143,33 +143,6 @@ def _epoch(value: str) -> int:
     if stamp.utcoffset() is None:
         raise ValueError("missing time zone")
     return int(stamp.timestamp())
-
-
-def _mapping_diff(expected: list[Event], observed: list[Event]) -> dict[str, Any] | None:
-    """Compare complete rows first. Per-field counts cannot prove row associations."""
-    planned, parsed = Counter(expected), Counter(observed)
-    if planned == parsed:
-        return None
-
-    differences = {}
-    for name in Event.model_fields:
-        wanted = Counter(getattr(row, name) for row in expected)
-        actual = Counter(getattr(row, name) for row in observed)
-        if wanted != actual:
-            differences[name] = {
-                "missing": (wanted - actual).total(),
-                "unexpected": (actual - wanted).total(),
-            }
-    # An unknown row is unexpected on its first occurrence. Only later copies
-    # are duplicates. Respect legitimately repeated rows in the plan.
-    duplicates = sum(max(0, n - max(1, planned[row])) for row, n in parsed.items())
-    return dict(
-        exact_rows=(planned & parsed).total(),
-        missing=(planned - parsed).total(),
-        unexpected=(parsed - planned).total(),
-        duplicate_excess=duplicates,
-        field_differences=differences,
-    )
 
 
 class PreparedRun(NamedTuple):
@@ -286,8 +259,8 @@ def _review(
         return dict(report, issues=issues)
     if export.raw_count != count:
         return dict(report, stage="receipt", verdict="fail", receipt_delta=export.raw_count - count)
-    difference = _mapping_diff(expected, export.events)
-    if difference:
+    difference = mapping_diff(expected, export.events, Event.model_fields)
+    if difference["missing"] or difference["unexpected"]:
         return dict(report, stage="mapping", verdict="fail", **difference)
     pivot = expected[0]
     seen: set[str] = set()

@@ -175,6 +175,47 @@ comparisons on this same fixture. It cannot estimate a real SOC's alert rate.
    Empty samples have null percentiles. The tool trusts supplied metadata
    and has no live SIEM connection.
 
+## Find gaps in parsed telemetry
+
+Use the standard benchmark's seed and exported JSON to check coverage
+before interpreting a quiet rule. This read-only command regenerates the
+expected rows locally and verifies the declared telemetry digest. It
+does not score alerts or require access to a collector.
+
+```bash
+python -m tools.telemetry_gaps out/exercise/reference.json --seed 1337
+python -m tools.telemetry_gaps out/exercise/incomplete.json --seed 1337
+```
+
+The [exercise](#try-the-comparison-without-lab-data) produces both files.
+The first contains 820 matching rows. The second deliberately omits one
+evaluation row. Expect exit 2 with `incomplete_export` and 819 exact rows.
+
+- **Exit 0, match.** All normalized rows and their multiplicities agree
+  and the export reports a complete observation. Rule behavior still
+  requires a separate score.
+- **Exit 1, gaps.** A complete observation has missing or unexpected rows.
+  Compare `expected_rows`, `observed_rows` and `reported_rows`. A duplicate
+  can mask loss when totals agree. `duplicate_excess` counts copies beyond
+  the expected multiplicity, or after the first unexpected copy.
+- **Exit 2, inconclusive.** Check `issues`. Incomplete or short observations
+  and inconsistent counts can still yield provisional differences. Missing
+  row arrays, wrong seeds, digest mismatches and malformed inputs withhold
+  exact counts. For malformed event fields, inspect `invalid_event_fields`.
+
+`missing_by_window` separates missing warm-up and evaluation rows.
+`affected_by_role` counts distinct expected tuples with missing rows.
+`positive_below_eight_exact` counts positives with fewer than eight exact
+evaluation rows. The count describes the evidence available for scoring. A changed
+value can count as one missing and one unexpected row. Check
+`field_differences` for count changes by field. Even identical field totals
+can hide a swap between two rows. Correct the collection or parser issue,
+export again and confirm a match before scoring.
+
+The tool expects the standard synthetic fixture. Its output omits raw
+values, export paths and entity identifiers. A matching digest cannot
+authenticate an export.
+
 ## Check a change before sign-off
 
 For a direct comparison use two distinct revisions of one rule with the

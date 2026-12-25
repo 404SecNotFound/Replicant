@@ -107,6 +107,12 @@ Claims that have not been validated against a live vendor build or a real host a
   shortest passing history with the source lines that set it. Repeated
   DNS thresholds return an inconclusive result.
 
+### Locate missing and degraded REP-001 observations
+
+- [Compare complete parsed rows](tools/specificity.md#find-gaps-in-parsed-telemetry)
+  to the synthetic fixture. Separate warm-up and evaluation loss and
+  identify positive cases with fewer than eight exact observations.
+
 ### Check parsed values against the plan
 
 - [Parser checks](tools/parser_check.md) compare normalized fields by source
