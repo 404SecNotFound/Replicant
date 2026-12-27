@@ -29,6 +29,8 @@ def check(tmp_path, monkeypatch, capsys):
     root = tmp_path / "pair"
     root.mkdir()
     make_pair(root)
+    # Discard dry-render warnings from setup before checking the reviewer CLI.
+    capsys.readouterr()
     recorded = root / "scope.json"
     current = tmp_path / "private-current.json"
     current.write_text(json.dumps(json.loads(recorded.read_bytes()), indent=2))
