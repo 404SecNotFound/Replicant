@@ -468,6 +468,8 @@ to find the first positive and benign records grouped together.
 [Review DNS thresholds](tools/parser_check.md#review-dns-conditions)
 to find the range of NXDOMAIN shares that separates REP-016 controls
 and the shortest history that avoids false REP-020 contacts.
+[Test one DNS setting across samples](tools/dns_samples.md) to find
+which seed and preset limit the shared threshold.
 
 [Check IPS stage order](tools/ips_sequence.md) on the parsed REP-022 stream.
 Measure the shortest complete sequence on one pair and test a time window
