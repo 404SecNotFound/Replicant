@@ -585,6 +585,10 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 
 ### Prioritize offline evidence by ATT&CK mapping
 
+- [Require current local evidence](tools/attack_gaps.md#require-current-evidence-for-selected-mappings)
+  for all entries mapped to selected ATT&CK IDs. The optional check
+  identifies missing or stale pairs, reports failures and withholds
+  a deadline when evidence is incomplete or unreliable.
 - [ATT&CK evidence gaps](tools/attack_gaps.md) ranks local validation
   work by evidence status and selected ATT&CK IDs. The report keeps
   field gaps and parser-only limits visible without assigning live coverage.

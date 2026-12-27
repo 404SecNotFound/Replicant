@@ -60,10 +60,46 @@ family. A mixed plan can carry a field in one family only. The report
 keeps parser-only limitations visible even after a local pass. No
 percentage is assigned to live coverage. Detection stays `not_run`.
 
-Exit 0 means the inventory was built, including any gaps. Exit 1 flags
+In inventory mode, exit 0 means the inventory was built, including any gaps. Exit 1 flags
 invalid packs that could not be trusted or assigned to a vendor. Exit 2
 means an input or configuration error prevented a reliable inventory.
 Keep the JSON private because it includes local run IDs.
+
+## Require current evidence for selected mappings
+
+For an automated local check, add `--require-current-focus` and one or
+more exact `--focus` IDs. This mode reads evidence only. Run suite
+export separately. For example, both of these IDs map to REP-054.
+
+```sh
+python -m tools.attack_gaps manifests/evidence --vendor fortigate \
+  --seed 1337 --intensity low --transport tcp --max-days 30 \
+  --focus TA0009 --focus T1074.002 --require-current-focus
+```
+
+Read `focus_check.matches` to see the catalog entries for each ID.
+The check counts each entry once across all selected IDs. For example,
+T1133 requires both REP-011 and REP-046. Other entries remain visible
+in the inventory. Their missing checks or measured failures do not
+affect this decision.
+
+| Exit | Decision | Meaning |
+|---|---|---|
+| 0 | `current` | All matched entries have current, passing plans and local receipts for the selected preset and transport. |
+| 1 | `action_required` | At least one matched entry is missing, stale or failed. Review `focus_check.gaps` by catalog ID. |
+| 2 | `inconclusive` | Check the options, unmapped IDs, invalid packs or suspect clocks and request identities. |
+
+The `current` list includes expiring pairs until their first stale second.
+Only a current decision gives `focus_check.expires_at`, the earliest Unix
+expiry among selected pairs. A newer plan cannot extend a receipt. Changing
+`--warn-days` only changes the warning labels.
+
+Invalid packs, or any run for the vendor with a suspect clock or uncertain
+identity, can make selection unreliable. Inspect `invalid`, `unmapped`
+and `focus_check.uncertain_runs`. Invalid options can return a top-level
+inconclusive verdict without an inventory. A local pass leaves detection
+unmeasured. Mappings do not guarantee that every behavior occurs at
+the chosen intensity.
 
 ## Export the next checks
 
