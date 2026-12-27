@@ -315,7 +315,29 @@ def _pair_issues(positive: Manifest, negative: Manifest, observed_through: int) 
     return issues
 
 
-def review(directory: Path, now: int) -> dict[str, Any]:
+def _check_scope(recorded: Scope, original: Path, current: Path) -> tuple[str | None, list[str]]:
+    """Compare only known fields and never return supplied values in a diagnostic."""
+    try:
+        if current.samefile(original):
+            return None, ["same_file"]
+        raw = current.read_bytes()
+        approved = Scope.model_validate(load_evidence(raw))
+    except (OSError, ValueError):
+        return None, ["invalid_current_scope"]
+    issues = [
+        key
+        for key in Scope.model_fields
+        if key != "revision" and getattr(recorded, key) != getattr(approved, key)
+    ]
+    issues.extend(
+        f"revision.{key}"
+        for key in Revision.model_fields
+        if getattr(recorded.revision, key) != getattr(approved.revision, key)
+    )
+    return hashlib.sha256(raw).hexdigest(), issues
+
+
+def review(directory: Path, now: int, *, current_scope: Path | None = None) -> dict[str, Any]:
     """Check the normalized evidence in one private directory, without writing to it."""
     result: dict[str, Any] = {
         "scope": "Supplied records only. Lab provenance requires owner review.",
@@ -334,6 +356,12 @@ def review(directory: Path, now: int) -> dict[str, Any]:
 
     try:
         scope = Scope.model_validate(read("scope.json"))
+        if current_scope is not None:
+            digest, differences = _check_scope(scope, directory / "scope.json", current_scope)
+            if digest is not None:
+                result["current_scope_sha256"] = digest
+            if differences:
+                return dict(result, stage="current_scope", issues=differences)
         result.update(revision=scope.revision.model_dump(), owner=scope.owner)
         if not scope.clocks_checked or not scope.state_isolated:
             return dict(result, stage="preconditions")
@@ -387,7 +415,7 @@ def _limited_review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     ):
         return dict(verdict="inconclusive", stage="limits")
 
-    result = review(args.directory, now)
+    result = review(args.directory, now, current_scope=args.current_scope)
     if days is None and all(value is None for value in limits.values()):
         return result
 
@@ -425,6 +453,12 @@ def _limited_review(args: argparse.Namespace, now: int) -> dict[str, Any]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--current-scope",
+        type=Path,
+        action=Once,
+        help="Require a separate current scope matching the recorded scope before scoring",
+    )
     parser.add_argument(
         "--max-days", type=int, action=Once, help="Maximum age in days from the earlier run end"
     )

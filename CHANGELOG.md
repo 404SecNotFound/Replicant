@@ -303,6 +303,12 @@ Claims that have not been validated against a live vendor build or a real host a
   can check a single export or candidate against explicit maxima.
   Unchanged but unacceptable results now fail when limits are set.
 
+### Check the scope of a previous REP-001 pilot before scoring
+
+- The [private reviewer](docs/detection-specs/pilot-review.md#check-the-current-pilot-scope)
+  accepts an independent `--current-scope` file. Detect changes to settings
+  and revisions before reading the run manifests or alert exports.
+
 ### Prioritize repairs for an incomplete or failed REP-001 pilot
 
 - Add [`--actions-only`](docs/detection-specs/pilot-review.md#prioritize-repairs)

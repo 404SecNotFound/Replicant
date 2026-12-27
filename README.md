@@ -878,6 +878,9 @@ The next milestone is a paired [REP-001 lab test](tasks/lab-test-runbook.md) aga
 
 [Calculate query bounds](docs/detection-specs/pilot-review.md#plan-an-observation-window) after each run. The calculation needs only the approved scope and that run's manifest.
 
+[Check the current pilot scope](docs/detection-specs/pilot-review.md#check-the-current-pilot-scope)
+before using an earlier result for the deployed rule and parser.
+
 Use the [current workflows](#workflows-for-detection-engineers) for checkout tools.
 The [September roadmap](docs/roadmap-2026-09.md), [earlier proposal review](docs/10x-roadmap-triage.md)
 and [execution plan](tasks/detection-validation-roadmap.md) preserve historical
