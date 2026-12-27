@@ -304,6 +304,10 @@ jobs:
               python -m tools.parser_check "$dir"/RUN-*/ --local "${options[@]}" > "$dir/fields.json"
             done
           done
+      - name: Check shared DNS thresholds across two seeds and three profiles
+        run: |
+          python -m tools.dns_samples REP-016 --seed 1337 --seed 42 --min-nx-ratio 0.4825 > out/dns-ratio.json
+          python -m tools.dns_samples REP-020 --seed 1337 --seed 42 --history-seconds 3000 > out/dns-history.json
       - name: Check repeated session membership in FortiGate and PAN-OS CEF
         run: |
           mkdir -p out/sessions

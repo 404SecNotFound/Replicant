@@ -126,6 +126,9 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Check DNS conditions after parsing
 
+- [Multi-sample DNS checks](tools/dns_samples.md) find the NXDOMAIN
+  share range or history length that works across selected seeds and
+  presets. A parser fault on any profile withholds the shared result.
 - [DNS review](tools/parser_check.md#review-dns-conditions) measures
   REP-016 on positive, benign and mixed responses and REP-020 against
   a primed name history. The report separates field faults from missed
