@@ -92,6 +92,9 @@ Claims that have not been validated against a live vendor build or a real host a
   checks SCEN-004 or SCEN-005 exports against the same plan. It groups
   fixes by profile and field and flags comparisons where missing or
   repeated rows prevent a field check.
+- [Scenario parser observation times](tools/scenario_check.md#compare-observation-times-across-profiles)
+  can withhold a pass when one profile expires or the observations
+  are too far apart. The report retains observed mapping faults.
 - [Scenario revision comparisons](tools/scenario_check.md#compare-two-parser-revisions)
   link each changed line and field to all affected joins and controls
   across the five scenario fixtures.

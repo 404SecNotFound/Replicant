@@ -17,12 +17,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
 from replicant.config.settings import VENDORS
 from tools import scenario_check
+from tools.review_inputs import Once, export_age
 
 _TIME = {
     "fortigate": "Read FTNTFGTeventtime in Unix seconds.",
@@ -148,14 +150,77 @@ def compare(exports: list[list[str]], scenario: str, seed: int) -> dict[str, Any
     )
 
 
+def _age(args: argparse.Namespace, now: int) -> dict[str, Any] | None:
+    """Use actual parser observation times, keyed by profile regardless of argument order."""
+    if getattr(args, "repeated", False):
+        raise scenario_check.Inconclusive("supply scenario, seed and limits once")
+    days, limit = args.max_days, args.max_skew_seconds
+    if days is None and limit is None and not args.observed_at:
+        return None
+    if days is None or days < 1 or (limit is not None and limit < 0):
+        raise scenario_check.Inconclusive("use a positive maximum age and nonnegative skew limit")
+    stamps: dict[str, int] = {}
+    for vendor, raw in args.observed_at:
+        if vendor not in VENDORS or vendor in stamps or not raw.isascii() or not raw.isdecimal():
+            raise scenario_check.Inconclusive("provide one Unix observation time per profile")
+        try:
+            stamps[vendor] = int(raw)
+        except ValueError:
+            raise scenario_check.Inconclusive("invalid observation time") from None
+    if set(stamps) != set(VENDORS) or not all(0 < stamp <= now for stamp in stamps.values()):
+        raise scenario_check.Inconclusive("check all three profile observation times")
+    inputs = {v: export_age(stamps[v], now, days) for v in VENDORS}
+    first = min(stamps.values())
+    oldest = [v for v in VENDORS if stamps[v] == first]
+    skew = max(stamps.values()) - first
+    expiry = inputs[oldest[0]]["expires_at"]
+    status = "current"
+    if now >= expiry:
+        status = "stale"
+    elif limit is not None and skew > limit:
+        status = "skew_exceeded"
+    return dict(
+        inputs=inputs,
+        as_of=now,
+        max_days=days,
+        expires_at=expiry,
+        expires_first=oldest,
+        skew_seconds=skew,
+        max_skew_seconds=limit,
+        status=status,
+    )
+
+
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--scenario", choices=scenario_check.SCENARIOS, required=True)
-    cli.add_argument("--seed", type=int, default=1337)
+    cli.add_argument("--scenario", action=Once, choices=scenario_check.SCENARIOS, required=True)
+    cli.add_argument("--seed", action=Once, type=int, default=1337)
+    cli.add_argument(
+        "--max-days", action=Once, type=int, help="Maximum age for every parser export"
+    )
+    cli.add_argument(
+        "--observed-at",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("PROFILE", "SECONDS"),
+        help="Actual observation time in Unix seconds. Supply one per profile with --max-days.",
+    )
+    cli.add_argument(
+        "--max-skew-seconds",
+        action=Once,
+        type=int,
+        help="Maximum time between the earliest and latest observations. Requires --max-days.",
+    )
     cli.add_argument("--export", action="append", nargs=2, metavar=("PROFILE", "PATH"), default=[])
     args = cli.parse_args()
     try:
+        age = _age(args, int(time.time()))
         result = compare(args.export, args.scenario, args.seed)
+        if age is not None:
+            result.update(age=age, measured_verdict=result["verdict"])
+            if age["status"] != "current" and result["verdict"] == "pass":
+                result["verdict"] = "inconclusive"
     except scenario_check.Inconclusive as exc:
         result = dict(verdict="inconclusive", reason=str(exc))
     print(json.dumps(dict(result, delivery="not_run", detection="not_run"), indent=2))
