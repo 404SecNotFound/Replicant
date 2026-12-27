@@ -521,6 +521,8 @@ parser fields even when totals are unchanged and shows when a passing
 review expires. [Date each export separately](tools/release_readiness.md#date-each-export-separately)
 to see which input needs a retest. [Set delay and repeat limits](tools/release_readiness.md#limit-candidate-delay-and-repeats)
 to block late or repeated alerts even if the baseline has the same fault.
+[Limit false alerts by role](tools/release_readiness.md#limit-false-alerts-by-role)
+to catch persistent noise within an otherwise acceptable total.
 Live detection stays unmeasured.
 
 [Limit delay and repeats per detection](tools/specificity.md#limit-delay-and-repeats-on-each-detection)

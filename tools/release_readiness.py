@@ -75,8 +75,15 @@ def _parser(pack: Path, before: Path, after: Path) -> dict[str, Any]:
     )
 
 
-def _rules(seed: int, before: Path, after: Path, *, limits: dict[str, int]) -> dict[str, Any]:
-    _, truth, expected = specificity._fixture(seed)
+def _rules(
+    fixture: tuple[bytes, dict[str, Any], list[specificity.Event]],
+    before: Path,
+    after: Path,
+    *,
+    limits: dict[str, int],
+    roles: dict[str, int],
+) -> dict[str, Any]:
+    _, truth, expected = fixture
     comparison = specificity._comparison(
         truth, expected, before, after, **{f"max_{k}": v for k, v in limits.items()}
     )
@@ -103,6 +110,9 @@ def _rules(seed: int, before: Path, after: Path, *, limits: dict[str, int]) -> d
         new_misses=new_misses,
         noisier_entities=noisier,
     )
+    if roles:
+        specificity._check_roles(comparison, roles, comparison=True)
+        result["role_checks"] = comparison["role_checks"]
     if limits:
         result["positive_checks"] = specificity._positive_summary(
             comparison["positive_checks"], comparison["limits"]
@@ -152,6 +162,16 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     if args.max_days < 1 or min(report["limits"].values()) < 0 or not 0 <= args.seed < 2**32:
         gaps["policy"] = "check seed, maximum age and nonnegative limits"
         return dict(report, verdict="inconclusive")
+    fixture = None
+    roles: dict[str, int] = {}
+    if options := getattr(args, "max_role_alerts", None):
+        try:
+            fixture = specificity._fixture(args.seed)
+            roles = specificity._role_limits(options, fixture[1])
+        except INPUT_ERRORS:
+            gaps["policy"] = "use each benign role once with a nonnegative integer maximum"
+            return dict(report, verdict="inconclusive")
+        report["role_limits"] = roles
     try:
         plan = _plan(args.pack, args.seed, now, args.max_days, required)
         report["plan"] = plan
@@ -218,11 +238,19 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         gaps["rules"] = "requires two current rule exports"
     else:
         try:
-            rules = _rules(args.seed, *args.rules, limits=positive_limits)
+            rules = _rules(
+                fixture or specificity._fixture(args.seed),
+                *args.rules,
+                limits=positive_limits,
+                roles=roles,
+            )
             report["rules"] = rules
             if rules["regression"]:
                 failed.append("rule_regression")
             failed.extend(name for name, limit in limits.items() if rules[name] > limit)
+            for role, check in rules.get("role_checks", {}).items():
+                if not check["passed"]:
+                    failed.append(f"role:{role}")
             for name, check in rules.get("positive_checks", {}).items():
                 if check["passed"] is None:
                     gaps[name] = "no candidate positive alerts to measure"
@@ -272,6 +300,13 @@ def main() -> int:
     cli.add_argument("--max-days", action=Once, type=int, default=30)
     cli.add_argument("--max-missed-positives", action=Once, type=int, default=0)
     cli.add_argument("--max-false-alerts", action=Once, type=int, default=0)
+    cli.add_argument(
+        "--max-role-alerts",
+        action="append",
+        nargs=2,
+        metavar=("ROLE", "MAXIMUM"),
+        help="Maximum candidate false alerts per benign fixture role. Repeat for distinct roles.",
+    )
     cli.add_argument(
         "--max-delay-seconds",
         action=Once,
