@@ -483,6 +483,8 @@ The reports separate current runs, stale evidence, synthetic rule results and pa
 to see which checks passed after a failure and which still need attention.
 Both pages give [evidence deadlines](tools/validation_report.md#plan-the-next-review).
 Use `--warn-days` to flag measurements due before your next review.
+[Schedule local renewals](tools/validation_report.md#schedule-local-renewals)
+from the latest passing requests. The analyst report lists due runs in deadline order.
 With `--rules`, add `--rules-observed-at BASELINE CANDIDATE` to see
 which synthetic export expires first. Supply both times in Unix seconds.
 [Show candidate limits](tools/validation_report.md#show-candidate-limits)

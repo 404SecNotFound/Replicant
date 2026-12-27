@@ -166,7 +166,7 @@ def _passed(row: dict[str, Any]) -> bool:
 class _Requests:
     earlier: set[str] = field(default_factory=set)
     recovered: set[str] = field(default_factory=set)
-    passing: int = 0
+    passing: list[dict[str, Any]] = field(default_factory=list)
     failed: int = 0
     stale: int = 0
     nonstandard: int = 0
@@ -189,7 +189,7 @@ def _requests(data: dict[str, Any]) -> _Requests | None:
         elif not _passed(latest):
             result.failed += 1
         else:
-            result.passing += 1
+            result.passing.append(latest)
             if any(
                 r["ended"] < latest["ended"] and not r["stale"] and not _passed(r) for r in runs
             ):
@@ -206,13 +206,48 @@ def _summary(requests: _Requests | None) -> str:
         )
     return title + f"""<dl>
 <div><dt>Latest results</dt>
-<dd>{requests.passing} passing · {requests.failed} failed · {requests.stale} stale</dd></div>
+<dd>{len(requests.passing)} passing · {requests.failed} failed · {requests.stale} stale</dd></div>
 <div><dt>Passed after failure</dt><dd>{len(requests.recovered)}</dd></div>
 <div><dt>Other runs</dt>
 <dd>{len(requests.earlier)} earlier · {requests.nonstandard} nonstandard</dd></div>
 </dl><p>Each standard request groups one technique, preset, seed, tier and transport.
 A later pass after a verified failure counts once under passing. The run totals below
 retain every observation.</p></section>"""
+
+
+def _renewals(
+    requests: _Requests | None, data: dict[str, Any], warn_days: int, *, analyst: bool
+) -> str:
+    """Only comparable, latest passes are candidates for routine renewal."""
+    title = "<section><h2>Upcoming local renewals</h2>"
+    if requests is None:
+        return (
+            title + "<p>Renewals withheld until the latest requests can be verified.</p></section>"
+        )
+    if not requests.passing:
+        return title + "<p>No current passing standard requests.</p></section>"
+
+    horizon = data["as_of"] + warn_days * DAY
+    # latest_requests already orders equal deadlines by request identity.
+    ordered = sorted(requests.passing, key=lambda row: row["ended"])
+    deadlines = [(expires_at(row["ended"], data["max_days"]), row) for row in ordered]
+    due = [(deadline, row) for deadline, row in deadlines if deadline <= horizon]
+    unit = "day" if warn_days == 1 else "days"
+    summary = f"""<dl>
+<div><dt>Due within {warn_days} {unit}</dt><dd>{len(due)}</dd></div>
+<div><dt>First stale</dt><dd>{_utc(deadlines[0][0])}</dd></div></dl>
+<p>Only the latest passing standard requests qualify. Investigate failed checks
+and review stale evidence separately.</p>"""
+    if analyst and due:
+        summary += _table(
+            ["Entry", "Run", "Preset · seed · tier · transport", "First stale"],
+            [[row["technique"], row["run"], _preset(row), _utc(deadline)] for deadline, row in due],
+        )
+    return title + summary + "</section>"
+
+
+def _preset(item: dict[str, Any]) -> str:
+    return f'{item["intensity"]} · {item["seed"]} · {item["tier"]} · {item["transport"]}'
 
 
 def _deadlines(
@@ -290,7 +325,7 @@ def _inventory(data: dict[str, Any], requests: _Requests | None) -> str:
             [
                 technique + " · " + limits.get(technique, "unknown"),
                 f'{item["run"]} · {_utc(item["ended"])}{role}',
-                f'{item["intensity"]} · {item["seed"]} · {item["tier"]} · {item["transport"]}',
+                _preset(item),
                 "Stale" if stale else item["generated"],
                 (
                     "Not measured"
@@ -387,6 +422,7 @@ def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool, war
 </header>
 <section><h2>Review priorities</h2><ul>{findings}</ul></section>
 {_summary(requests)}
+{_renewals(requests, data, warn_days, analyst=analyst)}
 {deadlines}
 <section><h2>Local validation</h2>
 <dl><div><dt>Current runs</dt><dd>{local}</dd></div>
