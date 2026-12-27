@@ -584,6 +584,8 @@ interruptions would otherwise pass individually.
 [Export the next checks](tools/scorecard.md#export-the-next-checks)
 with `--write-suite next.yaml` to turn missing or expiring checks for the
 selected techniques into a local regression suite.
+[Renew the earliest deadlines first](tools/scorecard.md#renew-the-earliest-deadlines-first)
+with `--expiring-only` to reserve that suite for passing checks about to expire.
 
 ## Three ways to run it
 
