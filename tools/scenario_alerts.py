@@ -21,7 +21,7 @@ import json
 import time
 from collections import Counter
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NamedTuple
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -171,6 +171,32 @@ def _ready_at(plan: ComposedPlan) -> int:
     return max(plan.events[line - 1].eventtime for line in required)
 
 
+class RevisionPair(NamedTuple):
+    baseline: Revision
+    candidate: Revision
+    export_sha256: dict[str, str]
+
+
+def read_pair(paths: list[Path]) -> RevisionPair:
+    """Bind revision identity, attribution and digests to one read of each file."""
+    raw = [p.read_bytes() for p in paths]
+    a, b = [Revision.model_validate(load_evidence(r)) for r in raw]
+    if (
+        a.rule != b.rule
+        or a.rule_revision == b.rule_revision
+        or (a.observed_from, a.observed_through) != (b.observed_from, b.observed_through)
+    ):
+        raise ValueError("incompatible revisions")
+    return RevisionPair(
+        a,
+        b,
+        {
+            key: hashlib.sha256(data).hexdigest()
+            for key, data in zip(("baseline", "candidate"), raw, strict=True)
+        },
+    )
+
+
 def _compare(
     plan: ComposedPlan,
     digest: str,
@@ -181,14 +207,28 @@ def _compare(
     no_new_benign_hits: bool = False,
     no_new_benign_groups: bool = False,
 ) -> dict[str, Any]:
-    raw = [p.read_bytes() for p in paths]
-    a, b = [Revision.model_validate(load_evidence(r)) for r in raw]
-    if (
-        a.rule != b.rule
-        or a.rule_revision == b.rule_revision
-        or (a.observed_from, a.observed_through) != (b.observed_from, b.observed_through)
-    ):
-        raise ValueError("incompatible revisions")
+    return compare_pair(
+        plan,
+        digest,
+        read_pair(paths),
+        strict,
+        max_delay,
+        no_new_benign_hits=no_new_benign_hits,
+        no_new_benign_groups=no_new_benign_groups,
+    )
+
+
+def compare_pair(
+    plan: ComposedPlan,
+    digest: str,
+    pair: RevisionPair,
+    strict: bool,
+    max_delay: int | None = None,
+    *,
+    no_new_benign_hits: bool = False,
+    no_new_benign_groups: bool = False,
+) -> dict[str, Any]:
+    a, b = pair.baseline, pair.candidate
     before, old_support, old_groups = _score(plan, a, digest)
     after, new_support, new_groups = _score(plan, b, digest)
     # Matching on the original input line avoids relying on unstable alert IDs.
@@ -253,10 +293,7 @@ def _compare(
         regressions=regressions,
         observed_from=a.observed_from,
         observed_through=a.observed_through,
-        export_sha256={
-            key: hashlib.sha256(data).hexdigest()
-            for key, data in zip(("baseline", "candidate"), raw, strict=True)
-        },
+        export_sha256=pair.export_sha256,
         verdict="regression" if regressions else "no_regression",
     )
 

@@ -256,6 +256,8 @@ match the same number of records.
 [Compare all three parser exports](tools/scenario_check.md#compare-all-three-profiles)
 on any one of the five scenario plans to isolate shared and profile-specific
 faults. The report prioritizes missing and repeated records before field fixes.
+For SCEN-004 and SCEN-005, [compare the same rule across all profiles](tools/scenario_alerts.md#compare-the-same-rule-across-profiles)
+to find missing chains, extra alerts and late detections on each parsed input.
 
 For paired comparisons, regenerate older SCEN-001, SCEN-002 and SCEN-004
 fixtures. Pinning used to suppress the benign REP-002 or REP-005 stream

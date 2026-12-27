@@ -192,3 +192,47 @@ The exercise places its fabricated alerts at the end of the fixture,
 812 seconds after the chain became observable. A limit of 811 fails.
 This measures synthetic event time only. Live processing latency requires
 independent lab timestamps.
+
+## Compare the same rule across profiles
+
+For SCEN-004 or SCEN-005, evaluate the same baseline and candidate
+on three verified parses of one scenario plan. Supply each profile once,
+with its own parser export and both rule outputs. This example uses
+the synthetic exercise to check the comparison itself in a fresh folder.
+
+```bash
+for vendor in fortigate paloalto checkpoint; do
+  python -m tools.scenario_alerts --scenario SCEN-005 --seed 1337 \
+    --vendor "$vendor" --exercise "out/profiles/$vendor"
+done
+f=out/profiles/fortigate
+p=out/profiles/paloalto
+c=out/profiles/checkpoint
+python -m tools.scenario_matrix --scenario SCEN-005 --seed 1337 \
+  --profile fortigate "$f/local.json" "$f/baseline.json" "$f/unchanged.json" \
+  --profile paloalto "$p/local.json" "$p/baseline.json" "$p/unchanged.json" \
+  --profile checkpoint "$c/local.json" "$c/baseline.json" "$c/unchanged.json" \
+  --max-delay-seconds 812
+```
+
+The example passes with one complete alert per profile. Reducing the
+limit to 811 seconds fails all three. For your own comparison, replace
+all nine paths with actual saved exports. Keep rule identity, ordered
+revisions, query bounds and seed fixed. Each profile can use its own
+parser. Both rule exports must identify the exact parsed file bytes.
+
+- Exit 0 requires a clean candidate on every profile, including any
+  requested delay limit. Each candidate needs one complete chain and
+  no other alerts. An unchanged miss or repeated alert still fails.
+- Exit 1 lists `failed_profiles`. Read each profile's `regressions`
+  and `delay_delta_seconds`. `clean_profiles` counts correct chain and
+  alert support before applying a timing limit. Use the single-profile
+  comparison to trace the contributing source lines.
+- Exit 2 withholds the matrix for an incomplete set, invalid parse,
+  mismatched identity, incomplete observation or unsupported timing
+  window. The reported vendor identifies where comparison stopped.
+  Check both sides of a mismatch.
+
+This is a comparison of saved observations. It does not assess their
+age or execute a rule. The three inputs share one plan and cannot
+establish production detection rates or live device behavior.
