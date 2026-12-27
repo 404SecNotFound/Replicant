@@ -369,6 +369,11 @@ diagnostics](../docs/detection-specs/pilot-review.md#diagnose-a-failed-or-incomp
 before interpreting silence. A pass applies to the observed lab configuration
 and revisions only.
 
+When reusing an earlier result, have the lab owner independently confirm
+the deployed settings. Add [`--current-scope`](../docs/detection-specs/pilot-review.md#check-the-current-pilot-scope)
+with the separate file to the private review. If settings changed, retain
+the previous evidence and collect a fresh pair under the new scope.
+
 Record any agreed [pilot acceptance limits](../docs/detection-specs/pilot-review.md#set-pilot-acceptance-limits)
 for evidence age, first alert delay and repeat alerts. Retain the measured
 verdict and the result under those limits together.

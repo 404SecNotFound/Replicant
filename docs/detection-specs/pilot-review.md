@@ -161,6 +161,35 @@ the eighth event, the minimum sample in this spec. Unrelated or out-of-window
 alerts require review. SHA-256 digests identify inputs but cannot authenticate
 them. Keep the report private along with the source files.
 
+## Check the current pilot scope
+
+Before applying a historical result to today's configuration, ask the
+owner to supply a separate, currently approved file using the same
+schema as `scope.json`. Keep both files private. Run from the checkout.
+
+```bash
+python -m tools.rep001_pilot /private/pilot --current-scope /private/approved.json --max-days 7
+```
+
+The reviewer checks the owner, lab, rule and parser identities and
+revisions, settling time, clock check and state isolation. It validates
+both scopes before opening manifests or exports. Matching values allow
+the usual evidence checks to proceed. JSON formatting and key order
+may differ. Keep the full report's `current_scope_sha256` with the
+approved record. A separate file and digest cannot prove approval.
+
+A mismatch exits 2 with `stage` set to `current_scope`. The `issues`
+list names changed fields without their values. `same_file` means the
+paths refer to the same file, including via a link. `invalid_current_scope`
+means the supplied file was missing, unreadable or invalid. With
+`--actions-only`, resolve the scope issue before investigating a rule.
+Keep the original evidence intact. Collect a fresh pair if the approved
+configuration changed.
+
+Omit the option to review only the recorded settings. Matching scopes
+cannot refresh an old run. Set an age limit separately. The Coverage
+workflow also requires the pre-run baseline for component checks.
+
 ## Set pilot acceptance limits
 
 Agree on limits with the lab owner before the review. From the checkout,
@@ -234,6 +263,7 @@ Keep the original files intact while investigating.
 
 | Stage | What to check |
 | --- | --- |
+| `current_scope` | Confirm the current owner-approved file and inspect the changed field names before reusing evidence. |
 | `inputs` | Check the indicated file and field path. Array positions start at zero. Unknown keys are hidden. |
 | `pair` | Check `issues` for `duplicate_run`, `collector_mismatch`, `version_mismatch`, `syslog_format`, `syslog_timezone` or `overlapping_runs`. Verify the original settings and timing before repeating the pair. |
 | `observation` | Read every entry in `issues`. Verify run and revision identity, the completeness flag, clocks, run end and both query bounds. For a short window, `shortfall_seconds` is the gap between the required deadline and the supplied observation end. Extend the search and obtain a complete export. |

@@ -28,13 +28,18 @@ class Advice(NamedTuple):
 _ADVICE = {
     "limits": Advice(
         1,
-        "Set each limit once. Use positive days and nonnegative alert limits.",
+        "Supply each option once. Use positive days and nonnegative alert limits.",
         "Rerun the review with the agreed settings.",
     ),
     "inputs": Advice(
         1,
         "Recover missing originals or repeat malformed exports with unique JSON keys.",
         "Confirm all five files pass input validation.",
+    ),
+    "current_scope": Advice(
+        1,
+        "Ask the owner to confirm the deployed settings in a separate current scope file.",
+        "Preserve the recorded scope. Collect a fresh pair if the approved settings changed.",
     ),
     "preconditions": Advice(
         1,
