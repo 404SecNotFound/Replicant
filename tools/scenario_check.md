@@ -233,3 +233,38 @@ differences. Exit 2 leaves the comparison inconclusive. Offline CI uses
 Replicant's own parser and retains `staging/comparison.json` and
 `scenario/comparison.json` in the regression artifact. This cannot
 establish third-party parser behavior, SIEM receipt or a rule outcome.
+
+### Compare observation times across profiles
+
+Two files can each be recent yet come from different review periods.
+Add these options to the three-profile command above to require all
+three observations within 30 days of review and within one hour of
+each other. Use the actual parser observation times in Unix seconds.
+
+```sh
+python -m tools.scenario_compare --scenario SCEN-005 --seed 1337 \
+  --export fortigate out/chain/fortigate/local.json \
+  --export paloalto out/chain/paloalto/local.json \
+  --export checkpoint out/chain/checkpoint/local.json \
+  --max-days 30 --max-skew-seconds 3600 \
+  --observed-at fortigate "$FG_TIME" --observed-at paloalto "$PAN_TIME" \
+  --observed-at checkpoint "$CP_TIME"
+```
+
+Give each profile once in each set, in any order. Use a positive age.
+The optional skew limit is inclusive. Zero requires the same second.
+Omit the skew limit to enforce age alone. Without timing options the
+original comparison makes no freshness assessment.
+
+`age.inputs` reports each clock. `expires_first` lists the profiles
+setting the earliest expiry. `expires_at` gives the first stale Unix
+second. A stale observation takes priority over excess skew. Inspect
+`skew_seconds` for the elapsed time between observations in either case.
+File dates and synthetic event times cannot verify operator-supplied times.
+
+Read the top-level verdict first. When `age.status` is `stale` or
+`skew_exceeded`, a measured pass becomes inconclusive (exit 2).
+`measured_verdict` retains the parser result. An observed fault still
+fails (exit 1) with its remediation list. Invalid or future times,
+missing clocks with an age policy and duplicate profile clocks prevent
+grading. Repeat the observations together before relying on a pass.
