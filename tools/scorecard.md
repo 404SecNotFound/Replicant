@@ -134,6 +134,34 @@ uses the full receipt matrix. It saves one JSON file per profile under
 To monitor a retained collection, run the command again against the
 original packs with the same Python version and the checkout under review.
 
+## Renew the earliest deadlines first
+
+Use `--expiring-only` when the next maintenance window has room for
+a few renewals. Supply a new suite path and a positive warning window.
+For example, choose the four soonest renewals across all three profiles.
+
+```bash
+python -m tools.scorecard out/receipts/evidence --vendor all --transport tcp \
+  --warn-days 7 --expiring-only --limit 4 --write-suite renew.yaml
+```
+
+A renewal requires a passing plan and a passing receipt. The earlier
+expiry of those two checks sets its deadline. Ties use technique ID and
+then profile order (FortiGate, Palo Alto, Check Point). The limit applies
+once across profiles. Each selected ingest case rechecks both dimensions.
+
+Read `suite.renewals` for the case IDs and first stale seconds.
+`suite.remaining` counts deferred renewals in the warning window.
+`suite.next_deferred_expiry` gives the first of their deadlines in Unix
+seconds or null if all fit. A tie may leave another case due at the same
+second as the last selected case.
+
+The scorecard still shows every selected technique and keeps its full
+verdict. Missing checks, failed or stale results, and the independent
+pilot stay outside this renewal suite. An inconclusive review withholds
+the export. With no renewals due the tool writes no file. Omit
+`--expiring-only` to keep the default export order.
+
 ## Review regressions and recoveries
 
 Keep successive original packs. [Include other trusted directories](coverage_snapshot.md#review-several-evidence-directories)

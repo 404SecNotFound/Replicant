@@ -25,6 +25,12 @@ Claims that have not been validated against a live vendor build or a real host a
   profiles and export one suite of follow-up checks. An inconclusive
   review withholds the combined results and export.
 
+### Renew local checks in deadline order
+
+- Add [`--expiring-only`](tools/scorecard.md#renew-the-earliest-deadlines-first)
+  to single and multi-profile scorecards. A limited suite now shows
+  the deadlines it covers and the first deferred renewal in this mode.
+
 ### Export checks from the local scorecard
 
 - [Write a regression suite](tools/scorecard.md#export-the-next-checks)

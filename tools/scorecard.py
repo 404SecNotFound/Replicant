@@ -182,6 +182,7 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
     destination = getattr(args, "write_suite", None)
     if (
         getattr(args, "repeated", False)
+        or (getattr(args, "expiring_only", False) and (not destination or args.warn_days <= 0))
         or (limit is not None and (not destination or not 1 <= limit <= 500))
         or any(
             maximum is not None and (maximum < 0 or args.history_days is None)
@@ -310,7 +311,9 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
                 history[name] = _gap_check(history["durations"], metric, maximum)
                 if not history[name]["passed"]:
                     report["verdict"] = "action_required"
-    if destination:
+    if destination and getattr(args, "expiring_only", False):
+        report["suite"] = _renewals(args, {args.vendor: report}, report["verdict"])
+    elif destination:
         pending = [
             (row["technique"], args.vendor, NEXT_CHECK[row["status"]])
             for row in entries
@@ -322,11 +325,43 @@ def scorecard(args: argparse.Namespace, now: int) -> dict[str, Any]:
     return report
 
 
+def _renewals(
+    args: argparse.Namespace, profiles: dict[str, dict[str, Any]], verdict: str
+) -> dict[str, Any]:
+    """Apply the budget once, after ordering all passing pairs by first expiry."""
+    if verdict == "inconclusive":
+        return write_check_suite(args, [], withheld=True)
+    due = sorted(
+        (
+            min(row["plan"]["expires_at"], row["receipt"]["expires_at"]),
+            row["technique"],
+            VENDORS.index(vendor),
+        )
+        for vendor, card in profiles.items()
+        for row in card["entries"]
+        if row["status"] == "expiring"
+    )
+    suite = write_check_suite(
+        args,
+        [(technique, VENDORS[index], "ingest") for _, technique, index in due],
+        withheld=False,
+    )
+    count = suite["cases"]
+    suite["renewals"] = [
+        dict(case=f"{technique}-{VENDORS[index]}", expires_at=expiry)
+        for expiry, technique, index in due[:count]
+    ]
+    suite["next_deferred_expiry"] = due[count][0] if count < len(due) else None
+    return suite
+
+
 def _matrix(args: argparse.Namespace, now: int) -> dict[str, Any]:
     """Review the same scope at one time and write at most one suite for all profiles."""
     profiles = {}
     for vendor in VENDORS:
-        options = vars(args) | dict(vendor=vendor, write_suite=None, limit=None)
+        options = vars(args) | dict(
+            vendor=vendor, write_suite=None, limit=None, expiring_only=False
+        )
         profiles[vendor] = scorecard(argparse.Namespace(**options), now)
     verdicts = {card["verdict"] for card in profiles.values()}
     verdict = next(v for v in ("inconclusive", "action_required", "current") if v in verdicts)
@@ -359,7 +394,9 @@ def _matrix(args: argparse.Namespace, now: int) -> dict[str, Any]:
             for vendor in VENDORS
             if latest[technique][vendor] == status
         ]
-    if args.write_suite:
+    if getattr(args, "expiring_only", False):
+        report["suite"] = _renewals(args, profiles, verdict)
+    elif args.write_suite:
         report["suite"] = write_check_suite(args, pending, withheld=verdict == "inconclusive")
     return report
 
@@ -388,6 +425,11 @@ def main() -> int:
     )
     cli.add_argument(
         "--write-suite", action=Once, type=Path, help="New YAML file for missing or expiring checks"
+    )
+    cli.add_argument(
+        "--expiring-only",
+        action="store_true",
+        help="Export renewals by deadline with --write-suite and positive --warn-days",
     )
     cli.add_argument("--limit", action=Once, type=int, help="Maximum checks to export (1 to 500)")
     cli.add_argument(
@@ -425,7 +467,8 @@ def main() -> int:
             reason=(
                 "Check evidence, preset, ages and pilot scope. "
                 "Only --technique and --also-from can repeat. "
-                "Gap limits require --history-days."
+                "Gap limits require --history-days. "
+                "Renewals require --write-suite and positive --warn-days."
             ),
         )
     print(json.dumps(report, indent=2))
