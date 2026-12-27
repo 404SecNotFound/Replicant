@@ -226,6 +226,12 @@ Claims that have not been validated against a live vendor build or a real host a
   ordered span across profiles and checks the reversed control. Offline
   CI exercises the high preset, including its outbound final stage.
 
+### Check every export in a REP-001 rule comparison for freshness
+
+- Add [per-seed observation times](tools/specificity.md#check-the-age-of-every-sample)
+  to the comparison across samples. A stale export blocks a current pass.
+  The report retains the measured outcome and earliest deadline.
+
 ### Verify rule improvements on separate REP-001 samples
 
 - [Compare two revisions across fixtures](tools/specificity.md#compare-revisions-across-separate-samples)

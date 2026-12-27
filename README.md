@@ -552,6 +552,8 @@ The runner keeps the original field and event expectations.
 [Check a rule change across separate samples](tools/specificity.md#compare-revisions-across-separate-samples)
 to require fewer false alerts on every fixture while retaining positives,
 first-alert timing and repeat counts.
+[Check the age of every sample](tools/specificity.md#check-the-age-of-every-sample)
+to find the first expiring baseline or candidate export.
 
 [Track synthetic rule quality over time](tools/specificity.md#track-changes-across-revisions)
 to compare each revision with its predecessor and the first observation.

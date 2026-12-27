@@ -17,11 +17,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 from typing import Any
 
 from tools import specificity as sp
-from tools.review_inputs import Once
+from tools.review_inputs import Once, export_age
+
+
+def _seed(raw: str) -> int:
+    if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or int(raw) >= 2**32:
+        raise ValueError("use unsigned 32-bit seeds")
+    return int(raw)
 
 
 def _samples(args: argparse.Namespace) -> list[tuple[int, Path, Path]]:
@@ -36,9 +43,7 @@ def _samples(args: argparse.Namespace) -> list[tuple[int, Path, Path]]:
     plans: set[int] = set()
     samples = []
     for raw, before, after in args.pair:
-        if not raw.isascii() or not raw.isdecimal() or len(raw) > 10 or int(raw) >= 2**32:
-            raise ValueError("use unsigned 32-bit seeds")
-        seed = int(raw)
+        seed = _seed(raw)
         # Each fixture builds consecutive plans, starting at its supplied seed.
         group = range(seed, seed + sp.PLAN_GROUPS)
         if not plans.isdisjoint(group):
@@ -46,6 +51,32 @@ def _samples(args: argparse.Namespace) -> list[tuple[int, Path, Path]]:
         plans.update(group)
         samples.append((seed, Path(before), Path(after)))
     return samples
+
+
+def _ages(
+    args: argparse.Namespace, seeds: set[int], now: int
+) -> dict[int, dict[str, dict[str, Any]]]:
+    """Bind owner-supplied times by plan, never by argument position or file mtime."""
+    if args.max_days is None and not args.observed_at:
+        return {}
+    if args.max_days is None or args.max_days < 1:
+        raise ValueError("supply a positive --max-days with observation times")
+    ages: dict[int, dict[str, dict[str, Any]]] = {}
+    for raw, first, second in args.observed_at:
+        seed = _seed(raw)
+        if seed not in seeds or seed in ages:
+            raise ValueError("supply one observation pair for each selected seed")
+        ages[seed] = {}
+        for side, stamp in (("baseline", first), ("candidate", second)):
+            if not stamp.isascii() or not stamp.isdecimal() or len(stamp) > 19:
+                raise ValueError("use Unix seconds for each observation")
+            age = export_age(int(stamp), now, args.max_days)
+            if age["status"] == "invalid":
+                raise ValueError("observation times must be positive and cannot be future")
+            ages[seed][side] = age
+    if ages.keys() != seeds:
+        raise ValueError("supply both observation times for every seed")
+    return ages
 
 
 def _summary(seed: int, report: dict[str, Any], minimum: int) -> dict[str, Any]:
@@ -80,6 +111,8 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     )
     try:
         pairs = _samples(args)
+        now = int(time.time())
+        ages = _ages(args, {seed for seed, _, _ in pairs}, now)
     except ValueError as exc:
         return dict(result, reason=str(exc))
     rows = []
@@ -123,7 +156,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         "baseline_false_alerts",
         "candidate_false_alerts",
     )
-    return dict(
+    panel = dict(
         result,
         samples=rows,
         totals={name: sum(row[name] for row in rows) for name in fields},
@@ -131,6 +164,25 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         max_false_alerts=args.max_false_alerts,
         verdict="fail" if any(row["failed"] for row in rows) else "pass",
     )
+    if ages:
+        expiry = min(side["expires_at"] for pair in ages.values() for side in pair.values())
+        panel["age"] = dict(
+            as_of=now,
+            max_days=args.max_days,
+            expires_at=expiry,
+            status="stale" if now >= expiry else "current",
+        )
+        panel["measured_verdict"] = panel["verdict"]
+        for row in rows:
+            row["age"] = ages[row["seed"]]
+            row["measured_verdict"] = row["verdict"]
+            if row["verdict"] == "pass" and any(
+                item["status"] == "stale" for item in row["age"].values()
+            ):
+                row["verdict"] = "inconclusive"
+        if panel["verdict"] == "pass" and now >= expiry:
+            panel["verdict"] = "inconclusive"
+    return panel
 
 
 def main() -> int:
@@ -155,6 +207,17 @@ def main() -> int:
         type=int,
         action=Once,
         help="Maximum candidate false alerts on each sample",
+    )
+    parser.add_argument(
+        "--max-days", type=int, action=Once, help="Maximum age of every observation in days"
+    )
+    parser.add_argument(
+        "--observed-at",
+        nargs=3,
+        action="append",
+        default=[],
+        metavar=("SEED", "BASELINE", "CANDIDATE"),
+        help="Unix seconds for each export. Repeat for each seed with --max-days.",
     )
     report = review(parser.parse_args())
     print(json.dumps(report, indent=2))
