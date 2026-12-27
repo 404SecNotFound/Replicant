@@ -79,6 +79,41 @@ ownership. The challenge has a different telemetry digest. Keep its files
 separate from the standard benchmark and use its own `comparison.json`.
 The standard scoring and panel commands expect the original fixture.
 
+### Compare the same rule on both histories
+
+Run a single rule revision and parser against each fixture. Keep the seed
+and observation bounds fixed. Supply the standard export first and the
+ongoing export second. Both must include the complete parsed event rows.
+The tool regenerates each fixture locally, checks its digest and counts
+each copy of a row. It uses the evaluation window for both measurements.
+
+For a local example, create both queue trials in fresh directories. Expect
+exit 1 from the ongoing trial and the final command.
+
+```bash
+python -m tools.cadence_trial out/standard --seed 1337
+python -m tools.cadence_trial out/ongoing --seed 1337 --ongoing
+python -m tools.history_impact out/standard/reference.json out/ongoing/reference.json --seed 1337
+python -m tools.history_impact out/standard/primary.json out/ongoing/primary.json --seed 1337
+```
+
+The reference comparison passes even though each export includes six
+scheduled-service alerts. The primary comparison loses six positives
+despite zero benign alerts in either primary queue. Keep the separate
+queues for review. This experiment measures sensitivity to input history.
+It cannot establish service ownership or a live detection rate.
+
+- Exit 0 requires all positives in both exports and no later first alert,
+  extra positive repeat or increased benign count on any entity.
+- Exit 1 identifies a measured failure. `lost` counts positives detected
+  only on the standard input, `recovered` counts those found only on the
+  ongoing input and `missed_both` counts persistent misses. All three
+  represent a miss on at least one input. Match each one-based `case`
+  to the corresponding entry in the ongoing fixture's `truth.json`.
+  The report includes improvements with an empty `issues` list.
+- Exit 2 withholds measurements on incomplete or mismatched inputs.
+  Check the seed, export order, query bounds and rule and parser revisions.
+
 ## Try the comparison without lab data
 
 Run the exercise in a fresh directory. The helper generates one CEF file
