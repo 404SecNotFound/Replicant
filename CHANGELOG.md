@@ -187,6 +187,13 @@ Claims that have not been validated against a live vendor build or a real host a
   now reports which whole-second timeouts preserve planned groups and
   when tuple reuse makes recovery impossible. Session ID gaps stay open.
 
+### Schedule local renewals from the latest passing requests
+
+- Both [validation reports](tools/validation_report.md#schedule-local-renewals)
+  show the first renewal deadline and count due within the warning window.
+  The analyst page lists the specific runs to renew, keeping earlier
+  results and failures in the inventory.
+
 ### Distinguish recovered requests from outstanding failures
 
 - Both [validation reports](tools/validation_report.md#identify-recoveries-and-outstanding-failures)

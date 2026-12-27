@@ -64,6 +64,25 @@ Raising the delay limit to 1369 seconds keeps all twelve within it.
   file generation. Use the [release review](release_readiness.md) for
   a decision that can block an offline release.
 
+## Schedule local renewals
+
+**Upcoming local renewals** counts standard requests whose latest run
+passed, remains current and expires within `--warn-days`. Both pages
+give the earliest expiry across all such passes, including those beyond
+the warning window. With `--warn-days 0` the count stays at zero and the
+first deadline remains visible.
+
+The analyst page lists due requests in deadline order, with each run ID,
+technique, intensity, seed, tier and transport. The brief omits the list.
+For example, if a 29-day-old TCP pass was repeated yesterday, only the
+new pass sets the renewal date. A separate plan can still be due today.
+
+Review failed, stale and nonstandard runs separately. If the
+[latest request summary](#identify-recoveries-and-outstanding-failures)
+is withheld, the renewal list is also withheld. **Evidence deadlines**
+retains the wider inventory, including earlier runs, synthetic comparisons
+and lab pairs. Its counts can exceed the number of local renewals.
+
 ## Plan the next review
 
 Both pages list the first UTC second when evidence in each category
