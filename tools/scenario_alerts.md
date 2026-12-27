@@ -71,6 +71,40 @@ attribution remain the reviewer's responsibility.
   export first. Reports omit raw lines, labels and alert identifiers.
   Delivery and live detection remain unmeasured.
 
+## Check the age of all three exports
+
+Record when the parser produced the saved export and when each rule
+revision was evaluated on it. Supply these three Unix timestamps in
+that order with a positive whole-day limit. The dates are operator
+observations. The tool cannot authenticate them. Synthetic event times,
+query bounds and local file timestamps cannot date an evaluation.
+
+The following example uses the exercise files above and deliberately
+historical timestamps. Expect exit 2 on a current clock.
+
+```sh
+python -m tools.scenario_alerts --scenario SCEN-004 --seed 1337 \
+  --parsed out/example/local.json \
+  --compare out/example/baseline.json out/example/unchanged.json \
+  --observed-at 1700000000 1700000600 1700001200 --max-days 30
+```
+
+Each observation stays current through its timestamp plus the allowed
+number of 86,400-second days. `age.inputs` shows the first stale second
+for each file. `age.expires_at` is the earliest of those deadlines.
+A later rule evaluation cannot renew an old parse.
+
+A stale `no_regression` becomes `inconclusive` with exit 2. The
+`measured_verdict` and historical counts remain available. A measured
+regression still exits 1. To exclude persistent misses and noise,
+also set `--require-clean`.
+
+Supply the age options together and only once, with `--parsed` and
+`--compare`. Rule evaluations can occur in either order, both at or
+after the parse. Invalid or future dates, conflicting files and incomplete
+evidence return exit 2 without measurements. Omit the two age options
+to compare saved results without a freshness decision.
+
 ## Trace benign records across revisions
 
 Look at `benign_support` to find a false alert that moved to another

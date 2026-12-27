@@ -67,6 +67,12 @@ Claims that have not been validated against a live vendor build or a real host a
   low-preset record, including rows beyond the evidence sample. It reports
   the first faulty line and flags changes to mappings and planned counts.
 
+### Check scenario alert evidence for expiration
+
+- [Date all three inputs](tools/scenario_alerts.md#check-the-age-of-all-three-exports)
+  to a SCEN-004 or SCEN-005 comparison. Stale evidence blocks a current
+  pass while keeping measured regressions visible.
+
 ### Compare rule alerts across multi-stage fixtures
 
 - [Scenario alerts](tools/scenario_alerts.md) checks both revisions
