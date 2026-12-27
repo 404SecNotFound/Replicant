@@ -18,8 +18,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import time
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -38,6 +40,7 @@ from tools import count_windows, dns_review, session_review
 from tools.evidence_json import load_evidence
 from tools.parser_faults import Faults, compare_faults
 from tools.plan_evidence import verify_plan
+from tools.review_inputs import Once, export_age
 
 # Each reference currently covers one logical family. Compare only its documented pivots.
 _NETWORK = ("src", "dst", "dpt", "proto", "eventtime")
@@ -269,6 +272,44 @@ def _read_export(path: Path, digest: str) -> tuple[Export, str]:
     return parsed, hashlib.sha256(data).hexdigest()
 
 
+def _age(
+    manifest: RunManifest,
+    days: int,
+    observations: dict[str, int],
+    now: int,
+) -> dict[str, Any]:
+    """Date the verified manifest and parser observations independently of CEF time."""
+    if not manifest.ended_at:
+        raise Inconclusive("missing plan completion time")
+    started = datetime.fromisoformat(manifest.started_at)
+    ended = datetime.fromisoformat(manifest.ended_at)
+    if started.utcoffset() is None or ended.utcoffset() is None or started > ended:
+        raise Inconclusive("check the plan clock and timezone")
+    stamps = {"plan": int(ended.timestamp()), **observations}
+    if not all(type(stamp) is int and 0 < stamp <= now for stamp in stamps.values()):
+        raise Inconclusive("check the maximum age and observation times")
+    inputs = {name: export_age(stamp, now, days) for name, stamp in stamps.items()}
+    first = min(stamps.values())
+    limiting = [name for name, stamp in stamps.items() if stamp == first]
+    earliest = inputs[limiting[0]]
+    return dict(
+        inputs=inputs,
+        as_of=now,
+        max_days=days,
+        status=earliest["status"],
+        expires_at=earliest["expires_at"],
+        expires_first=limiting,
+    )
+
+
+def _dated(report: dict[str, Any], age: dict[str, Any] | None) -> dict[str, Any]:
+    if age is not None:
+        report.update(age=age, measured_verdict=report["verdict"])
+        if age["status"] == "stale" and report["verdict"] == "pass":
+            report["verdict"] = "inconclusive"
+    return report
+
+
 def check(
     pack: Path,
     export: Path | None,
@@ -278,8 +319,18 @@ def check(
     dns: dns_review.Options | None = None,
     sessions: bool = False,
     counts: count_windows.Options | None = None,
+    max_days: int | None = None,
+    observed_at: tuple[int, ...] = (),
 ) -> dict[str, Any]:
     """Use the original typed plan as the oracle and hash the exact parser input."""
+    names: tuple[str, ...] = ("export",) if export is not None else ()
+    if baseline is not None:
+        names = ("baseline", "candidate")
+    if max_days is None:
+        if observed_at:
+            raise Inconclusive("observation times require --max-days")
+    elif type(max_days) is not int or max_days < 1 or len(observed_at) != len(names):
+        raise Inconclusive("use a positive age and one observation time per export")
     recipe = read_recipe(pack / "replay.json")
     if sum((sessions or baseline is not None, dns is not None, counts is not None)) > 1:
         raise Inconclusive("select only one review or comparison")
@@ -328,6 +379,9 @@ def check(
     manifest = RunManifest.model_validate(
         load_evidence((pack / "manifest.json").read_bytes()), strict=True
     )
+    age = None
+    if max_days is not None:
+        age = _age(manifest, max_days, dict(zip(names, observed_at, strict=True)), int(time.time()))
     sample = PlanSample.model_validate(load_evidence((pack / "telemetry.json").read_bytes()))
     raw = (pack / "telemetry.cef").read_bytes()
     sample_digest = hashlib.sha256(raw).hexdigest()
@@ -421,7 +475,7 @@ def check(
             if report["parser_verdict"] == "pass":
                 report["dns_review"] = dns_review.evaluate(plan, rows, dns)
                 report["verdict"] = report["dns_review"]["verdict"]
-        return report
+        return _dated(report, age)
 
     original, digest_before = _read_export(baseline, digest)
     if original.parser != candidate.parser or original.parser_revision == candidate.parser_revision:
@@ -451,7 +505,7 @@ def check(
                 report["regression"] = None
             if new["verdict"] == "pass":
                 report["verdict"] = "inconclusive"
-    return report
+    return _dated(report, age)
 
 
 def main() -> int:
@@ -459,16 +513,22 @@ def main() -> int:
     cli.add_argument("pack", type=Path, help="trusted unpacked plan evidence directory")
     source = cli.add_mutually_exclusive_group(required=True)
     source.add_argument("--local", action="store_true", help="parse locally rendered synthetic CEF")
-    source.add_argument("--export", type=Path, help="complete normalized parser export JSON")
+    source.add_argument(
+        "--export", action=Once, type=Path, help="complete normalized parser export JSON"
+    )
     source.add_argument(
         "--compare",
+        action=Once,
         type=Path,
         nargs=2,
         metavar=("BASELINE", "CANDIDATE"),
         help="compare two revisions of one parser on the same complete CEF input",
     )
     cli.add_argument(
-        "--full-cef", type=Path, help="complete file-only render, required for a sampled plan"
+        "--full-cef",
+        action=Once,
+        type=Path,
+        help="complete file-only render, required for a sampled plan",
     )
     cli.add_argument(
         "--count-review", action="store_true", help="Check REP-002, REP-003 or REP-010 counts"
@@ -497,8 +557,20 @@ def main() -> int:
         type=int,
         help="REP-020 lookback in seconds (default 30 days)",
     )
+    cli.add_argument(
+        "--max-days", type=int, action=Once, help="Maximum age of the plan and parser exports"
+    )
+    cli.add_argument(
+        "--observed-at",
+        type=int,
+        action="append",
+        default=[],
+        help="Unix seconds for one export. Repeat in baseline then candidate order with --compare",
+    )
     args = cli.parse_args()
     try:
+        if getattr(args, "repeated", False):
+            raise Inconclusive("supply each evidence source and age limit once")
         baseline, export = args.compare or (None, args.export)
         counts = None
         if args.count_review:
@@ -527,6 +599,8 @@ def main() -> int:
             dns=dns,
             sessions=args.session_review,
             counts=counts,
+            max_days=args.max_days,
+            observed_at=tuple(args.observed_at),
         )
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid or unreadable evidence"
