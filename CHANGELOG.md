@@ -6,6 +6,12 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ## [Unreleased]
 
+### Measure the effect of earlier REP-001 activity on one rule
+
+- [Compare two histories](tools/specificity.md#compare-the-same-rule-on-both-histories)
+  with the same rule revision. Check individual losses, recoveries, persistent
+  misses, delay, repeats and new benign alerts on synthetic exports.
+
 ### Measure ongoing REP-001 positives in both queues
 
 - [Test the primary queue](tools/specificity.md#test-ongoing-positives)

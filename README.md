@@ -533,6 +533,8 @@ to check how earlier traffic changes alert priority. The trial retains
 every alert, including scheduled services that still need review.
 [Challenge the primary queue](tools/specificity.md#test-ongoing-positives)
 with ongoing positives that share the same history as services.
+[Compare the same rule on both histories](tools/specificity.md#compare-the-same-rule-on-both-histories)
+to identify which detections disappear, slow down or start repeating.
 
 For a first comparison without lab exports, run the synthetic exercise.
 Open `out/cadence/EXERCISE.md` to see which positives were missed, where

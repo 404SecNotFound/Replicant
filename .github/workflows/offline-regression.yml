@@ -153,6 +153,20 @@ jobs:
           assert summary["primary_misses"] == summary["review_positive_cases"] == 6
           assert summary["reference_alerts"] == 18 and summary["review_alerts"] == 12
           PYTHON
+      - name: Compare one rule across standard and ongoing REP-001 histories
+        run: |
+          python -m tools.history_impact out/cadence-trial/reference.json out/ongoing/reference.json
+          status=0
+          python -m tools.history_impact out/cadence-trial/primary.json out/ongoing/primary.json > out/history-impact.json || status=$?
+          test "$status" -eq 1
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("out/history-impact.json").read_bytes())
+          assert report["verdict"] == "fail" and report["lost"] == 6
+          assert report["missed_both"] == report["recovered"] == 0
+          assert report["standard"]["false_alerts"] == report["ongoing"]["false_alerts"] == 0
+          PYTHON
       - name: Reject a flat series above the synthetic false alert limit
         run: |
           status=0
