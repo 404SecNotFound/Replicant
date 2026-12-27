@@ -86,6 +86,13 @@ Claims that have not been validated against a live vendor build or a real host a
   checks units, data types and labels. `--require-all` also blocks on
   planned signals without a native mapping.
 
+### Check scenario rule changes across vendor profiles
+
+- [Compare both revisions](tools/scenario_alerts.md#compare-the-same-rule-across-profiles)
+  on FortiGate, Palo Alto and Check Point using one SCEN-004 or SCEN-005
+  plan. Require a clean candidate on each profile and optionally set
+  a common alert delay limit.
+
 ### Compare normalized scenario exports across profiles
 
 - [Parser comparison](tools/scenario_check.md#compare-all-three-profiles)

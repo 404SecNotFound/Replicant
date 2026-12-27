@@ -198,6 +198,31 @@ jobs:
           assert report["freshness"] == "stale"
           assert report["trend_verdict"] == "no_regression"
           PYTHON
+      - name: Require complete scenario alerts on all three synthetic profiles
+        shell: bash
+        run: |
+          profiles=()
+          for vendor in fortigate paloalto checkpoint; do
+            dir="out/profiles/$vendor"
+            python -m tools.scenario_alerts --scenario SCEN-005 --seed 1337 \
+              --vendor "$vendor" --exercise "$dir"
+            profiles+=(--profile "$vendor" "$dir/local.json" "$dir/baseline.json" "$dir/unchanged.json")
+          done
+          python -m tools.scenario_matrix --scenario SCEN-005 --seed 1337 "${profiles[@]}" \
+            --max-delay-seconds 812 > out/scenario-matrix.json
+          status=0
+          python -m tools.scenario_matrix --scenario SCEN-005 --seed 1337 "${profiles[@]}" \
+            --max-delay-seconds 811 > out/scenario-late.json || status=$?
+          test "$status" -eq 1
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          passed = json.loads(Path("out/scenario-matrix.json").read_bytes())
+          late = json.loads(Path("out/scenario-late.json").read_bytes())
+          assert passed["verdict"] == "pass" and passed["clean_profiles"] == 3
+          assert set(late["failed_profiles"]) == {"fortigate", "paloalto", "checkpoint"}
+          assert all(row["regressions"] == ["max_delay_seconds"] for row in late["profiles"].values())
+          PYTHON
       - name: Verify multi-stage alert scoring on deliberately constructed examples
         run: |
           mkdir -p out/alerts
