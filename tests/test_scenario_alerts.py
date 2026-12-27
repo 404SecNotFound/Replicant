@@ -321,9 +321,14 @@ def test_workflow_exercises_both():
     steps = yaml.safe_load(
         (Path(__file__).parents[1] / ".github/workflows/offline-regression.yml").read_text()
     )["jobs"]["regression"]["steps"]
-    [step] = [s for s in steps if "tools.scenario_alerts" in s.get("run", "")]
-    assert "if" not in step and not step.get("continue-on-error")
-    assert all(k in step["run"] for k in ["SCEN-004", "SCEN-005", "--exercise", "--seed 1337"])
+    # Additional comparisons can call the same CLI in their own workflow steps.
+    required = ("tools.scenario_alerts", "SCEN-004", "SCEN-005", "--exercise", "--seed 1337")
+    assert any(
+        "if" not in step
+        and not step.get("continue-on-error")
+        and all(token in step.get("run", "") for token in required)
+        for step in steps
+    )
 
 
 @pytest.mark.parametrize(

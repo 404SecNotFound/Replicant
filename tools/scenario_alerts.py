@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Annotated, Any
@@ -33,6 +34,7 @@ from replicant.scenario.composer import ComposedPlan, compose
 from replicant.scenario.engine import DEFAULT_ANCHOR_EPOCH
 from tools import scenario_check
 from tools.evidence_json import load_evidence
+from tools.review_inputs import Once, export_age
 from tools.scenario_check import Name
 
 
@@ -310,12 +312,52 @@ def _exercise(root: Path, plan: ComposedPlan, digest: str) -> dict[str, Any]:
     return dict(verdict="pass" if passed else "fail", cases=cases)
 
 
+def _age(args: argparse.Namespace, now: int) -> dict[str, Any] | None:
+    """Date the three saved inputs independently of the synthetic scenario clock."""
+    if getattr(args, "repeated", False):
+        raise ValueError("repeated option")
+    if args.max_days is None and args.observed_at is None:
+        return None
+    if (
+        not args.compare
+        or not args.parsed
+        or not args.observed_at
+        or not args.max_days
+        or args.max_days < 1
+    ):
+        raise ValueError("provide a parsed comparison, three observation times and a positive age")
+    parsed, baseline, candidate = args.observed_at
+    if not 0 < parsed <= min(baseline, candidate) or max(baseline, candidate) > now:
+        raise ValueError("invalid observation times")
+    inputs = {
+        name: export_age(stamp, now, args.max_days)
+        for name, stamp in zip(("parsed", "baseline", "candidate"), args.observed_at, strict=True)
+    }
+    expiry = min(record["expires_at"] for record in inputs.values())
+    return dict(
+        inputs=inputs,
+        as_of=now,
+        max_days=args.max_days,
+        expires_at=expiry,
+        status="stale" if now >= expiry else "current",
+    )
+
+
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--scenario", choices=("SCEN-004", "SCEN-005"), required=True)
     cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
     cli.add_argument("--seed", type=int, default=1337)
-    cli.add_argument("--parsed", type=Path)
+    cli.add_argument("--parsed", action=Once, type=Path)
+    cli.add_argument("--max-days", type=int, action=Once, help="Maximum age of all three inputs")
+    cli.add_argument(
+        "--observed-at",
+        type=int,
+        nargs=3,
+        action=Once,
+        metavar=("PARSED", "BASELINE", "CANDIDATE"),
+        help="Unix seconds for parser output and both rule observations. Requires --max-days",
+    )
     cli.add_argument("--require-clean", action="store_true")
     cli.add_argument(
         "--no-new-benign-hits",
@@ -334,10 +376,13 @@ def main() -> int:
         help="Require the first complete candidate alert within this many synthetic seconds",
     )
     mode = cli.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--compare", type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE"))
+    mode.add_argument(
+        "--compare", action=Once, type=Path, nargs=2, metavar=("BASELINE", "CANDIDATE")
+    )
     mode.add_argument("--exercise", type=Path, help="new directory for synthetic examples")
     args = cli.parse_args()
     try:
+        age = _age(args, int(time.time()))
         limits = args.max_delay_seconds or []
         if len(limits) > 1 or (limits and limits[0] < 0):
             raise ValueError("one nonnegative delay required")
@@ -369,6 +414,10 @@ def main() -> int:
                 no_new_benign_groups=args.no_new_benign_groups,
             )
         )
+        if age is not None:
+            result.update(age=age, measured_verdict=result["verdict"])
+            if age["status"] == "stale" and result["verdict"] == "no_regression":
+                result["verdict"] = "inconclusive"
         result.update(
             schema="replicant-scenario-alerts-1",
             scenario=args.scenario,
@@ -382,7 +431,7 @@ def main() -> int:
     except (KeyError, ValueError, OSError, OverflowError, RecursionError, TypeError):
         result = dict(
             verdict="inconclusive",
-            reason="Check parsed rows, query bounds, delay limit, revisions and alerts.",
+            reason="Check parsed rows, observation times, limits, query bounds and revisions.",
         )
     print(json.dumps(dict(result, delivery="not_run", detection="not_run"), indent=2))
     return {"pass": 0, "no_regression": 0, "regression": 1, "fail": 1, "inconclusive": 2}[
