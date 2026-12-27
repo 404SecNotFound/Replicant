@@ -453,6 +453,37 @@ addresses and revision names. Keep the original files for reproduction.
 Choose samples and limits before evaluating a change. Reserve fresh
 samples for a final check if you used earlier runs for tuning.
 
+### Check the age of every sample
+
+A recent retest of one seed cannot renew another. Use `--max-days`
+once with one `--observed-at SEED BASELINE CANDIDATE` per pair.
+Both timestamps are Unix seconds when the rule outputs were observed.
+Record them separately from the synthetic event times and file modification
+times. They are supplied by the operator. The report cannot authenticate them.
+
+The following example uses deliberately historical observations for the
+two exercises above. Expect exit 2 on a current clock.
+
+```bash
+python -m tools.rule_panel \
+  --pair 1337 out/first/noisy.json out/first/reference.json \
+  --pair 1343 out/second/noisy.json out/second/reference.json \
+  --observed-at 1337 1700000000 1700000600 \
+  --observed-at 1343 1700001200 1700001800 --max-days 30
+```
+
+The first stale second is the observation time plus the allowed number
+of 86,400-second days plus one second. The panel's `age.expires_at` is
+the earliest of those deadlines. Check each sample's `age.baseline`
+and `age.candidate` to locate the export that needs renewal.
+
+An expired pass becomes inconclusive. The report retains historical
+totals and `measured_verdict` at the sample and panel levels. A measured
+failure still exits 1 even when stale. Missing, repeated, unknown or
+invalid observation pairs, future times and nonpositive age limits
+produce exit 2 without totals. Omit both flags for a comparison with
+no freshness decision.
+
 ## Track changes across revisions
 
 Use `tools.quality_trends` with two or more complete [rule exports](#compare-rule-revisions).
