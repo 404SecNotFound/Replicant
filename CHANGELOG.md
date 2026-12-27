@@ -261,6 +261,11 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Review offline REP-001 release readiness
 
+- [False alert limits by role](tools/release_readiness.md#limit-false-alerts-by-role)
+  can block an offline release when scheduled services, workstations or
+  short sequences exceed their individual budgets. Unavailable rule
+  evidence leaves the checks unmeasured.
+
 - [Candidate alert limits](tools/release_readiness.md#limit-candidate-delay-and-repeats)
   can block releases for delayed first alerts or repeated alerts per
   detected positive. Missing detections remain a separate check.

@@ -38,6 +38,23 @@ python -m tools.release_readiness "$pack" --seed 1337 \
   --max-missed-positives 0 --max-false-alerts 6
 ```
 
+## Limit false alerts by role
+
+A total of six false alerts can hide persistent noise from scheduled
+services. Add `--max-role-alerts scheduled_service 5` to the example
+above to block that case, even if the baseline shows the same six alerts.
+Use `below_minimum` for short sequences and `workstation` for irregular
+traffic. Each limit counts all candidate alerts for the role, including
+repeats. Give each role at most once with a nonnegative integer maximum.
+
+The report records requested maxima in `role_limits`. With complete,
+current rule exports, `rules.role_checks` gives each maximum, observed
+count and pass decision. Equality passes. Excess alerts add `role:NAME`
+to `failed`. The overall limit still defaults to zero and per-entity
+regressions still block release. Missing or stale rule evidence leaves
+role counts unmeasured. An invalid role policy is inconclusive (exit 2).
+Omit the option to keep the original output.
+
 ## Limit candidate delay and repeats
 
 Add either or both options to a review with current rule exports.
@@ -182,7 +199,7 @@ PY
 python -m tools.release_readiness "$dir"/RUN-*/ --observed-at "$oldest" \
   --parser "$dir/before.json" "$dir/after.json" \
   --rules "$dir/rules/reference.json" "$dir/rules/unchanged.json" \
-  --max-false-alerts 6
+  --max-false-alerts 6 --max-role-alerts scheduled_service 6 --max-role-alerts workstation 0
 ```
 
 Expect 486 matched plan rows, 12 positives, zero misses and six false
