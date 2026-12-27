@@ -27,6 +27,36 @@ python -m tools.parser_check "$pack" --local
 Expect two matched rows. The offline regression workflow retains the
 low-preset plans and `fields.json` for each reference and renderer.
 
+## Check plan and export freshness
+
+Add `--max-days N` to limit reliance on old evidence. With `--local`,
+the plan manifest's completion time sets the deadline. With saved
+exports also supply one `--observed-at` per file, in the same order as
+the files. Use the actual observation times in Unix seconds.
+
+```sh
+python -m tools.parser_check "$pack" --local --max-days 30
+python -m tools.parser_check "$pack" --export parser.json --max-days 30 \
+  --observed-at "$OBSERVED"
+python -m tools.parser_check "$pack" --compare baseline.json candidate.json \
+  --max-days 30 --observed-at "$BASELINE_TIME" --observed-at "$CANDIDATE_TIME"
+```
+
+Read `age.inputs` for each clock. `age.expires_first` lists all inputs
+sharing the earliest deadline. `age.expires_at` is the first stale
+second, one second after the oldest observation reaches the maximum
+age. Replaying a plan, changing file dates or producing a full render
+cannot extend the deadline. The operator attests to the export times.
+Synthetic event times do not measure observation age.
+
+The top-level `verdict` controls the exit status. An expired pass becomes
+inconclusive (exit 2). A measured fault still fails (exit 1). Read
+`measured_verdict` for the original result, including any DNS, count or
+session review. Use a positive maximum, valid plan timestamps with time
+zones and positive export times through the review second. Ambiguous
+sources, invalid times or a missing export time with an age limit prevent
+a score. Omit both timing options for the original undated comparison.
+
 ## Check a sampled plan
 
 A pack retains at most 10,000 records. If the plan is larger, supply a
