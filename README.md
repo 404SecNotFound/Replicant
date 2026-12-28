@@ -552,6 +552,8 @@ every alert, including scheduled services that still need review.
 with ongoing positives that share the same history as services.
 [Compare the same rule on both histories](tools/specificity.md#compare-the-same-rule-on-both-histories)
 to identify which detections disappear, slow down or start repeating.
+[Check the age of both histories](tools/specificity.md#date-both-history-exports)
+to catch an old export or a long gap between observations.
 
 For a first comparison without lab exports, run the synthetic exercise.
 Open `out/cadence/EXERCISE.md` to see which positives were missed, where

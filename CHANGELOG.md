@@ -11,6 +11,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Compare two histories](tools/specificity.md#compare-the-same-rule-on-both-histories)
   with the same rule revision. Check individual losses, recoveries, persistent
   misses, delay, repeats and new benign alerts on synthetic exports.
+- [Date both history exports](tools/specificity.md#date-both-history-exports)
+  and optionally limit the time between observations. Stale evidence
+  withholds a current pass while preserving measured losses.
 
 ### Measure ongoing REP-001 positives in both queues
 
