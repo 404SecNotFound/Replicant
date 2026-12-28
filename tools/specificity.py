@@ -323,6 +323,33 @@ def _positive_change(
     )
 
 
+def relative_summary(pair: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Summarize only increases on cases detected by both revisions."""
+    limits = pair.get("limits", {})
+    changes = pair.get("positive_changes", [])
+    shared = pair["compared_positives"]
+    checks = {}
+    for name, key in (
+        ("delay_increase", "delay_delta_seconds"),
+        ("extra_repeats", "repeat_delta"),
+    ):
+        maximum = limits.get(f"max_{name}")
+        if maximum is None:
+            continue
+        # Unchanged positives do not appear in positive_changes. Keep them
+        # in the denominator and report zero when every change improves.
+        increases = [row[key] for row in changes if row[key] > 0]
+        exceeded = sum(value > maximum for value in increases)
+        checks[name] = dict(
+            maximum=maximum,
+            observed=max(increases, default=0) if shared else None,
+            evaluated=shared,
+            exceeded=exceeded,
+            passed=not exceeded if shared else None,
+        )
+    return checks
+
+
 def _positive_checks(
     truth: dict[str, Any], matches: AlertTimes, limits: dict[str, int]
 ) -> list[dict[str, Any]] | None:

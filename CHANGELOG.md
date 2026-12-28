@@ -308,6 +308,10 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Review offline REP-001 release readiness
 
+- [Relative alert limits](tools/release_readiness.md#limit-increases-against-the-baseline)
+  can block a candidate when one shared detection slows down or repeats
+  more often. Without shared detections the requested checks stay untested.
+
 - [False alert limits by role](tools/release_readiness.md#limit-false-alerts-by-role)
   can block an offline release when scheduled services, workstations or
   short sequences exceed their individual budgets. Unavailable rule

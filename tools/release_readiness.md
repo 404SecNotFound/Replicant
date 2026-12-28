@@ -79,6 +79,28 @@ the review is inconclusive. Omitting both options preserves the original
 review output. Use the [rule comparison](specificity.md#limit-delay-and-repeats-on-each-detection)
 privately to inspect individual cases.
 
+## Limit increases against the baseline
+
+To catch a slowdown or extra alerts on an individual case, add
+`--max-delay-increase 4 --max-extra-repeats 0` to the review. Use either
+option or both. Supply each once with a nonnegative integer. In this
+example, a first alert four seconds later than the baseline passes.
+Five seconds later blocks release, even if another case improves by
+ten seconds. A single additional repeat also blocks release.
+
+`rules.relative_checks` counts every positive detected by both revisions,
+including unchanged cases. For each requested limit it reports the
+maximum allowed, largest increase (zero if none), cases evaluated,
+cases over the limit and pass decision. Violations add `delay_increase`
+or `extra_repeats` to `failed`. The separate `rules.regression` flag
+still tracks new misses and noisier benign entities.
+
+With no shared detections, the observation and pass decision are null.
+The checks are untested and the review exits 2 unless a known failure
+already blocks release (exit 1). Combine these limits with the
+[candidate limits](#limit-candidate-delay-and-repeats) to cover
+newly detected cases and delays or repeats present in both revisions.
+
 ## Date each export separately
 
 To identify exactly which input needs refreshing, replace the shared
@@ -153,7 +175,8 @@ complete. The checker still verifies the supplied files.
 - A new missed positive or an increase in benign alerts for **any one
   entity** blocks the candidate even within the absolute limits. Read
   `new_misses`, `noisier_entities`, the totals and `false_alerts_by_role`.
-  Use the [rule comparison](specificity.md) to compare changes in delay and repeats.
+  [Set relative limits](#limit-increases-against-the-baseline) to block
+  increases in delay and repeats on shared detections.
 - Missing exports leave their stage untested. Independent measurements
   remain visible. The two rule exports must identify the same parser
   revision as the candidate parser export. The owner must confirm that

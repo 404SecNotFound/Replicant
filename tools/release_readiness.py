@@ -113,10 +113,12 @@ def _rules(
     if roles:
         specificity._check_roles(comparison, roles, comparison=True)
         result["role_checks"] = comparison["role_checks"]
-    if limits:
+    if "positive_checks" in comparison:
         result["positive_checks"] = specificity._positive_summary(
             comparison["positive_checks"], comparison["limits"]
         )
+    if "delay_increase" in limits or "extra_repeats" in limits:
+        result["relative_checks"] = specificity.relative_summary(comparison)
     return result
 
 
@@ -126,7 +128,7 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     limits = dict(missed_positives=args.max_missed_positives, false_alerts=args.max_false_alerts)
     positive_limits = {
         key: value
-        for key in ("delay_seconds", "positive_repeats")
+        for key in ("delay_seconds", "positive_repeats", "delay_increase", "extra_repeats")
         if (value := getattr(args, f"max_{key}", None)) is not None
     }
     required = sorted(set(REQUIRED).union(args.require_check))
@@ -256,6 +258,11 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
                     gaps[name] = "no candidate positive alerts to measure"
                 elif not check["passed"]:
                     failed.append(name)
+            for name, check in rules.get("relative_checks", {}).items():
+                if check["passed"] is None:
+                    gaps[name] = "no shared positive alerts to compare"
+                elif not check["passed"]:
+                    failed.append(name)
             if (
                 "parser" in report
                 and report["parser"]["candidate_revision"] != rules["parser_revision"]
@@ -318,6 +325,18 @@ def main() -> int:
         action=Once,
         type=int,
         help="Maximum additional alerts per detected positive",
+    )
+    cli.add_argument(
+        "--max-delay-increase",
+        action=Once,
+        type=int,
+        help="Maximum increase in first-alert delay (seconds) on each shared positive",
+    )
+    cli.add_argument(
+        "--max-extra-repeats",
+        action=Once,
+        type=int,
+        help="Maximum increase in repeat alerts on each shared positive",
     )
     cli.add_argument(
         "--require-check", action="append", default=[], help="additional plan check ID"
