@@ -288,3 +288,79 @@ def test_bad_catalog_receipt_blocks_even_with_clean_smoke(
     assert actual == code and d["verdict"] == ("blocked" if code == 1 else "inconclusive")
     if code == 1:
         assert d["differences"]
+
+
+@pytest.mark.parametrize(
+    "suite,case,component",
+    [
+        ("smoke", "cadence", "parser"),
+        ("smoke", "cp-session", "renderer"),
+        ("smoke", "pan-session", "receiver"),
+        ("smoke", "grouped-ports", "contract"),
+        ("catalog", "REP-011-paloalto", "technique"),
+        ("catalog", "REP-001-checkpoint", "engine"),
+        ("catalog", "REP-024-fortigate", "synthetic_roles"),
+        ("catalog", "REP-054-checkpoint", "role_checks"),
+    ],
+)
+def test_checkout_component_drift_blocks_clean_plans(
+    packet, monkeypatch, capsys, suite, case, component
+):
+    path = packet / suite / "results.json"
+    report = json.loads(path.read_bytes())
+    row = next(r for r in report["results"] if r["case"]["id"] == case)
+    assert component in row["component_sha256"]
+    row["component_sha256"][component] = "1" * 64
+    path.write_text(json.dumps(report))
+    code, result = run(packet, monkeypatch, capsys)
+    assert code == 1 and result["verdict"] == "blocked"
+    assert result["differences"] == [f"{suite}/{case} checkout component changed: {component}"]
+
+
+@pytest.mark.parametrize("change", ["parser", "receipt", "rule_id"])
+def test_consistent_but_old_catalog_receipts_cannot_pass(summaries, monkeypatch, capsys, change):
+    # Make all the relevant rows agree with each other but differ from this checkout.
+    for suite in ("catalog", "smoke", "receipts"):
+        path = summaries / suite / "results.json"
+        report = json.loads(path.read_bytes())
+        for row in report["results"]:
+            if change == "rule_id":
+                row["rule_id"] = "private-value"
+            elif change in row["component_sha256"]:
+                row["component_sha256"][change] = "2" * 64
+        path.write_text(json.dumps(report))
+    code, result = run(summaries, monkeypatch, capsys, "--require-receipts")
+    assert code == 1 and result["verdict"] == "blocked"
+    affected = {s.split("/")[0] for s in result["differences"]}
+    assert affected == (
+        {"smoke", "receipts"} if change == "receipt" else {"smoke", "catalog", "receipts"}
+    )
+
+
+@pytest.mark.parametrize("fault", ["unknown", "missing_role", "transport_on_plan"])
+def test_checkout_component_set_is_exact_and_labels_are_private(packet, monkeypatch, capsys, fault):
+    path = packet / "catalog/results.json"
+    report = json.loads(path.read_bytes())
+    row = next(r for r in report["results"] if r["case"]["id"] == "REP-054-checkpoint")
+    components = row["component_sha256"]
+    if fault == "missing_role":
+        del components["synthetic_roles"]
+    else:
+        components["private_label" if fault == "unknown" else "syslog"] = "0" * 64
+    path.write_text(json.dumps(report))
+    code, result = run(packet, monkeypatch, capsys)
+    assert code == 1 and len(result["differences"]) == 1
+    assert result["differences"][0].startswith("catalog/REP-054-checkpoint ")
+    assert "private_label" not in json.dumps(result)
+
+
+def test_reused_run_between_smoke_and_catalog_is_inconclusive_without_receipts(
+    packet, monkeypatch, capsys
+):
+    path = packet / "catalog/results.json"
+    report = json.loads(path.read_bytes())
+    smoke = json.loads((packet / "smoke/results.json").read_bytes())
+    report["results"][0]["run_id"] = smoke["results"][0]["run_id"]
+    path.write_text(json.dumps(report))
+    code, result = run(packet, monkeypatch, capsys)
+    assert code == 2 and result["verdict"] == "inconclusive"
