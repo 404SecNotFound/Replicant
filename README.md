@@ -580,6 +580,8 @@ to flag an overdue retest while keeping the historical results.
 between observations and optionally limit the longest gap even after a fresh test.
 [Apply absolute limits](tools/specificity.md#check-limits-across-revisions)
 to catch persistent misses and noise even when the totals stay flat.
+[Track false alerts by role](tools/specificity.md#track-false-alerts-by-role-across-revisions)
+to see which roles still exceed their limits after a tuning change.
 [Check delay and repeats across revisions](tools/specificity.md#check-delay-and-repeats-across-revisions)
 to see how many detections exceeded a limit and when consecutive failures began.
 [Limit increases against both baselines](tools/specificity.md#limit-increases-against-both-baselines)
