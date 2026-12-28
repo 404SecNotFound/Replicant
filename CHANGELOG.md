@@ -643,6 +643,10 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 
 ### Prioritize offline evidence by ATT&CK mapping
 
+- [Require time before expiry](tools/attack_gaps.md#require-time-before-expiry)
+  on focused plan and receipt pairs. Shortfalls identify the limiting
+  measurements and the number of seconds missing for the review.
+
 - [Require current local evidence](tools/attack_gaps.md#require-current-evidence-for-selected-mappings)
   for all entries mapped to selected ATT&CK IDs. The optional check
   identifies missing or stale pairs, reports failures and withholds

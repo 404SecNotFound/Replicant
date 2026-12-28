@@ -63,12 +63,13 @@ def _priority(plan: str, receipt: str) -> str:
 
 
 def _focus_check(
-    report: dict[str, Any], focus: set[str], runs: list[dict[str, Any]]
+    report: dict[str, Any], focus: set[str], runs: list[dict[str, Any]], minimum: int | None = None
 ) -> dict[str, Any]:
     """Require a current local pair for the union of exact catalog matches."""
     matches: dict[str, list[str]] = {key: [] for key in sorted(focus)}
     gaps = {}
     current = {}
+    shortfalls = []
     for row in report["entries"]:
         if not row["focus"]:
             continue
@@ -77,7 +78,21 @@ def _focus_check(
             matches[key].append(entry)
         if row["priority"] in ("current", "expiring"):
             ended = min(row["plan"]["ended"], row["receipt"]["ended"])
-            current[entry] = expires_at(ended, report["max_days"])
+            deadline = expires_at(ended, report["max_days"])
+            current[entry] = deadline
+            remaining = deadline - report["as_of"]
+            if minimum is not None and remaining < minimum:
+                shortfalls.append(
+                    dict(
+                        technique=entry,
+                        expires_at=deadline,
+                        seconds_remaining=remaining,
+                        short_by_seconds=minimum - remaining,
+                        expires_first=[
+                            key for key in ("plan", "receipt") if row[key]["ended"] == ended
+                        ],
+                    )
+                )
         else:
             gaps[entry] = row["priority"]
 
@@ -87,11 +102,11 @@ def _focus_check(
     )
     if report["invalid"] or report["unmapped"] or uncertain:
         verdict = "inconclusive"
-    elif gaps:
+    elif gaps or shortfalls:
         verdict = "action_required"
     else:
         verdict = "current"
-    return dict(
+    decision: dict[str, Any] = dict(
         verdict=verdict,
         matches={key: sorted(ids) for key, ids in matches.items()},
         current=sorted(current),
@@ -99,11 +114,21 @@ def _focus_check(
         uncertain_runs=uncertain,
         expires_at=min(current.values()) if verdict == "current" else None,
     )
+    if minimum is not None:
+        decision["minimum_remaining_seconds"] = minimum
+        if verdict != "inconclusive":
+            decision["shortfalls"] = sorted(
+                shortfalls, key=lambda item: (item["expires_at"], item["technique"])
+            )
+    return decision
 
 
 def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
     focus = set(args.focus)
     require_focus = getattr(args, "require_current_focus", False)
+    minimum = getattr(args, "min_remaining_seconds", None)
+    if minimum is not None and (not require_focus or minimum < 0):
+        raise ValueError("a nonnegative remaining time requires a focus check")
     if require_focus and (not focus or args.write_suite):
         raise ValueError("a focus check requires IDs and cannot export a suite")
     if args.warn_days is not None and args.warn_days < 0:
@@ -223,7 +248,7 @@ def report(args: argparse.Namespace, now: int) -> dict[str, Any]:
             next_pair_expiry=min(deadlines, default=None),
         )
     if require_focus:
-        result["focus_check"] = _focus_check(result, focus, data["runs"])
+        result["focus_check"] = _focus_check(result, focus, data["runs"], minimum)
     return result
 
 
@@ -317,6 +342,12 @@ def main() -> int:
         "--require-current-focus",
         action="store_true",
         help="Require current plan and receipt passes for every exact focus match (read only)",
+    )
+    cli.add_argument(
+        "--min-remaining-seconds",
+        type=int,
+        action=Once,
+        help="Minimum time before each pair expires. Requires --require-current-focus.",
     )
     cli.add_argument(
         "--write-suite",
