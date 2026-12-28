@@ -176,6 +176,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Count windows](tools/count_windows.md) checks paired REP-002, REP-003
   and REP-010 fixtures across profiles. It reports missed positives,
   benign matches and the inclusive range separating the sampled groups.
+- [Find every passing window length](tools/count_windows.md#find-the-window-range-for-one-threshold)
+  for a fixed count with `--window-range`. Trace the limiting rows across
+  seeds, presets and profiles or on a single verified parser export.
 
 ### Compare rule field requirements across profiles
 

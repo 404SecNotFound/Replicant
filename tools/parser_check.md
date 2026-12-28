@@ -414,6 +414,13 @@ REP-002 and REP-003 or 6 for REP-010. Supply one positive threshold and
 repeat `--window-seconds` with distinct positive values to compare windows.
 Use this mode separately from DNS, session and parser revision comparisons.
 
+Add `--window-range` to `--count-review` to find the [inclusive range of
+window lengths](count_windows.md#find-the-window-range-for-one-threshold)
+for the chosen count. Read `count_review.window_range` for this single
+pack. The source lines use the original plan order even when the export
+is shuffled. A passing interval does not change the requested window's
+verdict.
+
 Read `parser_verdict` first. Any line or field mismatch withholds
 `count_review`. On a clean parse, each entry in `count_review.windows`
 gives the [peaks, ranges and source lines](count_windows.md#read-a-threshold-test)

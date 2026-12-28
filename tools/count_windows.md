@@ -52,6 +52,49 @@ benign peak through the positive peak for this sample. Check
 and seeds before interpreting a range. Synthetic separation establishes
 neither a production threshold nor behavior of a deployed parser.
 
+## Find the window range for one threshold
+
+Use `--window-range` to find all positive integer window lengths that
+separate the paired groups at your chosen count. This option also works
+when the requested test window fails. The command still grades the
+requested windows, defaulting to 60 seconds.
+
+```sh
+python -m tools.count_windows REP-003 --seed 1337 --seed 42 \
+  --intensity low --intensity medium --threshold 11 --window-range \
+  --window-seconds 12 --window-seconds 66
+```
+
+This example passes from 12 through 66 seconds across all four plans
+and three profiles. At 11 seconds at least one positive group falls
+short. At 67 seconds at least one benign group reaches the threshold.
+
+The calculation uses the same parsed rows and distinct-value rules as
+the requested tests. It finds the shortest elapsed span reaching the
+threshold in each group, then adds one second for the open lower edge.
+It never pools groups across samples. A larger window cannot reduce a
+peak count, so the intersection is one interval or empty.
+
+Read `window_range.status` before using the bounds.
+
+- `available` gives inclusive `minimum_seconds` and `maximum_seconds`.
+  The last positive group to qualify sets the minimum. The earliest
+  benign crossing sets the first unsafe length, one above the maximum.
+  A null maximum means no benign group in these fixtures ever reached
+  the count. It cannot establish safety beyond the observed data.
+- `conflict` means benign activity reaches the count at a window length
+  needed by a positive group or sooner. No length separates all samples.
+- `unreachable` identifies the first sample where the entire positive
+  group falls short. `field_blocker` withholds bounds when any profile
+  fails field validation.
+
+For `available` and `conflict`, inspect `positive` and `benign` for
+the limiting samples. Each crossing gives the window length, one-based
+`start_line` and `end_line`. Tied samples use request order. Within
+a sample, equal benign spans use the lowest finishing source line.
+The lines identify the ends of the matching group. Interleaved records
+from other groups do not contribute.
+
 ## Evidence and exits
 
 The helper verifies the control counts, paired values and disjoint

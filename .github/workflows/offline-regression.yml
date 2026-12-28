@@ -349,6 +349,15 @@ jobs:
           python -m tools.count_windows REP-003 --seed 1337 --seed 42 \
             --intensity low --intensity medium --window-seconds 60 --window-seconds 300 \
             --threshold 52 > out/counts/comparison.json
+          python -m tools.count_windows REP-003 --seed 1337 --seed 42 \
+            --intensity low --intensity medium --window-seconds 12 --window-seconds 66 \
+            --threshold 11 --window-range > out/counts/bounds.json
+          python - <<'PYTHON'
+          import json
+          from pathlib import Path
+          bounds = json.loads(Path("out/counts/bounds.json").read_bytes())["window_range"]
+          assert bounds["minimum_seconds"] == 12 and bounds["maximum_seconds"] == 66
+          PYTHON
       - name: Check count windows on verified parser input
         run: |
           mkdir -p out/parser-counts
