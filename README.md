@@ -509,6 +509,8 @@ which synthetic export expires first. Supply both times in Unix seconds.
 [Show candidate limits](tools/validation_report.md#show-candidate-limits)
 for missed detections, false alerts, first-alert delay and repeats.
 Both pages distinguish an existing problem from a new regression.
+[Compare false alerts by role](tools/validation_report.md#compare-false-alerts-by-role)
+to see which groups exceed their limits even when the overall count passes.
 
 The following helpers run from a source checkout with Replicant installed.
 Use a new output directory for each run. Keep lab data outside the repository.

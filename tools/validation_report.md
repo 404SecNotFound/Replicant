@@ -64,6 +64,36 @@ Raising the delay limit to 1369 seconds keeps all twelve within it.
   file generation. Use the [release review](release_readiness.md) for
   a decision that can block an offline release.
 
+## Compare false alerts by role
+
+A total of six false alerts may fit the overall limit while all six
+come from scheduled services. Use the same exercise
+files to check that distribution on both pages.
+
+```sh
+python -m tools.validation_report "$dir/packs" --out "$dir/roles" \
+  --rules "$dir/rules/reference.json" "$dir/rules/unchanged.json" \
+  --observed-at "$oldest" --max-false-alerts 6 \
+  --max-role-alerts scheduled_service 5 --max-role-alerts workstation 0
+```
+
+The **False alert limits by role** table shows each requested role's
+baseline and candidate counts alongside the candidate limit. A role
+at its limit passes. In the unchanged example, scheduled services
+exceed the limit by one and workstations stay at zero. **Review
+priorities** names the roles over their limits. Neither result changes
+the separate comparison of misses and increases per benign entity.
+
+- Choose `scheduled_service`, `workstation` or `below_minimum` (short
+  sequences). Give each selected role once with a nonnegative integer.
+  Counts include repeat alerts. A total alert limit is optional.
+- The analyst page retains the counts for all benign roles. With stale,
+  incomplete or undated evidence, both pages withhold the role results.
+- An invalid role policy or missing `--rules` argument exits 2 before
+  writing either page. Exceeded limits appear in the reports. Use the
+  [release check](release_readiness.md#limit-false-alerts-by-role)
+  for an automated decision.
+
 ## Schedule local renewals
 
 **Upcoming local renewals** counts standard requests whose latest run
