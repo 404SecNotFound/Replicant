@@ -533,6 +533,11 @@ def main() -> int:
     cli.add_argument(
         "--count-review", action="store_true", help="Check REP-002, REP-003 or REP-010 counts"
     )
+    cli.add_argument(
+        "--window-range",
+        action="store_true",
+        help="Find the separating window range with --count-review",
+    )
     cli.add_argument("--window-seconds", type=int, action="append", help="Repeat for count windows")
     cli.add_argument("--threshold", type=int, action="append", help="One minimum count to match")
     cli.add_argument(
@@ -577,9 +582,11 @@ def main() -> int:
             if args.threshold and len(args.threshold) > 1:
                 raise Inconclusive("choose one count threshold")
             counts = count_windows.Options(
-                tuple(args.window_seconds or [60]), args.threshold[0] if args.threshold else None
+                tuple(args.window_seconds or [60]),
+                args.threshold[0] if args.threshold else None,
+                window_range=args.window_range,
             )
-        elif args.window_seconds or args.threshold:
+        elif args.window_seconds or args.threshold or args.window_range:
             raise Inconclusive("count options require --count-review")
         dns = None
         if args.dns_review:

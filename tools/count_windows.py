@@ -66,6 +66,74 @@ def measure(hits: list[Hit], seconds: int, threshold: int) -> tuple[int, int | N
     return peak, first
 
 
+def _shortest(hits: list[Hit], threshold: int) -> dict[str, int] | None:
+    """Find the tightest crossing, keeping the earliest finish on equal spans."""
+    ordered = sorted(hits)
+    active: Counter[str | int] = Counter()
+    left = 0
+    best = None
+    for when, line, value in ordered:
+        active[value] += 1
+        while len(active) >= threshold:
+            start, first, old = ordered[left]
+            # The lower edge is open, so equal timestamps require one second.
+            seconds = when - start + 1
+            if best is None or seconds < best["window_seconds"]:
+                best = dict(window_seconds=seconds, start_line=first, end_line=line)
+            active[old] -= 1
+            if not active[old]:
+                del active[old]
+            left += 1
+    return best
+
+
+@dataclass
+class _WindowRange:
+    """Intersect whole-second intervals, keeping source lines for the limiting samples."""
+
+    positive: dict[str, Any] | None = None
+    benign: dict[str, Any] | None = None
+    unreachable: dict[str, Any] | None = None
+    field_blocker: bool = False
+
+    def include(
+        self, groups: dict[Key, list[Hit]], target: Key, threshold: int, **sample: Any
+    ) -> None:
+        positive = _shortest(groups[target], threshold)
+        if positive is None:
+            if self.unreachable is None:
+                self.unreachable = sample
+            return
+        if self.positive is None or positive["window_seconds"] > self.positive["window_seconds"]:
+            self.positive = dict(sample, **positive)
+
+        # An export may list the same groups in any order. Break ties by source line.
+        crossings = (_shortest(rows, threshold) for key, rows in groups.items() if key != target)
+        benign = min(
+            (row for row in crossings if row is not None),
+            key=lambda row: (row["window_seconds"], row["end_line"]),
+            default=None,
+        )
+        if benign and (
+            self.benign is None or benign["window_seconds"] < self.benign["window_seconds"]
+        ):
+            self.benign = dict(sample, **benign)
+
+    def report(self) -> dict[str, Any]:
+        if self.field_blocker:
+            return dict(status="field_blocker")
+        if self.unreachable is not None:
+            return dict(status="unreachable", sample=self.unreachable)
+        if self.positive is None:
+            raise ValueError("missing positive group")
+        lower = self.positive["window_seconds"]
+        upper = self.benign["window_seconds"] - 1 if self.benign else None
+        sources = dict(positive=self.positive, benign=self.benign)
+        if upper is not None and lower > upper:
+            return dict(sources, status="conflict")
+        return dict(sources, status="available", minimum_seconds=lower, maximum_seconds=upper)
+
+
 def _group(technique: str, src: str, dst: str, port: int, line: int) -> tuple[Key, str | int]:
     if technique == "REP-002":
         return (src, dst), port
@@ -168,6 +236,7 @@ def _score(
 class Options:
     windows: tuple[int, ...] = (60,)
     threshold: int | None = None
+    window_range: bool = False
 
     def validate(self, technique: str) -> None:
         if (
@@ -203,12 +272,17 @@ def evaluate(plan: ScenarioPlan, rows: list[Row], options: Options) -> dict[str,
         dict(window_seconds=seconds, **_score(groups, target, seconds, threshold))
         for seconds in options.windows
     ]
-    return dict(
+    result: dict[str, Any] = dict(
         axis=axis,
         threshold=threshold,
         windows=windows,
         verdict="pass" if all(w["verdict"] == "pass" for w in windows) else "fail",
     )
+    if options.window_range:
+        bounds = _WindowRange()
+        bounds.include(groups, target, threshold)
+        result["window_range"] = bounds.report()
+    return result
 
 
 def _window(seconds: int, rows: list[dict[str, Any]]) -> dict[str, Any]:
@@ -272,6 +346,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     planner = Orchestrator(catalog, Settings())
     renderers = {v: Orchestrator(catalog, Settings(vendor=v)) for v in vendors}
     results: dict[int, list[dict[str, Any]]] = {seconds: [] for seconds in windows}
+    bounds = _WindowRange() if getattr(args, "window_range", False) else None
     plans = []
     single = len(seeds) == len(levels) == len(windows) == 1
     profiles = {}
@@ -298,6 +373,13 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         )
         for vendor, renderer in renderers.items():
             groups, fault = _parse(renderer, args.technique, plan.events)
+            if bounds is not None:
+                if fault:
+                    bounds.field_blocker = True
+                else:
+                    bounds.include(
+                        groups, target, count, seed=seed, intensity=intensity, vendor=vendor
+                    )
             for seconds in windows:
                 score = fault or _score(groups, target, seconds, count)
                 if single:
@@ -307,12 +389,14 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
                         dict(seed=seed, intensity=intensity, vendor=vendor, **score)
                     )
 
-    common = dict(
+    common: dict[str, Any] = dict(
         scope="Synthetic count conditions only",
         technique=args.technique,
         axis=axis,
         threshold=count,
     )
+    if bounds is not None:
+        common["window_range"] = bounds.report()
     if single:
         return dict(
             common,
@@ -335,6 +419,11 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
 def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("technique", choices=_CASES)
+    cli.add_argument(
+        "--window-range",
+        action="store_true",
+        help="Find the inclusive range of windows that separates all samples",
+    )
     cli.add_argument("--seed", type=int, action="append", help="Repeat for additional plans")
     cli.add_argument("--intensity", choices=("low", "medium", "high"), action="append")
     cli.add_argument("--vendor", action="append", choices=VENDORS)
