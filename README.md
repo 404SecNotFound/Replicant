@@ -252,6 +252,8 @@ across the stages of each chain.
 [Compare two parser revisions](tools/scenario_check.md#compare-two-parser-revisions)
 to see which scenario links broke or recovered, even when both revisions
 match the same number of records.
+[Date saved parser exports](tools/scenario_check.md#date-saved-parser-exports)
+to catch expired observations and revisions tested too far apart.
 
 [Compare all three parser exports](tools/scenario_check.md#compare-all-three-profiles)
 and [check their observation times](tools/scenario_check.md#compare-observation-times-across-profiles)

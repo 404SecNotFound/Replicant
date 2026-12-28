@@ -75,6 +75,43 @@ breaks both `vpn_to_path` and `login_path`.
 - Missing or duplicated rows appear under the field `row`. A field fault
   opposite an ambiguous row is `unassessed`. Check row identity first.
 
+## Date saved parser exports
+
+To require current results, supply a positive `--max-days` and one
+`--observed-at` per file. Use actual parser observation times in Unix
+seconds. For comparisons, give the baseline time first and candidate
+time second. Either observation may be older.
+
+```sh
+python -m tools.scenario_check --scenario SCEN-005 --vendor fortigate --seed 1337 \
+  --export /private/parsed.json --max-days 30 --observed-at "$PARSED_TIME"
+
+python -m tools.scenario_check --scenario SCEN-005 --vendor fortigate --seed 1337 \
+  --compare /private/before.json /private/after.json --max-days 30 \
+  --observed-at "$BASELINE_TIME" --observed-at "$CANDIDATE_TIME" \
+  --max-skew-seconds 3600
+```
+
+The second example requires the two observations within one hour of
+each other. The optional skew limit is inclusive. Zero requires the
+same second. Only comparisons support a skew limit. Preparation makes
+no freshness assessment. Omit all timing options for an undated check.
+
+Read `age.inputs` for each deadline, `age.expires_first` for all ties
+and `age.skew_seconds` for the interval. Each observation remains
+current through its timestamp plus the allowed number of 86,400-second
+days. The next second is stale. Expiry takes priority over excess skew.
+Operator-supplied dates cannot be verified from synthetic event times
+or file modification times.
+
+- Read the top-level verdict before using the result. A stale or widely
+  spaced pass becomes inconclusive (exit 2). A parser fault still fails
+  (exit 1). Both retain `measured_verdict` and the line-level findings.
+- Missing, nonpositive or future observation times under an age policy
+  prevent scoring. Supply each file option, scenario, seed, vendor and
+  limit only once. Use the full option names. Repeated settings or
+  timing options with `--prepare` return exit 2 before writing any files.
+
 ## Find a broken link
 
 The checker verifies that the expected path forms an ordered chain, then
