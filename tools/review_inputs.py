@@ -16,8 +16,34 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 from typing import Any
+
+
+class ReviewInputError(ValueError):
+    """Safe to show without disclosing a supplied path or value."""
+
+
+def review_options(cli: argparse.ArgumentParser) -> argparse.Namespace:
+    cli.add_argument(
+        "--expect-sha256",
+        action=Once,
+        help="Require the SHA-256 digest of the exact reviewed input file",
+    )
+    args = cli.parse_args()
+    if getattr(args, "repeated", False):
+        raise ReviewInputError("Supply each review path and digest only once.")
+    return args
+
+
+def read_reviewed(path: Path, expected: str | None) -> tuple[bytes, str]:
+    """Check the same bytes the caller will parse, even if a path changes later."""
+    raw = path.read_bytes()
+    digest = hashlib.sha256(raw).hexdigest()
+    if expected is not None and (not expected.isascii() or expected.lower() != digest):
+        raise ReviewInputError("The reviewed input does not match the expected SHA-256 digest.")
+    return raw, digest
 
 
 def evidence_inputs(cli: argparse.ArgumentParser) -> None:

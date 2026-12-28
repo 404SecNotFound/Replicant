@@ -421,6 +421,11 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Reject conflicting evidence in offline reviews
 
+- [Pin the reviewed input](tools/regression.md#pin-the-reviewed-input)
+  with `--expect-sha256` for scenario, signal and schema comparisons.
+  Repeated paths or digests now stop the check. Schema reports identify
+  the baseline and any newly written candidate by their file digests.
+
 - The [REP-001 pilot](docs/detection-specs/pilot-review.md) requires
   collector runs. Snapshots, scorecards and validation reports reject
   the recorded scope file as its own current approval, including links.

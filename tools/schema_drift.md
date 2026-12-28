@@ -43,6 +43,12 @@ or ambiguous input and a candidate path that already exists. Both nonzero
 results fail the workflow. These checks cannot establish vendor behavior,
 semantic equivalence of same-shaped values or a live detection.
 
+The report includes `baseline_sha256` for the exact input bytes. To
+[pin the reviewed input](regression.md#pin-the-reviewed-input), pass
+`--expect-sha256` with the previously approved baseline digest.
+Use each option once. A mismatch or a repeated option returns exit 2
+before rendering or writing any file.
+
 ## Review an intentional change
 
 ```bash
@@ -51,7 +57,8 @@ python -m tools.schema_drift --write-candidate "$dir/candidate.json" > "$dir/dif
 ```
 
 The comparison still returns 1 on drift. The candidate is written only to
-a new file. Use `--baseline FILE` to compare against an alternate trusted
+a new file. The report gives `candidate_sha256` for the bytes written,
+including the trailing newline. Use `--baseline FILE` to compare against an alternate trusted
 baseline. Repeated JSON keys, duplicate layouts and incompatible presets
 are rejected. CI never writes a candidate.
 

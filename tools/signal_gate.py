@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -28,6 +27,7 @@ from replicant.config.settings import VENDORS
 from replicant.core.models import load_catalog
 from replicant.resources import TECHNIQUE_CATALOG
 from tools.evidence_json import load_evidence
+from tools.review_inputs import Once, ReviewInputError, read_reviewed, review_options
 from tools.value_review import review_preset
 
 POLICY = Path(__file__).with_name("signal_policy.json")
@@ -52,8 +52,8 @@ class Policy(BaseModel):
     signals: dict[Signal, Expectation] = Field(min_length=1)
 
 
-def check(path: Path) -> dict[str, Any]:
-    raw = path.read_bytes()
+def check(path: Path, *, expected_sha256: str | None = None) -> dict[str, Any]:
+    raw, digest = read_reviewed(path, expected_sha256)
     policy = Policy.model_validate(load_evidence(raw))
     if any(set(s.native) != set(VENDORS) for s in policy.signals.values()):
         raise ValueError("each field needs an explicit decision for every profile")
@@ -112,7 +112,7 @@ def check(path: Path) -> dict[str, Any]:
     return dict(
         schema="replicant-signal-gate-1",
         scope="Local synthetic catalog values and native mappings only",
-        policy_sha256=hashlib.sha256(raw).hexdigest(),
+        policy_sha256=digest,
         seed=policy.seed,
         intensity=policy.intensity,
         controls=policy.controls,
@@ -126,10 +126,13 @@ def check(path: Path) -> dict[str, Any]:
 
 
 def main() -> int:
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--policy", type=Path, default=POLICY)
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("--policy", action=Once, type=Path, default=POLICY)
     try:
-        result = check(cli.parse_args().policy)
+        args = review_options(cli)
+        result = check(args.policy, expected_sha256=args.expect_sha256)
+    except ReviewInputError as exc:
+        result = dict(verdict="inconclusive", reason=str(exc))
     except (KeyError, OSError, ValueError, OverflowError):
         result = dict(verdict="inconclusive", reason="Check the policy, plan and CEF rendering.")
     print(json.dumps(dict(result, delivery="not_run", detection="not_run"), indent=2))

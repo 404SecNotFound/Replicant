@@ -15,6 +15,11 @@ profile. The second command isolates one technique for investigation.
 Neither command needs a collector. Offline regression CI saves
 `out/signal-gate.json` even when the comparison finds drift.
 
+Use `--policy PATH` once to select another reviewed file. To require a
+specific revision, [pin the reviewed input](regression.md#pin-the-reviewed-input)
+with `--expect-sha256`. A mismatch or repeated option returns exit 2
+before rendering. `policy_sha256` identifies the bytes checked.
+
 ## Read a report
 
 Each field check covers one technique, profile, record family and logical
