@@ -623,7 +623,8 @@ observations regardless of age.
 A rule can miss the same positives on every run or repeatedly alert on
 benign activity. Add either or both limits to check for these problems.
 Use each limit once with a nonnegative integer. Equality passes.
-Only `--point` may repeat. Repeating `--seed` or any policy option
+Repeat `--point` for observations and `--max-role-alerts` for distinct
+benign roles. Repeating a role, `--seed` or another policy option
 withholds the series and returns exit 2.
 
 ```sh
@@ -637,7 +638,7 @@ Both revisions have six false alerts. Expect exit 1 and
 `limits_exceeded`. Raise the false alert limit to six and this example
 passes. Choose limits for your own benchmark.
 
-With either alert limit and no gap limit, `replicant-trends-3` reports the following results.
+With these count limits alone, `replicant-trends-3` reports the following results.
 
 - Each point's `checks` compare observed totals with each maximum.
   A pass resets that measure's `consecutive_failures` to zero and
@@ -654,6 +655,36 @@ With either alert limit and no gap limit, `replicant-trends-3` reports the follo
 - A stale final observation under `--max-days` takes precedence and
   returns exit 2. Both historical verdicts remain visible. A missing
   or invalid export still withholds the whole report.
+
+## Track false alerts by role across revisions
+
+A stable total can hide persistent alerts on one role. Use the same
+[role limits](#limit-alerts-by-benign-role) on every revision, including
+the first. The following example uses three files from the exercise.
+
+```sh
+python -m tools.quality_trends --seed 1337 \
+  --max-role-alerts scheduled_service 5 --max-role-alerts below_minimum 0 \
+  --point 1700000000 out/exercise/reference.json \
+  --point 1700086400 out/exercise/noisy.json \
+  --point 1700172800 out/exercise/unchanged.json
+```
+
+The last revision removes all six boundary alerts. It still has six
+scheduled service alerts. Expect exit 1 with `limits_exceeded`, even
+though `trend_verdict` is `no_regression`. Raising the service maximum
+to six lets the final point pass and retains the earlier boundary failure.
+
+- `role_limits` records the inclusive maxima. In each point's `checks`,
+  read `role:scheduled_service` and `role:below_minimum`. Each role
+  tracks its own `consecutive_failures` and `failing_since`. The service
+  count reaches three in this example. The boundary count resets to zero.
+- Supply each selected benign role once with a nonnegative integer.
+  Invalid roles or incomplete exports withhold the history (exit 2).
+  The latest role checks contribute to `limits_verdict` alongside the
+  other absolute limits. Expiry still withholds the current verdict.
+- Any role limit selects `replicant-trends-7`, including when combined
+  with the policies below. Omitting the option keeps the previous schema.
 
 ## Check delay and repeats across revisions
 
@@ -674,7 +705,8 @@ The latest `delay_seconds` check reports two consecutive failures.
 The relative comparison stays `no_regression`. Raising the deadline
 to 1,369 seconds passes both points.
 
-- Either option selects `replicant-trends-5`. At every point, including
+- With no relative or role limits these options select `replicant-trends-5`.
+  At every point, including
   the first, `checks` gives the highest `observed` value, the `maximum`,
   the number of detected cases `evaluated` and the number that `exceeded`
   each requested limit. Recovered cases count. Delay starts at the
@@ -707,7 +739,7 @@ by five seconds in each of two successive revisions, the last change
 meets this limit. The ten-second increase since the first observation
 still flags a regression. An improvement on another case cannot offset it.
 
-- Either option selects `replicant-trends-6` and records the inclusive
+- Without role limits these options select `replicant-trends-6` and record the inclusive
   nonnegative thresholds in `relative_limits`. Each `vs_previous` and
   `vs_first` comparison reports `relative_checks` for the requested
   measures. `evaluated` counts positives detected by both revisions,
@@ -791,8 +823,7 @@ python -m tools.quality_trends --seed 1337 --max-days 1 --max-gap-seconds 4 \
 
 The new observation is current. The earlier result expired five seconds
 before it, so the gap check fails. A limit of five seconds passes.
-With a gap limit, `replicant-trends-4` (or version 5 with per-detection
-limits) adds `gap_check` with the maximum,
+A gap limit selects at least `replicant-trends-4` and adds `gap_check` with the maximum,
 observed length and pass state. A failure returns `gap_exceeded` (exit 1)
 when the review otherwise passes. A regression, exceeded alert limit or
 stale final observation keeps its verdict and the separate gap check.

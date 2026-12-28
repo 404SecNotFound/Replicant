@@ -402,6 +402,10 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Track REP-001 quality over time
 
+- [Track false alerts by benign role](tools/specificity.md#track-false-alerts-by-role-across-revisions)
+  with a separate failure history for each role. The latest checks can
+  block even an unchanged or improving revision.
+
 - The [synthetic benchmark](tools/specificity.md#what-the-fixture-measures)
   excludes the final irregular callback consistently across Python
   versions. Re-evaluate both revisions if the fixture digest changes.

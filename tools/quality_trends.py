@@ -148,6 +148,7 @@ def trends(
     max_gap_seconds: int | None = None,
     max_missed_positives: int | None = None,
     max_false_alerts: int | None = None,
+    max_role_alerts: list[list[str]] | None = None,
     max_delay_seconds: int | None = None,
     max_positive_repeats: int | None = None,
     max_delay_increase: int | None = None,
@@ -180,6 +181,10 @@ def trends(
     if not 0 <= seed < 2**32:
         return dict(unknown, reason="invalid benchmark seed")
     _, truth, expected = specificity._fixture(seed)
+    try:
+        roles = specificity._role_limits(max_role_alerts or [], truth)
+    except ValueError:
+        return dict(unknown, reason="provide one nonnegative limit per selected benign role")
     per_positive = max_delay_seconds is not None or max_positive_repeats is not None
 
     def checks(export: specificity.Export) -> dict[str, dict[str, Any]]:
@@ -251,11 +256,20 @@ def trends(
         points=points,
         verdict="regression" if worse else "no_regression",
     )
-    if limits or relative or max_days is not None:
+    if roles:
+        report["role_limits"] = roles
+        for point in points:
+            # Keep the absolute checks separate from the measured comparison verdict.
+            measured: dict[str, Any] = dict(false_alerts_by_role=point["false_alerts_by_role"])
+            specificity._check_roles(measured, roles, comparison=False)
+            checks_by_name = point.setdefault("checks", {})
+            for role, check in measured["role_checks"].items():
+                checks_by_name[f"role:{role}"] = check
+    if limits or roles or relative or max_days is not None:
         report["trend_verdict"] = (
             "inconclusive" if not worse and "inconclusive" in comparisons else report["verdict"]
         )
-    if limits:
+    if limits or roles:
         report.update(
             limits=limits,
             limits_verdict=_failure_history(points),
@@ -304,6 +318,8 @@ def trends(
             report.update(
                 verdict="inconclusive", reason="no shared positives in a final comparison"
             )
+    if roles:
+        report["schema"] = "replicant-trends-7"
     return report
 
 
@@ -335,6 +351,13 @@ def main() -> int:
     )
     cli.add_argument(
         "--max-false-alerts", type=int, action=Once, help="Maximum alerts on benign entities"
+    )
+    cli.add_argument(
+        "--max-role-alerts",
+        action="append",
+        nargs=2,
+        metavar=("ROLE", "COUNT"),
+        help="Maximum alerts per revision for a benign role. Repeat for distinct roles.",
     )
     cli.add_argument(
         "--max-delay-seconds",
@@ -375,6 +398,7 @@ def main() -> int:
             max_gap_seconds=args.max_gap_seconds,
             max_missed_positives=args.max_missed_positives,
             max_false_alerts=args.max_false_alerts,
+            max_role_alerts=args.max_role_alerts,
             max_delay_seconds=args.max_delay_seconds,
             max_positive_repeats=args.max_positive_repeats,
             max_delay_increase=args.max_delay_increase,
