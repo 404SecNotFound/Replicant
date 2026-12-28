@@ -39,29 +39,8 @@ def _delta(pair: dict[str, Any]) -> dict[str, Any]:
         slower_positives=sum(row["delay_delta_seconds"] > 0 for row in changes),
         extra_repeat_entities=sum(row["repeat_delta"] > 0 for row in changes),
     )
-    limits = pair.get("limits", {})
-    if limits:
-        shared = pair["compared_positives"]
-        checks = {}
-        for name, key in (
-            ("delay_increase", "delay_delta_seconds"),
-            ("extra_repeats", "repeat_delta"),
-        ):
-            maximum = limits.get(f"max_{name}")
-            if maximum is None:
-                continue
-            # Unchanged positives do not appear in positive_changes. Keep them
-            # in the denominator and report zero when every change improves.
-            increases = [row[key] for row in changes if row[key] > 0]
-            exceeded = sum(value > maximum for value in increases)
-            checks[name] = dict(
-                maximum=maximum,
-                observed=max(increases, default=0) if shared else None,
-                evaluated=shared,
-                exceeded=exceeded,
-                passed=not exceeded if shared else None,
-            )
-        result["relative_checks"] = checks
+    if pair.get("limits"):
+        result["relative_checks"] = specificity.relative_summary(pair)
     return result
 
 
