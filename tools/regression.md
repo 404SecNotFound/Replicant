@@ -181,9 +181,23 @@ the cases against the current suites. The [reviewed policy](quality_policy.json)
 records the smoke suite digest, native field counts and one canonical
 plan per technique across all profiles. A plan has its low-preset event
 count, typed event SHA-256 and explicit list of unmeasured controls.
-Every other control must pass. Ingestion results must include emitter,
-receiver and receipt fingerprints. Use [baseline comparison](#compare-with-a-reviewed-run)
-when you also need exact source component identity.
+Every other control must pass. Each run ID can appear only once across
+all requested suites.
+
+For each case the gate resolves the current catalog rule ID and rebuilds
+the component fingerprints using the same code as the evidence writer.
+This includes the profile renderer, technique, contract, parser and
+validation code, synthetic roles where applicable, and transport,
+receiver and receipt checks for ingest. Two old suites can agree with
+each other and still fail this check. Unexpected fingerprint names also
+block the gate. Differences identify the suite and case. For example,
+a changed parser on `smoke/cadence` calls for a new smoke run. Regenerate
+all affected suites before reviewing the new results.
+
+These checks detect component drift. Identical fingerprints cannot date
+an observation or authenticate the report. Use trusted, newly generated
+inputs and [baseline comparison](#compare-with-a-reviewed-run) to inspect
+differences against an earlier reviewed run.
 
 The REP-014 baseline uses one source port per TCP session on both
 streams. Older plans with per-record port changes have a different
@@ -249,9 +263,9 @@ python -m tools.quality_gate "$dir" --require-receipts
   delivery. The other two suites remain mandatory.
 - All three suites must have distinct run IDs. Both catalog suites
   must match the reviewed plan hashes, event counts and control policy.
-  The gate also compares the catalog rule ID and shared component hashes
-  for each pair. Transport, receiver and receipt fingerprints must agree
-  across ingest cases, including the smoke suite.
+  Each case must match the active checkout's rule ID and component
+  fingerprints. All ingest cases, including smoke, must also match
+  the current transport, receiver and receipt code.
 - In the workflow artifact, use `receipts/results.json` and
   `receipts/junit.xml` to inspect individual cases. If collection succeeds,
   `receipt-quality.json` records the extended decision, the number of

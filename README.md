@@ -886,7 +886,9 @@ scenario in the catalog.
 
 The [offline CI policy](tools/regression.md#enforce-the-offline-ci-policy)
 checks every low-preset plan, smoke field counts and synthetic REP-001
-alert limits on relevant pull requests. Weekly and manual runs also
+alert limits on relevant pull requests. It compares rule IDs and component
+fingerprints with the current checkout and rejects reused run IDs.
+Weekly and manual runs also
 [match every catalog plan to a TCP loopback receipt](tools/regression.md#match-full-catalog-tcp-receipts).
 
 ## Roadmap

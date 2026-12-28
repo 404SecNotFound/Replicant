@@ -515,6 +515,10 @@ Claims that have not been validated against a live vendor build or a real host a
 ### Enforce reviewed expectations in offline CI
 
 - The [quality gate](tools/regression.md#enforce-the-offline-ci-policy)
+  rejects results from changed components or rule IDs, even when all
+  reports agree. Run IDs must be distinct across all requested suites.
+
+- The [quality gate](tools/regression.md#enforce-the-offline-ci-policy)
   checks all low-preset plans on relevant pull requests, plus smoke suite
   fields, control status, receipt fingerprints and numeric alert limits.
   REP-023 uses a separate expected digest on Python 3.11 because one

@@ -25,8 +25,13 @@ from typing import Annotated, Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
+from replicant.config.settings import VENDORS, Settings
 from replicant.core.models import load_catalog
+from replicant.core.orchestrator import build_profile
+from replicant.entities.model import EntityModel
+from replicant.evidence.pack import component_digests
 from replicant.resources import TECHNIQUE_CATALOG
+from replicant.validation.contract import load_contracts
 from tools import regression, specificity
 from tools.evidence_json import load_evidence
 
@@ -57,29 +62,6 @@ class Policy(BaseModel):
     plans: dict[str, Plan]
 
 
-def _pair_receipts(
-    plans: dict[str, regression._BaselineRow],
-    smoke: dict[str, regression._BaselineRow],
-    receipts: dict[str, regression._BaselineRow],
-) -> list[str]:
-    """All three suites must come from distinct observations in the same checkout."""
-    rows = [*plans.values(), *smoke.values(), *receipts.values()]
-    if len({r.run_id for r in rows}) != len(rows):
-        raise ValueError("reused observation")
-    changes = []
-    for name in sorted(TRANSPORT):
-        if len({r.component_sha256.get(name) for r in rows if r.case.tier == "ingest"}) != 1:
-            changes.append(f"inconsistent {name} fingerprints")
-    for key, row in receipts.items():
-        plan = plans[key]
-        if row.rule_id != plan.rule_id:
-            changes.append(f"{key} rule ID differs from plan")
-        shared = {k: v for k, v in row.component_sha256.items() if k not in TRANSPORT}
-        if shared != plan.component_sha256:
-            changes.append(f"{key} receipt components differ from plan")
-    return changes
-
-
 def evaluate(root: Path, *, require_receipts: bool = False) -> dict[str, Any]:
     raw = (TOOLS / "quality_policy.json").read_bytes()
     policy = Policy.model_validate(load_evidence(raw))
@@ -99,16 +81,42 @@ def evaluate(root: Path, *, require_receipts: bool = False) -> dict[str, Any]:
     cases = {}
     digests = {}
     suites = {"smoke": smoke, "catalog": catalog}
+    receipt_events = None
     if require_receipts:
         suites["receipts"] = regression.catalog_suite(definitions, tier="ingest")
-    reports = {}
+    # A plan and receipt from the same old checkout can agree with one another.
+    # Resolve their expected identities independently, using the evidence writer.
+    contracts = load_contracts(definitions)
+    entities = EntityModel.build()
+    profiles = {v: build_profile(Settings(vendor=v)) for v in VENDORS}
+    seen_runs: set[str] = set()
     for name, suite in suites.items():
         digest, rows = regression._read_baseline(root / name / "results.json", suite)
-        reports[name] = rows
+        if name == "receipts":
+            receipt_events = sum(row.events for row in rows.values())
         cases[name] = len(rows)
         digests[name] = digest
         for key, row in rows.items():
-            reference = policy.plans.get(row.case.technique)
+            if row.run_id in seen_runs:
+                raise ValueError("reused observation")
+            seen_runs.add(row.run_id)
+            case = row.case
+            technique = definitions.by_id(case.technique)
+            current = component_digests(
+                technique,
+                contracts.by_id(case.technique),
+                profiles[case.vendor],
+                entities,
+                ingest=case.tier == "ingest",
+            )
+            if row.rule_id != technique.ndr_rule:
+                differences.append(f"{name}/{key} checkout rule ID changed")
+            for component in sorted(current):
+                if row.component_sha256.get(component) != current[component]:
+                    differences.append(f"{name}/{key} checkout component changed: {component}")
+            if row.component_sha256.keys() - current.keys():
+                differences.append(f"{name}/{key} unexpected component fingerprints")
+            reference = policy.plans.get(case.technique)
             if not reference:
                 differences.append(f"{key} has no reviewed plan")
                 continue
@@ -126,13 +134,6 @@ def evaluate(root: Path, *, require_receipts: bool = False) -> dict[str, Any]:
                 counts = {k: c.checked for k, c in row.field_coverage.items()}
                 if counts != policy.field_counts.get(key, {}):
                     differences.append(f"{key} field coverage changed")
-
-    receipt_events = None
-    if require_receipts:
-        differences.extend(
-            _pair_receipts(reports["catalog"], reports["smoke"], reports["receipts"])
-        )
-        receipt_events = sum(row.events for row in reports["receipts"].values())
 
     # Score raw numeric exports again. A passing exercise includes deliberate failures.
     _, truth, events = specificity._fixture(1337)
