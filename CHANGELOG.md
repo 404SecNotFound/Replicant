@@ -437,6 +437,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Observation gaps](tools/specificity.md#find-gaps-between-observations)
   show how long evidence stayed expired between tests. An optional
   maximum gap can flag late retests even after the latest result is current.
+- [Recurring gap limits](tools/specificity.md#limit-recurring-gaps) can
+  flag repeated interruptions or excessive total time without current
+  observations, even when every individual gap meets its limit.
 
 ### Compare REP-001 rule revisions offline
 

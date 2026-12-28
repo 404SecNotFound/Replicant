@@ -125,6 +125,8 @@ def trends(
     max_days: int | None = None,
     warn_days: int | None = None,
     max_gap_seconds: int | None = None,
+    max_total_gap_seconds: int | None = None,
+    max_gap_count: int | None = None,
     max_missed_positives: int | None = None,
     max_false_alerts: int | None = None,
     max_role_alerts: list[list[str]] | None = None,
@@ -139,10 +141,16 @@ def trends(
         return dict(unknown, reason="provide a positive maximum age in days")
     if warn_days is not None and (max_days is None or type(warn_days) is not int or warn_days < 0):
         return dict(unknown, reason="warnings require a maximum age and nonnegative warning days")
-    if max_gap_seconds is not None and (
-        max_days is None or type(max_gap_seconds) is not int or max_gap_seconds < 0
+    gap_limits = {
+        "gap_check": max_gap_seconds,
+        "total_gap_check": max_total_gap_seconds,
+        "gap_count_check": max_gap_count,
+    }
+    if any(
+        value is not None and (max_days is None or type(value) is not int or value < 0)
+        for value in gap_limits.values()
     ):
-        return dict(unknown, reason="gap limits require a maximum age and nonnegative seconds")
+        return dict(unknown, reason="gap limits require a maximum age and nonnegative integers")
     try:
         relative = specificity._limits(max_delay_increase, max_extra_repeats, None, None)
         limits = specificity._limits(
@@ -274,15 +282,19 @@ def trends(
         )
         gaps = _freshness_gaps(points, now)
         report["freshness_gaps"] = gaps
-        if max_gap_seconds is not None:
-            longest = gaps["longest_seconds"]
-            report.update(
-                schema="replicant-trends-4",
-                gap_check=dict(
-                    maximum=max_gap_seconds, observed=longest, passed=longest <= max_gap_seconds
-                ),
-            )
-            if longest > max_gap_seconds and report["verdict"] == "no_regression":
+        # At the first stale second an open interval has no elapsed time yet.
+        measurements = {
+            "gap_check": gaps["longest_seconds"],
+            "total_gap_check": gaps["total_seconds"],
+            "gap_count_check": sum(row["seconds"] > 0 for row in gaps["intervals"]),
+        }
+        for name, maximum in gap_limits.items():
+            if maximum is None:
+                continue
+            value = measurements[name]
+            report["schema"] = "replicant-trends-4"
+            report[name] = dict(maximum=maximum, observed=value, passed=value <= maximum)
+            if value > maximum and report["verdict"] == "no_regression":
                 report["verdict"] = "gap_exceeded"
         if latest["freshness"] == "stale":
             report.update(verdict="inconclusive", reason="latest observation expired")
@@ -318,6 +330,18 @@ def main() -> int:
     )
     cli.add_argument(
         "--warn-days", type=int, action=Once, help="Flag approaching expiry with --max-days"
+    )
+    cli.add_argument(
+        "--max-total-gap-seconds",
+        type=int,
+        action=Once,
+        help="Maximum total seconds without unexpired evidence, requires --max-days",
+    )
+    cli.add_argument(
+        "--max-gap-count",
+        type=int,
+        action=Once,
+        help="Maximum number of gaps with elapsed time, requires --max-days",
     )
     cli.add_argument(
         "--max-gap-seconds",
@@ -375,6 +399,8 @@ def main() -> int:
             max_days=args.max_days,
             warn_days=args.warn_days,
             max_gap_seconds=args.max_gap_seconds,
+            max_total_gap_seconds=args.max_total_gap_seconds,
+            max_gap_count=args.max_gap_count,
             max_missed_positives=args.max_missed_positives,
             max_false_alerts=args.max_false_alerts,
             max_role_alerts=args.max_role_alerts,

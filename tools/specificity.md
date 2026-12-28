@@ -808,7 +808,7 @@ dates of the supplied tests. They do not measure detection downtime.
   The stale result still returns exit 2.
 - Add `--max-gap-seconds N` once with `--max-days` to set the maximum
   length of any single gap. Zero requires continuous freshness. Equality
-  passes. Without the option, past gaps are informational.
+  passes. Without any gap limits, past gaps are informational.
 
 Try a five-second gap with the generated exercise files. The dates in
 this rehearsal simulate two observations. Use actual observation times
@@ -828,3 +828,38 @@ observed length and pass state. A failure returns `gap_exceeded` (exit 1)
 when the review otherwise passes. A regression, exceeded alert limit or
 stale final observation keeps its verdict and the separate gap check.
 Invalid evidence withholds the entire history.
+
+## Limit recurring gaps
+
+Two short gaps can meet the longest-gap limit while leaving evidence
+expired for too long overall. To check the combined time or frequency,
+add either or both of these options once with `--max-days`.
+
+| Option | Report field | Measured value |
+| --- | --- | --- |
+| `--max-total-gap-seconds` | `total_gap_check` | Sum of all elapsed gap seconds |
+| `--max-gap-count` | `gap_count_check` | Number of intervals with positive elapsed time |
+
+For example, use three synthetic revisions from the exercise above.
+The simulated dates leave gaps of three and five seconds.
+
+```sh
+now=$(date +%s)
+python -m tools.quality_trends --seed 1337 --max-days 1 \
+  --point "$((now - 172810))" out/exercise/reference.json \
+  --point "$((now - 86406))" out/exercise/noisy.json \
+  --point "$now" out/exercise/unchanged.json \
+  --max-gap-seconds 5 --max-total-gap-seconds 7 --max-gap-count 1
+```
+
+The longest gap passes, but eight seconds and two gaps exceed both
+other limits. Expect `gap_exceeded` (exit 1). Raising the limits to eight
+seconds and two gaps passes. Each limit is an inclusive nonnegative
+integer. Only requested checks appear. The longest-gap check above
+applies only with `--max-gap-seconds`.
+
+An open interval contributes elapsed time through the review clock.
+At its start it adds zero seconds and does not count as an interruption
+yet. The latest observation is already stale and the verdict remains
+inconclusive. A measured regression or failed alert limit still takes
+precedence over gap limits on a current review.
