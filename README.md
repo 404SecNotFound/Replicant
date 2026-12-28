@@ -578,6 +578,8 @@ to compare each revision with its predecessor and the first observation.
 to flag an overdue retest while keeping the historical results.
 [Find expired periods](tools/specificity.md#find-gaps-between-observations)
 between observations and optionally limit the longest gap even after a fresh test.
+[Check recurring gaps](tools/specificity.md#limit-recurring-gaps) to catch
+frequent late retests or excessive time without current evidence.
 [Apply absolute limits](tools/specificity.md#check-limits-across-revisions)
 to catch persistent misses and noise even when the totals stay flat.
 [Check delay and repeats across revisions](tools/specificity.md#check-delay-and-repeats-across-revisions)
