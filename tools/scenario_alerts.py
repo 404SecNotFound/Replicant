@@ -363,18 +363,23 @@ def _age(args: argparse.Namespace, now: int) -> dict[str, Any] | None:
         or args.max_days < 1
     ):
         raise ValueError("provide a parsed comparison, three observation times and a positive age")
-    parsed, baseline, candidate = args.observed_at
-    if not 0 < parsed <= min(baseline, candidate) or max(baseline, candidate) > now:
+    return observation_age(args.observed_at, args.max_days, now)
+
+
+def observation_age(stamps: list[int], days: int, now: int) -> dict[str, Any]:
+    """Check a parsed export and two evaluations of it against a shared clock."""
+    parsed, baseline, candidate = stamps
+    if days < 1 or not 0 < parsed <= min(baseline, candidate) or max(baseline, candidate) > now:
         raise ValueError("invalid observation times")
     inputs = {
-        name: export_age(stamp, now, args.max_days)
-        for name, stamp in zip(("parsed", "baseline", "candidate"), args.observed_at, strict=True)
+        name: export_age(stamp, now, days)
+        for name, stamp in zip(("parsed", "baseline", "candidate"), stamps, strict=True)
     }
     expiry = min(record["expires_at"] for record in inputs.values())
     return dict(
         inputs=inputs,
         as_of=now,
-        max_days=args.max_days,
+        max_days=days,
         expires_at=expiry,
         status="stale" if now >= expiry else "current",
     )
