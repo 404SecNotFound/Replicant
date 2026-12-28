@@ -79,7 +79,9 @@ def _ages(
     return ages
 
 
-def _summary(seed: int, report: dict[str, Any], minimum: int) -> dict[str, Any]:
+def _summary(
+    seed: int, report: dict[str, Any], minimum: int, roles: dict[str, int]
+) -> dict[str, Any]:
     baseline, candidate = report["baseline"], report["candidate"]
     reduction = baseline["false_alerts"] - candidate["false_alerts"]
     failed = []
@@ -87,8 +89,10 @@ def _summary(seed: int, report: dict[str, Any], minimum: int) -> dict[str, Any]:
         failed.append("regression")
     if reduction < minimum:
         failed.append("reduction")
+    checks = sp.role_checks(candidate["false_alerts_by_role"], roles)
+    failed.extend(f"role:{role}" for role, check in checks.items() if not check["passed"])
     changes = report.get("positive_changes", [])
-    return dict(
+    row = dict(
         seed=seed,
         telemetry_sha256=candidate["telemetry_sha256"],
         positive_cases=candidate["positive_cases"],
@@ -103,6 +107,9 @@ def _summary(seed: int, report: dict[str, Any], minimum: int) -> dict[str, Any]:
         failed=failed,
         verdict="fail" if failed else "pass",
     )
+    if roles:
+        row["role_checks"] = checks
+    return row
 
 
 def review(args: argparse.Namespace) -> dict[str, Any]:
@@ -117,11 +124,20 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         return dict(result, reason=str(exc))
     rows = []
     identity = None
+    roles: dict[str, int] = {}
     for seed, before, after in pairs:
+        try:
+            _, truth, expected = sp._fixture(seed)
+        except ValueError:
+            return dict(result, seed=seed, reason="check the fixture seed")
+        if args.max_role_alerts and not roles:
+            try:
+                roles = sp._role_limits(args.max_role_alerts, truth)
+            except ValueError:
+                return dict(result, reason="supply one nonnegative limit per selected benign role")
         try:
             baseline, first = sp._read_export(before, "baseline")
             candidate, second = sp._read_export(after, "candidate")
-            _, truth, expected = sp._fixture(seed)
             report = sp.compare(
                 truth,
                 expected,
@@ -147,7 +163,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         identity = current
         if report["verdict"] == "inconclusive":
             return dict(result, seed=seed, reason="incomplete comparison")
-        row = _summary(seed, report, args.min_fewer_false_alerts)
+        row = _summary(seed, report, args.min_fewer_false_alerts, roles)
         row["export_sha256"] = dict(baseline=first, candidate=second)
         rows.append(row)
     fields = (
@@ -164,6 +180,8 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         max_false_alerts=args.max_false_alerts,
         verdict="fail" if any(row["failed"] for row in rows) else "pass",
     )
+    if roles:
+        panel["role_limits"] = roles
     if ages:
         expiry = min(side["expires_at"] for pair in ages.values() for side in pair.values())
         panel["age"] = dict(
@@ -207,6 +225,14 @@ def main() -> int:
         type=int,
         action=Once,
         help="Maximum candidate false alerts on each sample",
+    )
+    parser.add_argument(
+        "--max-role-alerts",
+        nargs=2,
+        metavar=("ROLE", "COUNT"),
+        action="append",
+        default=[],
+        help="Maximum candidate alerts per sample for a benign role. Repeat for distinct roles.",
     )
     parser.add_argument(
         "--max-days", type=int, action=Once, help="Maximum age of every observation in days"

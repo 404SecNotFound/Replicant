@@ -569,6 +569,8 @@ The runner keeps the original field and event expectations.
 [Check a rule change across separate samples](tools/specificity.md#compare-revisions-across-separate-samples)
 to require fewer false alerts on every fixture while retaining positives,
 first-alert timing and repeat counts.
+[Limit noise by role on each sample](tools/specificity.md#limit-each-role-on-every-sample)
+to keep a quiet run from masking alerts on workstations or services elsewhere.
 [Check the age of every sample](tools/specificity.md#check-the-age-of-every-sample)
 to find the first expiring baseline or candidate export.
 
