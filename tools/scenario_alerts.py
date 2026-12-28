@@ -204,6 +204,7 @@ def _compare(
     strict: bool,
     max_delay: int | None = None,
     *,
+    max_delay_increase: int | None = None,
     no_new_benign_hits: bool = False,
     no_new_benign_groups: bool = False,
 ) -> dict[str, Any]:
@@ -213,6 +214,7 @@ def _compare(
         read_pair(paths),
         strict,
         max_delay,
+        max_delay_increase=max_delay_increase,
         no_new_benign_hits=no_new_benign_hits,
         no_new_benign_groups=no_new_benign_groups,
     )
@@ -225,6 +227,7 @@ def compare_pair(
     strict: bool,
     max_delay: int | None = None,
     *,
+    max_delay_increase: int | None = None,
     no_new_benign_hits: bool = False,
     no_new_benign_groups: bool = False,
 ) -> dict[str, Any]:
@@ -280,14 +283,27 @@ def compare_pair(
         regressions.append("new_benign_groups")
     if strict and not after["clean"]:
         regressions.append("require_clean")
-    return dict(
+    delay_delta = None if old is None or new is None else new - old
+    increase_check = None
+    if max_delay_increase is not None:
+        if type(max_delay_increase) is not int or max_delay_increase < 0:
+            raise ValueError("expected a nonnegative delay increase")
+        increase = None if delay_delta is None else max(0, delay_delta)
+        increase_check = dict(
+            maximum=max_delay_increase,
+            observed=increase,
+            passed=None if increase is None else increase <= max_delay_increase,
+        )
+        if increase is not None and increase > max_delay_increase:
+            regressions.append("max_delay_increase")
+    result: dict[str, Any] = dict(
         benign_support=benign_support,
         benign_groups=benign_groups,
         no_new_benign_groups=no_new_benign_groups,
         no_new_benign_hits=no_new_benign_hits,
         chain_ready_at=ready,
         max_delay_seconds=max_delay,
-        delay_delta_seconds=None if old is None or new is None else new - old,
+        delay_delta_seconds=delay_delta,
         baseline=before,
         candidate=after,
         regressions=regressions,
@@ -296,6 +312,11 @@ def compare_pair(
         export_sha256=pair.export_sha256,
         verdict="regression" if regressions else "no_regression",
     )
+    if increase_check is not None:
+        result["delay_increase_check"] = increase_check
+        if delay_delta is None and not regressions:
+            result["verdict"] = "inconclusive"
+    return result
 
 
 def _exercise(root: Path, plan: ComposedPlan, digest: str) -> dict[str, Any]:
@@ -412,6 +433,12 @@ def main() -> int:
         help="Block a new or repeated combination of cited lines that includes a benign row",
     )
     cli.add_argument(
+        "--max-delay-increase",
+        type=int,
+        action=Once,
+        help="Maximum increase in first complete alert delay in synthetic seconds",
+    )
+    cli.add_argument(
         "--max-delay-seconds",
         type=int,
         action="append",
@@ -425,6 +452,8 @@ def main() -> int:
     args = cli.parse_args()
     try:
         age = _age(args, int(time.time()))
+        if args.max_delay_increase is not None and (args.exercise or args.max_delay_increase < 0):
+            raise ValueError("a nonnegative delay increase requires a comparison")
         limits = args.max_delay_seconds or []
         if len(limits) > 1 or (limits and limits[0] < 0):
             raise ValueError("one nonnegative delay required")
@@ -452,6 +481,7 @@ def main() -> int:
                 args.compare,
                 args.require_clean,
                 limits[0] if limits else None,
+                max_delay_increase=args.max_delay_increase,
                 no_new_benign_hits=args.no_new_benign_hits,
                 no_new_benign_groups=args.no_new_benign_groups,
             )

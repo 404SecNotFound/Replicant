@@ -90,6 +90,10 @@ Claims that have not been validated against a live vendor build or a real host a
 
 ### Compare rule alerts across multi-stage fixtures
 
+- [Limit first-alert slowdowns](tools/scenario_alerts.md#limit-slowdowns-against-the-baseline)
+  on a single scenario or each of three profiles. A missing chain
+  leaves the delay comparison unmeasured. Other failures remain visible.
+
 - [Scenario alerts](tools/scenario_alerts.md) checks both revisions
   against verified parser output. The report separates full support
   from partial, mixed and benign alerts on SCEN-004 and SCEN-005.
