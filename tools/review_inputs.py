@@ -63,3 +63,33 @@ def export_age(stamp: int | None, now: int, days: int) -> dict[str, Any]:
     return dict(
         observed_at=stamp, expires_at=expiry, status="stale" if now >= expiry else "current"
     )
+
+
+def observation_window(
+    stamps: dict[str, int], now: int, days: int, limit: int | None
+) -> dict[str, Any]:
+    """Check the earliest expiry and time span of named observations in display order."""
+    if not stamps or days < 1 or (limit is not None and limit < 0):
+        raise ValueError("use a positive maximum age and a nonnegative skew limit")
+    if not all(0 < stamp <= now for stamp in stamps.values()):
+        raise ValueError("observation times must be positive and cannot be future")
+    inputs = {name: export_age(t, now, days) for name, t in stamps.items()}
+    first = min(stamps.values())
+    oldest = [v for v in stamps if stamps[v] == first]
+    skew = max(stamps.values()) - first
+    expiry = inputs[oldest[0]]["expires_at"]
+    status = "current"
+    if now >= expiry:
+        status = "stale"
+    elif limit is not None and skew > limit:
+        status = "skew_exceeded"
+    return dict(
+        inputs=inputs,
+        as_of=now,
+        max_days=days,
+        expires_at=expiry,
+        expires_first=oldest,
+        skew_seconds=skew,
+        max_skew_seconds=limit,
+        status=status,
+    )

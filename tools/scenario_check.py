@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import time
 from collections import defaultdict
 from pathlib import Path
 from typing import Annotated, Any
@@ -35,6 +36,7 @@ from replicant.validation.sources import file as parser
 from tools.evidence_json import load_evidence
 from tools.parser_faults import Faults as Faults
 from tools.parser_faults import compare_faults
+from tools.review_inputs import Once, observation_window
 from tools.scenario_joins import PRESETS
 from tools.scenario_joins import Inconclusive as Inconclusive
 from tools.scenario_joins import groups as chain_groups
@@ -370,32 +372,75 @@ def check(
     )
 
 
+def _age(args: argparse.Namespace, now: int) -> dict[str, Any] | None:
+    """Date only saved observations. Never assign a time to a newly prepared fixture."""
+    days, limit = args.max_days, args.max_skew_seconds
+    if days is None and limit is None and not args.observed_at:
+        return None
+    if args.prepare or days is None:
+        raise Inconclusive("use --max-days with saved parser exports")
+    if limit is not None and not args.compare:
+        raise Inconclusive("a skew limit requires a revision comparison")
+    names = ("baseline", "candidate") if args.compare else ("export",)
+    if len(args.observed_at) != len(names):
+        raise Inconclusive("provide one observation time per export in file order")
+    stamps = dict(zip(names, args.observed_at, strict=True))
+    try:
+        return observation_window(stamps, now, days, limit)
+    except ValueError as exc:
+        raise Inconclusive("check export dates, positive age and nonnegative skew") from exc
+
+
 def main() -> int:
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--scenario", choices=SCENARIOS, default="SCEN-005")
-    cli.add_argument("--vendor", choices=VENDORS, default="fortigate")
-    cli.add_argument("--seed", type=int, default=1337)
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("--scenario", action=Once, choices=SCENARIOS, default="SCEN-005")
+    cli.add_argument("--vendor", action=Once, choices=VENDORS, default="fortigate")
+    cli.add_argument("--seed", action=Once, type=int, default=1337)
+    cli.add_argument("--max-days", action=Once, type=int, help="Maximum age of each saved export")
+    cli.add_argument(
+        "--observed-at",
+        action="append",
+        default=[],
+        type=int,
+        help="Actual parser observation time in Unix seconds. Supply one per file with --max-days.",
+    )
+    cli.add_argument(
+        "--max-skew-seconds",
+        action=Once,
+        type=int,
+        help="Maximum time between observations with --compare and --max-days",
+    )
     mode = cli.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--prepare", type=Path, help="new directory for CEF and local parser output")
     mode.add_argument(
-        "--export", type=Path, help="complete parser output for the same vendor and seed"
+        "--prepare", action=Once, type=Path, help="new directory for CEF and local parser output"
+    )
+    mode.add_argument(
+        "--export",
+        action=Once,
+        type=Path,
+        help="complete parser output for the same vendor and seed",
     )
     mode.add_argument(
         "--compare",
         type=Path,
         nargs=2,
-        action="append",
+        action=Once,
         metavar=("BASELINE", "CANDIDATE"),
         help="compare two revisions of one parser on the same complete scenario input",
     )
     args = cli.parse_args()
     try:
-        if args.compare and len(args.compare) != 1:
-            raise Inconclusive("provide one parser comparison")
-        baseline, export = args.compare[0] if args.compare else (None, args.export)
+        if getattr(args, "repeated", False):
+            raise Inconclusive("supply the scenario, vendor, seed, files and limits once")
+        age = _age(args, int(time.time()))
+        baseline, export = args.compare or (None, args.export)
         report = check(
             args.vendor, args.seed, args.prepare, export, args.scenario, baseline=baseline
         )
+        if age is not None:
+            report.update(age=age, measured_verdict=report["verdict"], delivery="not_run")
+            if age["status"] != "current" and report["verdict"] == "pass":
+                report["verdict"] = "inconclusive"
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
         reason = str(exc) if isinstance(exc, Inconclusive) else "invalid evidence, settings or path"
         report = dict(verdict="inconclusive", reason=reason, detection="not_run")

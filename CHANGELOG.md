@@ -123,6 +123,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Scenario revision comparisons](tools/scenario_check.md#compare-two-parser-revisions)
   link each changed line and field to all affected joins and controls
   across the five scenario fixtures.
+- [Date individual exports and revision pairs](tools/scenario_check.md#date-saved-parser-exports)
+  to retain measured faults while withholding expired or widely spaced
+  passes. Repeated source selections and limits are rejected.
 
 ### Check DNS conditions after parsing
 
