@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -29,16 +29,56 @@ from tools.evidence_json import load_evidence
 from tools.review_inputs import Once
 
 
-def diagnose(path: Path, seed: int) -> dict[str, Any]:
+def _eligibility(cases: list[dict[str, Any]], exact: Counter[sp.Event]) -> dict[str, Any]:
+    """Compare the eighth exact in-window callback with the fixture's expected time."""
+    times: dict[sp.Key, list[int]] = defaultdict(list)
+    for row in exact.elements():
+        if sp.START <= row.eventtime < sp.END:
+            times[row.src, row.dst, row.dpt].append(row.eventtime)
+
+    affected = []
+    delays = []
+    lost = 0
+    for index, case in enumerate(cases, 1):
+        if not case["positive"]:
+            continue
+        observed = sorted(times[case["src"], case["dst"], case["dpt"]])
+        delay = None
+        if len(observed) < 8:
+            lost += 1
+        else:
+            delay = observed[7] - case["eligible"]
+            delays.append(delay)
+            if delay == 0:
+                continue
+        affected.append(
+            dict(
+                case=index,
+                role=case["role"],
+                exact_rows=len(observed),
+                status="lost" if delay is None else "delayed",
+                delay_seconds=delay,
+            )
+        )
+    return dict(
+        on_time=delays.count(0),
+        delayed=len(affected) - lost,
+        lost=lost,
+        max_delay_seconds=max(delays, default=None),
+        affected=affected,
+    )
+
+
+def diagnose(path: Path, seed: int, *, ongoing: bool = False) -> dict[str, Any]:
     result: dict[str, Any] = dict(
-        scope="REP-001 standard synthetic fixture",
+        scope=f"REP-001 {'ongoing' if ongoing else 'standard'} synthetic fixture",
         seed=seed,
         verdict="inconclusive",
         detection="not_run",
     )
     try:
         payload = load_evidence(path.read_bytes())
-        _, truth, expected = sp._fixture(seed)
+        _, truth, expected = sp._fixture(seed, ongoing=ongoing)
         if payload.get("telemetry_sha256") != truth["telemetry_sha256"]:
             return dict(result, issues=["fixture_mismatch"])
         export = sp.Export.model_validate(payload)
@@ -72,20 +112,17 @@ def diagnose(path: Path, seed: int) -> dict[str, Any]:
         issues.append("parsed_count_mismatch")
 
     difference = mapping_diff(expected, rows, sp.Event.model_fields)
-    missing = Counter(expected) - Counter(rows)
+    expected_counts = Counter(expected)
+    missing = expected_counts - Counter(rows)
     warmup = sum(count for row, count in missing.items() if row.eventtime < sp.START)
     affected = {(r.src, r.dst, r.dpt) for r in missing}
     roles: Counter[str] = Counter()
-    below = 0
     # A duplicate or a value on another tuple cannot stand in for a missing callback.
-    exact = Counter(expected) - missing
-    counts = Counter((r.src, r.dst, r.dpt) for r in exact.elements() if r.eventtime >= sp.START)
+    eligibility = _eligibility(truth["cases"], expected_counts - missing)
     for case in truth["cases"]:
         key = (case["src"], case["dst"], case["dpt"])
         if key in affected:
             roles[case["role"]] += 1
-        if case["positive"] and counts[key] < 8:
-            below += 1
     if not issues:
         result["verdict"] = "gaps" if missing or difference["unexpected"] else "match"
     return dict(
@@ -97,7 +134,8 @@ def diagnose(path: Path, seed: int) -> dict[str, Any]:
         reported_rows=export.parsed_events,
         missing_by_window=dict(warmup=warmup, evaluation=missing.total() - warmup),
         affected_by_role=dict(roles),
-        positive_below_eight_exact=below,
+        positive_below_eight_exact=eligibility["lost"],
+        eligibility=eligibility,
     )
 
 
@@ -105,10 +143,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("export", type=Path)
     parser.add_argument("--seed", type=int, action=Once, default=1337)
+    parser.add_argument(
+        "--ongoing", action="store_true", help="Check the fixture with ongoing positive history"
+    )
     args = parser.parse_args()
     if getattr(args, "repeated", False):
         parser.error("supply --seed once")
-    report = diagnose(args.export, args.seed)
+    report = diagnose(args.export, args.seed, ongoing=args.ongoing)
     print(json.dumps(report, indent=2, sort_keys=True))
     return {"match": 0, "gaps": 1, "inconclusive": 2}[report["verdict"]]
 

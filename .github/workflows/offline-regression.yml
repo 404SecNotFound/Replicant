@@ -278,6 +278,8 @@ jobs:
       - name: Identify the missing REP-001 observation without scoring alerts
         run: |
           python -m tools.telemetry_gaps out/cadence/reference.json --seed 1337
+          python -m tools.telemetry_gaps out/ongoing/reference.json --seed 1337 --ongoing \
+            > out/telemetry-ongoing.json
           status=0
           python -m tools.telemetry_gaps out/cadence/incomplete.json --seed 1337 \
             > out/telemetry-gaps.json || status=$?
@@ -285,7 +287,10 @@ jobs:
           python - <<'PYTHON'
           import json
           from pathlib import Path
+          ongoing = json.loads(Path("out/telemetry-ongoing.json").read_bytes())
+          assert ongoing["exact_rows"] == 912 and ongoing["eligibility"]["on_time"] == 12
           row = json.loads(Path("out/telemetry-gaps.json").read_bytes())
+          assert row["eligibility"]["on_time"] == 12
           assert row["issues"] == ["incomplete_export"] and row["detection"] == "not_run"
           assert row["exact_rows"] == 819 and row["missing_by_window"] == dict(warmup=0, evaluation=1)
           PYTHON

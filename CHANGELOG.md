@@ -146,6 +146,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Compare complete parsed rows](tools/specificity.md#find-gaps-in-parsed-telemetry)
   to the synthetic fixture. Separate warm-up and evaluation loss and
   identify positive cases with fewer than eight exact observations.
+- [Trace delays in reaching eight callbacks](tools/specificity.md#check-when-the-eighth-callback-is-available)
+  on the standard and ongoing fixtures. A missing early row can delay
+  eligibility even when the case retains eight or more rows.
 
 ### Check parsed values against the plan
 

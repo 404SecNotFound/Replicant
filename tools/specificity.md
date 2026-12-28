@@ -247,9 +247,38 @@ value can count as one missing and one unexpected row. Check
 can hide a swap between two rows. Correct the collection or parser issue,
 export again and confirm a match before scoring.
 
-The tool expects the standard synthetic fixture. Its output omits raw
-values, export paths and entity identifiers. A matching digest cannot
-authenticate an export.
+### Check when the eighth callback is available
+
+A missing early row can delay the eighth exact callback even when the
+positive still has enough rows. Read `eligibility` for the counts of
+positive cases that reach eight on time, reach it late or never reach it.
+The clock uses the fixture's evaluation window. Warm-up rows, unexpected
+copies and changed field values cannot replace missing observations.
+
+The standard fixture is the default. For the [ongoing challenge](#test-ongoing-positives)
+use its own export and pass `--ongoing`. The wrong history gives
+`fixture_mismatch` (exit 2) and withholds the estimate.
+
+```bash
+python -m tools.telemetry_gaps out/ongoing/reference.json --seed 1337 --ongoing
+```
+
+The ongoing reference contains 912 matching rows and 12 on-time positives.
+At this seed, losing the first evaluation row in case 1 leaves 29 exact
+rows and delays eligibility by 68 seconds. Losing one row in case 2
+leaves only seven. In `eligibility.affected`, `case` is the one-based
+position in the fixture's full case list, including benign cases.
+Each entry gives the role, exact evaluation row count and one of two outcomes.
+
+- `delayed` gives the difference in seconds between the observed and
+  expected eighth callbacks.
+- `lost` gives a null delay. The count equals `positive_below_eight_exact`.
+
+`max_delay_seconds` covers cases reaching eight and is null if none do.
+These estimates are provisional on incomplete observations. They describe
+synthetic event time only. They cannot establish alert latency or prove
+that a rule would fire. The report omits raw values, export paths and
+entity identifiers. A matching digest cannot authenticate an export.
 
 ## Check a change before sign-off
 
