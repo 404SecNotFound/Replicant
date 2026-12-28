@@ -24,7 +24,7 @@ from typing import Any
 
 from replicant.config.settings import VENDORS
 from tools import scenario_check
-from tools.review_inputs import Once, export_age
+from tools.review_inputs import Once, observation_window
 
 _TIME = {
     "fortigate": "Read FTNTFGTeventtime in Unix seconds.",
@@ -169,26 +169,7 @@ def _age(args: argparse.Namespace, now: int) -> dict[str, Any] | None:
             raise scenario_check.Inconclusive("invalid observation time") from None
     if set(stamps) != set(VENDORS) or not all(0 < stamp <= now for stamp in stamps.values()):
         raise scenario_check.Inconclusive("check all three profile observation times")
-    inputs = {v: export_age(stamps[v], now, days) for v in VENDORS}
-    first = min(stamps.values())
-    oldest = [v for v in VENDORS if stamps[v] == first]
-    skew = max(stamps.values()) - first
-    expiry = inputs[oldest[0]]["expires_at"]
-    status = "current"
-    if now >= expiry:
-        status = "stale"
-    elif limit is not None and skew > limit:
-        status = "skew_exceeded"
-    return dict(
-        inputs=inputs,
-        as_of=now,
-        max_days=days,
-        expires_at=expiry,
-        expires_first=oldest,
-        skew_seconds=skew,
-        max_skew_seconds=limit,
-        status=status,
-    )
+    return observation_window({v: stamps[v] for v in VENDORS}, now, days, limit)
 
 
 def main() -> int:

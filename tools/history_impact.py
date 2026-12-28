@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from collections import Counter
 from pathlib import Path
 from typing import Any
 
 from tools import specificity as sp
-from tools.review_inputs import Once
+from tools.review_inputs import Once, observation_window
 
 
 def _sample(
@@ -113,15 +114,56 @@ def review(standard: Path, ongoing: Path, seed: int) -> dict[str, Any]:
     )
 
 
+def _age(args: argparse.Namespace) -> dict[str, Any] | None:
+    days, limit, times = args.max_days, args.max_skew_seconds, args.observed_at
+    if days is None and limit is None and times is None:
+        return None
+    if (
+        days is None
+        or times is None
+        or any(not t.isascii() or not t.isdecimal() or len(t) > 19 for t in times)
+    ):
+        raise ValueError("provide both observation times and a maximum age")
+    stamps = dict(zip(("standard", "ongoing"), map(int, times), strict=True))
+    return observation_window(stamps, int(time.time()), days, limit)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("standard", type=Path)
     parser.add_argument("ongoing", type=Path)
     parser.add_argument("--seed", type=int, action=Once, default=1337)
+    parser.add_argument("--max-days", type=int, action=Once, help="Maximum age of both exports")
+    parser.add_argument(
+        "--observed-at",
+        nargs=2,
+        action=Once,
+        metavar=("STANDARD", "ONGOING"),
+        help="Unix seconds for the two observations, in file order. Requires --max-days.",
+    )
+    parser.add_argument(
+        "--max-skew-seconds",
+        type=int,
+        action=Once,
+        help="Maximum time between observations, in either order",
+    )
     args = parser.parse_args()
-    if getattr(args, "repeated", False):
-        parser.error("supply --seed once")
-    report = review(args.standard, args.ongoing, args.seed)
+    try:
+        if getattr(args, "repeated", False):
+            raise ValueError("supply the seed and each policy option once")
+        age = _age(args)
+    except ValueError as exc:
+        report: dict[str, Any] = dict(
+            verdict="inconclusive",
+            detection="not_run",
+            reason=str(exc),
+        )
+    else:
+        report = review(args.standard, args.ongoing, args.seed)
+        if age is not None and report["verdict"] != "inconclusive":
+            report.update(age=age, measured_verdict=report["verdict"])
+            if age["status"] != "current" and report["verdict"] == "pass":
+                report["verdict"] = "inconclusive"
     print(json.dumps(report, indent=2))
     return {"pass": 0, "fail": 1, "inconclusive": 2}[report["verdict"]]
 

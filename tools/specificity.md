@@ -114,6 +114,35 @@ It cannot establish service ownership or a live detection rate.
 - Exit 2 withholds measurements on incomplete or mismatched inputs.
   Check the seed, export order, query bounds and rule and parser revisions.
 
+### Date both history exports
+
+A recent ongoing trial cannot renew an old standard trial. Use the actual
+observation times in Unix seconds, in the same order as the files. Either
+trial can run first. These operator-supplied times are independent of the
+synthetic query window. The tool cannot authenticate them.
+
+This example uses deliberately old dates. A clock more than seven days
+after the first observation gives exit 2 for this passing reference pair.
+
+```bash
+python -m tools.history_impact out/standard/reference.json out/ongoing/reference.json \
+  --seed 1337 --observed-at 1700000000 1700000600 --max-days 7 --max-skew-seconds 600
+```
+
+Set `--max-days` and `--observed-at` together. The day limit must be
+positive. The optional skew limit accepts zero or more seconds. Equality
+passes both limits. Omit all three options to leave age unchecked.
+
+- `age.inputs` gives deadlines for each history. `age.expires_first` names
+  both when tied. The first stale second is the earlier timestamp plus
+  the allowed days of 86,400 seconds plus one second.
+- `age.skew_seconds` is the absolute difference between observations.
+  An expired input takes precedence over excessive skew in `age.status`.
+- A stale or widely separated pair retains the measurements and
+  `measured_verdict`. A pass becomes inconclusive (exit 2). A measured
+  failure still exits 1. Invalid or future times and repeated limits
+  withhold the measurements (exit 2).
+
 ## Try the comparison without lab data
 
 Run the exercise in a fresh directory. The helper generates one CEF file
