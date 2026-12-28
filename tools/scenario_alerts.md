@@ -68,7 +68,8 @@ attribution remain the reviewer's responsibility.
   exactly one chain alert and no other alerts.
 - Exit 1 reports regression or an unmet strict requirement. Exit 2 withholds
   metrics for incomplete or inconsistent evidence. Review the parser
-  export first. Reports omit raw lines, labels and alert identifiers.
+  export first. A valid pair with an unmeasurable [slowdown](#limit-slowdowns-against-the-baseline)
+  retains its metrics. Reports omit raw lines, labels and alert identifiers.
   Delivery and live detection remain unmeasured.
 
 ## Check the age of all three exports
@@ -192,6 +193,29 @@ The exercise places its fabricated alerts at the end of the fixture,
 812 seconds after the chain became observable. A limit of 811 fails.
 This measures synthetic event time only. Live processing latency requires
 independent lab timestamps.
+
+## Limit slowdowns against the baseline
+
+Add `--max-delay-increase 4` to the comparison above or to
+`tools.scenario_matrix` below. The first complete candidate alert may
+arrive up to four seconds later than the baseline. A five-second
+slowdown adds `max_delay_increase` to `regressions` and returns exit 1
+even if the absolute deadline is met. Supply a nonnegative integer
+once. Zero allows no slowdown.
+
+The comparison keeps the signed `delay_delta_seconds`. The requested
+`delay_increase_check` reports the maximum, observed increase (zero
+for a faster alert) and pass decision. A miss on either side leaves
+the observation and decision null. For example, recovering a baseline
+miss gives no prior detection to time. Without another failure the
+result is inconclusive (exit 2). A new miss still fails.
+
+The matrix applies this limit independently to each profile and lists
+`unmeasured_delay_profiles` for missing comparisons. Valid complete
+exports with a missed detection retain their measurements. A failure
+on any profile takes priority. A clean alert on another profile cannot
+offset a slowdown. Use `--max-delay-seconds` as well to catch a delay
+present in both revisions.
 
 ## Compare the same rule across profiles
 

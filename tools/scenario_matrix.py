@@ -35,11 +35,13 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         seed=args.seed,
         verdict="inconclusive",
     )
+    increase = getattr(args, "max_delay_increase", None)
     profiles = {vendor: files for vendor, *files in args.profile}
     if (
         getattr(args, "repeated", False)
         or not 0 <= args.seed < 2**32
         or (args.max_delay_seconds is not None and args.max_delay_seconds < 0)
+        or (increase is not None and increase < 0)
         or len(args.profile) != len(VENDORS)
         or set(profiles) != set(VENDORS)
     ):
@@ -81,6 +83,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
                 pair,
                 strict=True,
                 max_delay=args.max_delay_seconds,
+                max_delay_increase=increase,
             )
             rows[vendor] = dict(
                 parsed_sha256=report["export_sha256"],
@@ -92,11 +95,19 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
                 regressions=comparison["regressions"],
                 verdict=comparison["verdict"],
             )
+            if increase is not None:
+                rows[vendor]["delay_increase_check"] = comparison["delay_increase_check"]
     except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
         return dict(
             result, vendor=current, reason="Check inputs, attribution, query coverage and delay."
         )
 
+    unmeasured = []
+    if increase is not None:
+        unmeasured = [
+            vendor for vendor, row in rows.items() if row["delay_increase_check"]["passed"] is None
+        ]
+        result["unmeasured_delay_profiles"] = unmeasured
     failed = [vendor for vendor, row in rows.items() if row["regressions"]]
     return dict(
         result,
@@ -105,7 +116,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         max_delay_seconds=args.max_delay_seconds,
         clean_profiles=sum(row["candidate"]["clean"] for row in rows.values()),
         failed_profiles=failed,
-        verdict="fail" if failed else "pass",
+        verdict="fail" if failed else "inconclusive" if unmeasured else "pass",
     )
 
 
@@ -113,6 +124,12 @@ def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--scenario", choices=("SCEN-004", "SCEN-005"), required=True, action=Once)
     cli.add_argument("--seed", type=int, default=1337, action=Once)
+    cli.add_argument(
+        "--max-delay-increase",
+        type=int,
+        action=Once,
+        help="Maximum first complete alert slowdown in synthetic seconds on each profile",
+    )
     cli.add_argument("--max-delay-seconds", type=int, action=Once)
     cli.add_argument(
         "--profile",
