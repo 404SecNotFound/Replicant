@@ -618,6 +618,10 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
 
 ### Prepare two private validation reports
 
+- [False alert limits by role](tools/validation_report.md#compare-false-alerts-by-role)
+  now show baseline and candidate counts on both pages and identify
+  which benign roles exceed their limits.
+
 - [Candidate limits](tools/validation_report.md#show-candidate-limits)
   in both reports highlight missed cases, false alerts, late detections
   and repeats independently of changes from the baseline.

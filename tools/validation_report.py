@@ -59,6 +59,9 @@ def _table(headers: list[str], records: list[list[str]]) -> str:
 def _benchmark(args: argparse.Namespace, now: int, limits: dict[str, int]) -> dict[str, Any]:
     if not args.rules:
         return dict(status="not_run")
+    # Validate requested roles even if the observation dates withhold the comparison.
+    fixture = specificity._fixture(args.seed) if args.max_role_alerts else None
+    roles = specificity._role_limits(args.max_role_alerts, fixture[1]) if fixture else {}
     stamps = args.rules_observed_at or args.observed_at or []
     ages = [export_age(stamp, now, args.max_days) for stamp in stamps]
     report: dict[str, Any] = dict(status="inconclusive")
@@ -69,7 +72,7 @@ def _benchmark(args: argparse.Namespace, now: int, limits: dict[str, int]) -> di
     if any(age["status"] == "stale" for age in ages):
         return dict(report, status="stale")
     try:
-        _, truth, expected = specificity._fixture(args.seed)
+        _, truth, expected = fixture or specificity._fixture(args.seed)
         baseline, candidate = args.rules
         result = specificity._comparison(truth, expected, baseline, candidate, **limits)
     except (ValueError, OSError, OverflowError, RecursionError):
@@ -78,6 +81,7 @@ def _benchmark(args: argparse.Namespace, now: int, limits: dict[str, int]) -> di
     # limits separate from changes relative to the baseline.
     if "candidate" not in result:
         return report
+    specificity._check_roles(result, roles, comparison=True)
     new_misses = sum(c["change"] == "missed_positive" for c in result["changes"])
     noisier = sum(c["change"] == "more_false_alerts" for c in result["changes"])
     checks = result.get("candidate_checks", {}) | specificity._positive_summary(
@@ -87,6 +91,8 @@ def _benchmark(args: argparse.Namespace, now: int, limits: dict[str, int]) -> di
         report,
         status="regression" if new_misses or noisier else "no_regression",
         checks=checks,
+        role_checks=result.get("role_checks", {}),
+        baseline_roles=result["baseline"]["false_alerts_by_role"],
         seed=args.seed,
         observed=min(stamps),
         metrics=result["candidate"],
@@ -149,6 +155,20 @@ def _numeric_section(data: dict[str, Any], analyst: bool) -> str:
     )
     if data["checks"]:
         body += _candidate_limits(data["checks"])
+    if data["role_checks"]:
+        rows = [
+            [
+                role,
+                str(data["baseline_roles"][role]),
+                str(check["observed"]),
+                str(check["maximum"]),
+                "Within limit" if check["passed"] else "Exceeded",
+            ]
+            for role, check in sorted(data["role_checks"].items())
+        ]
+        body += "<h3>False alert limits by role</h3>" + _table(
+            ["Benign role", "Baseline", "Candidate", "Limit", "Candidate result"], rows
+        )
     body += dates
     if analyst:
         roles = [[k, str(v)] for k, v in sorted(row["false_alerts_by_role"].items())]
@@ -402,6 +422,11 @@ def _page(data: dict[str, Any], benchmark: dict[str, Any], *, analyst: bool, war
         advice.append("Review the synthetic regression against the baseline export.")
     if any(c["passed"] is False for c in benchmark.get("checks", {}).values()):
         advice.append("Review the exceeded candidate limits on the synthetic benchmark.")
+    over = sorted(
+        role for role, check in benchmark.get("role_checks", {}).items() if not check["passed"]
+    )
+    if over:
+        advice.append("Review false alerts above the limits for " + escape(", ".join(over)) + ".")
     if lab["alerted"] != "pass":
         advice.append("A successful paired lab observation remains unconfirmed.")
     else:
@@ -477,6 +502,14 @@ def main() -> int:
         "--max-false-alerts", type=int, action=Once, help="Maximum candidate benign alerts"
     )
     cli.add_argument(
+        "--max-role-alerts",
+        action="append",
+        nargs=2,
+        default=[],
+        metavar=("ROLE", "MAXIMUM"),
+        help="Maximum candidate false alerts for a benign role. Repeat for distinct roles.",
+    )
+    cli.add_argument(
         "--max-delay-seconds",
         type=int,
         action=Once,
@@ -504,7 +537,8 @@ def main() -> int:
             args.max_positive_repeats,
         )
         if (args.rules and args.vendor != "fortigate") or (
-            (args.observed_at or args.rules_observed_at or limits) and not args.rules
+            (args.observed_at or args.rules_observed_at or limits or args.max_role_alerts)
+            and not args.rules
         ):
             raise ValueError("invalid benchmark scope")
         data = snapshot(
