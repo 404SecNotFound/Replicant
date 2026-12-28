@@ -639,6 +639,14 @@ def _role_limits(options: list[list[str]], truth: dict[str, Any]) -> dict[str, i
     return limits
 
 
+def role_checks(counts: dict[str, int], limits: dict[str, int]) -> dict[str, dict[str, Any]]:
+    """Evaluate absolute limits using verified per-role candidate counts."""
+    return {
+        role: dict(maximum=maximum, observed=counts[role], passed=counts[role] <= maximum)
+        for role, maximum in limits.items()
+    }
+
+
 def _check_roles(report: dict[str, Any], limits: dict[str, int], *, comparison: bool) -> None:
     """Use only verified observations. An incomplete export has no measured zeroes."""
     if not limits:
@@ -646,11 +654,7 @@ def _check_roles(report: dict[str, Any], limits: dict[str, int], *, comparison: 
     metrics = report.get("candidate") if comparison else report
     if metrics is None:
         return
-    counts = metrics["false_alerts_by_role"]
-    checks = {
-        role: dict(maximum=maximum, observed=counts[role], passed=counts[role] <= maximum)
-        for role, maximum in limits.items()
-    }
+    checks = role_checks(metrics["false_alerts_by_role"], limits)
     report["role_checks"] = checks
     if any(not check["passed"] for check in checks.values()):
         report["verdict"] = "regression" if comparison else "fail"

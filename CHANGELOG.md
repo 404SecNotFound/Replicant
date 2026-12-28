@@ -281,6 +281,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Compare two revisions across fixtures](tools/specificity.md#compare-revisions-across-separate-samples)
   with disjoint plan seeds. Check misses, timing, repeats and false
   alert reductions on each sample before reporting combined counts.
+- [Set false alert limits by role on every sample](tools/specificity.md#limit-each-role-on-every-sample)
+  with `tools.rule_panel --max-role-alerts ROLE COUNT`. A single noisy
+  sample can fail the comparison even if the total meets its limit.
 
 ### Review rule fields across multiple seeds
 

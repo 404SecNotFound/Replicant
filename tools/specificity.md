@@ -453,6 +453,34 @@ addresses and revision names. Keep the original files for reproduction.
 Choose samples and limits before evaluating a change. Reserve fresh
 samples for a final check if you used earlier runs for tuning.
 
+### Limit each role on every sample
+
+Use the same [benign role limits](#limit-alerts-by-benign-role) across
+every candidate in the panel. For the two exercises above, allow six
+scheduled service alerts per sample and none on either other role.
+
+```bash
+python -m tools.rule_panel \
+  --pair 1337 out/first/noisy.json out/first/reference.json \
+  --pair 1343 out/second/noisy.json out/second/reference.json \
+  --max-false-alerts 6 --min-fewer-false-alerts 6 \
+  --max-role-alerts scheduled_service 6 --max-role-alerts workstation 0 \
+  --max-role-alerts below_minimum 0
+```
+
+Both samples pass. Lowering the scheduled service limit to five fails
+both (exit 1) even though each still meets the reduction and overall
+limits. A breach on a single sample also fails the panel. Each repeat
+in the evaluation window counts. Warm-up alerts are excluded.
+
+Read `role_limits` for the requested policy and each sample's
+`role_checks` for the maximum, observed count and pass decision.
+`failed` lists breaches such as `role:scheduled_service` separately
+from `regression` and `reduction`. Supply each benign role once with a
+nonnegative integer. An invalid policy or incomplete export returns
+exit 2 without sample scores or totals. Omit the role limits to keep
+the original output.
+
 ### Check the age of every sample
 
 A recent retest of one seed cannot renew another. Use `--max-days`
