@@ -343,6 +343,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Per-export deadlines](tools/release_readiness.md#date-each-export-separately)
   show which parser or rule observations need refreshing. A stale pair
   no longer hides independent results when individual times are supplied.
+- [Limit observation spacing](tools/release_readiness.md#limit-the-time-between-observations)
+  to withhold an offline pass when current parser and rule exports
+  were measured too far apart. Independent failures remain visible.
 
 ### Exercise the REP-001 comparison without lab exports
 
