@@ -458,6 +458,8 @@ record with reviewed layouts and identifies changed fields by family and action.
 The [signal gate](tools/signal_gate.md) compares parsed values with the
 plan even when the CEF types stay the same. It flags lost mappings and
 obsolete exceptions across all three profiles.
+[Pin the reviewed input](tools/regression.md#pin-the-reviewed-input) for
+schema, signal and scenario checks to catch an unexpected file change.
 
 [Check a common idle timeout](tools/mapping_gaps.md#check-a-common-timeout-across-samples)
 across Check Point plans. If the bounds conflict, inspect the original

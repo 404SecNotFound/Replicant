@@ -113,6 +113,31 @@ Exit 0 means every expectation passed, 1 means a measured failure, 2 means
 a case could not run and 3 indicates a suite or output error. Failures take
 precedence over case errors. Argument parser errors use exit 2.
 
+## Pin the reviewed input
+
+Store the SHA-256 digest from a trusted review alongside the release
+configuration. Pass it to a later comparison to detect changes to the
+reviewed file, including whitespace and line endings. For example, set
+the three variables below from an independently approved record.
+
+```sh
+python -m tools.scenario_gate --expect-sha256 "$SCENARIO_SHA256"
+python -m tools.signal_gate --expect-sha256 "$SIGNAL_SHA256"
+python -m tools.schema_drift --expect-sha256 "$SCHEMA_SHA256"
+```
+
+Read `policy_sha256` in the scenario and signal reports, or
+`baseline_sha256` in the schema report. The check uses the same file
+bytes for hashing and parsing. Use 64 hexadecimal characters in either
+case. A missing or malformed file, digest mismatch, repeated digest
+or repeated path makes the check inconclusive (exit 2). A rejected
+input cannot create a schema candidate. Use full option names.
+
+Omit the digest to review the selected file without pinning it. Computing
+a new digest from an unreviewed input at each run cannot establish that
+the file is approved. A matching digest does not establish that a policy
+is still current. Review it when the catalog or renderer changes.
+
 ## Check paired scenario plans
 
 Run `python -m tools.scenario_gate` from a checkout. The offline workflow

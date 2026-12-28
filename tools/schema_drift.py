@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 from collections import Counter, defaultdict
@@ -31,6 +32,7 @@ from replicant.core.orchestrator import Orchestrator
 from replicant.resources import TECHNIQUE_CATALOG
 from replicant.validation.sources.file import event_epoch, parse_cef_line
 from tools.evidence_json import load_evidence
+from tools.review_inputs import Once, ReviewInputError, read_reviewed, review_options
 
 BASELINE = Path(__file__).with_name("cef_schema.json")
 Shape = tuple[tuple[str, str], ...]
@@ -86,8 +88,13 @@ class Baseline(BaseModel):
         return groups
 
 
+def _baseline(path: Path, expected: str | None) -> tuple[Baseline, str]:
+    raw, digest = read_reviewed(path, expected)
+    return Baseline.model_validate(load_evidence(raw)), digest
+
+
 def read_baseline(path: Path) -> Baseline:
-    baseline = Baseline.model_validate(load_evidence(path.read_bytes()))
+    baseline, _ = _baseline(path, None)
     baseline.expand()
     return baseline
 
@@ -196,21 +203,20 @@ def compare(expected: Groups, actual: Groups) -> list[dict[str, Any]]:
 
 
 def main() -> int:
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--baseline", type=Path, default=BASELINE)
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("--baseline", action=Once, type=Path, default=BASELINE)
     cli.add_argument(
-        "--write-candidate", type=Path, help="Also save observed layouts to a new file"
+        "--write-candidate", action=Once, type=Path, help="Also save observed layouts to a new file"
     )
-    args = cli.parse_args()
     try:
-        expected = read_baseline(args.baseline).expand()
+        args = review_options(cli)
+        baseline, digest = _baseline(args.baseline, args.expect_sha256)
+        expected = baseline.expand()
         candidate = capture()
         actual = candidate.expand()
         differences = compare(expected, actual)
-        if args.write_candidate:
-            with args.write_candidate.open("x", encoding="utf-8") as out:
-                out.write(candidate.model_dump_json(indent=2) + "\n")
         result: dict[str, Any] = dict(
+            baseline_sha256=digest,
             schema="replicant-cef-drift-1",
             seed=candidate.seed,
             intensity=candidate.intensity,
@@ -219,6 +225,13 @@ def main() -> int:
             verdict="drift" if differences else "match",
             differences=differences,
         )
+        if args.write_candidate:
+            raw = (candidate.model_dump_json(indent=2) + "\n").encode("utf-8")
+            with args.write_candidate.open("xb") as out:
+                out.write(raw)
+            result["candidate_sha256"] = hashlib.sha256(raw).hexdigest()
+    except ReviewInputError as exc:
+        result = dict(verdict="inconclusive", reason=str(exc))
     except (KeyError, OSError, ValueError, OverflowError):
         result = dict(
             verdict="inconclusive", reason="Check the baseline, render and new candidate path."

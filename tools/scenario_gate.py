@@ -16,7 +16,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import sys
 from itertools import zip_longest
@@ -32,6 +31,7 @@ from replicant.evidence.pack import plan_digest
 from replicant.resources import SCENARIO_CATALOG, TECHNIQUE_CATALOG
 from replicant.scenario.advisory import build_advisory
 from tools.evidence_json import load_evidence
+from tools.review_inputs import Once, ReviewInputError, read_reviewed, review_options
 
 POLICY = Path(__file__).with_name("scenario_policy.json")
 Digest = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
@@ -103,8 +103,8 @@ def _compare(reference: Chain, observed: dict[str, Any]) -> list[dict[str, Any]]
     return differences
 
 
-def check(path: Path) -> dict[str, Any]:
-    raw = path.read_bytes()
+def check(path: Path, *, expected_sha256: str | None = None) -> dict[str, Any]:
+    raw, digest = read_reviewed(path, expected_sha256)
     policy = Policy.model_validate(load_evidence(raw))
     catalog = load_catalog(TECHNIQUE_CATALOG)
     scenarios = load_scenario_catalog(SCENARIO_CATALOG, catalog)
@@ -149,7 +149,7 @@ def check(path: Path) -> dict[str, Any]:
         differences.append(dict(scenario=sid, field="removed"))
     return dict(
         schema="replicant-scenario-gate-1",
-        policy_sha256=hashlib.sha256(raw).hexdigest(),
+        policy_sha256=digest,
         seed=policy.seed,
         controls=policy.controls,
         anchor_epoch=policy.anchor_epoch,
@@ -161,10 +161,13 @@ def check(path: Path) -> dict[str, Any]:
 
 
 def main() -> int:
-    cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("--policy", type=Path, default=POLICY)
+    cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    cli.add_argument("--policy", action=Once, type=Path, default=POLICY)
     try:
-        result = check(cli.parse_args().policy)
+        args = review_options(cli)
+        result = check(args.policy, expected_sha256=args.expect_sha256)
+    except ReviewInputError as exc:
+        result = dict(verdict="inconclusive", reason=str(exc))
     except (KeyError, OSError, ValueError, OverflowError, NotImplementedError):
         result = dict(verdict="inconclusive", reason="Check the scenario policy and catalog plans.")
     print(json.dumps(dict(result, delivery="not_run", detection="not_run"), indent=2))
