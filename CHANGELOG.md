@@ -110,6 +110,9 @@ Claims that have not been validated against a live vendor build or a real host a
   on FortiGate, Palo Alto and Check Point using one SCEN-004 or SCEN-005
   plan. Require a clean candidate on each profile and optionally set
   a common alert delay limit.
+- [Check all nine observation times](tools/scenario_alerts.md#date-all-nine-exports)
+  against an age limit and an optional maximum span. Expired evidence
+  blocks a pass and preserves measured failures.
 
 ### Compare normalized scenario exports across profiles
 

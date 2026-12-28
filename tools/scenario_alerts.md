@@ -233,6 +233,39 @@ parser. Both rule exports must identify the exact parsed file bytes.
   window. The reported vendor identifies where comparison stopped.
   Check both sides of a mismatch.
 
-This is a comparison of saved observations. It does not assess their
-age or execute a rule. The three inputs share one plan and cannot
-establish production detection rates or live device behavior.
+This comparison does not execute a rule. All three profiles share one
+plan and cannot establish production detection rates or live device
+behavior. The default comparison leaves age unchecked.
+
+### Date all nine exports
+
+Append these options to the matrix command above. Substitute the actual
+Unix seconds when you observed each parse, baseline and candidate, in
+that order. The example dates illustrate a review with a seven-day age
+limit and at most an hour between the earliest and latest observations.
+
+```text
+--max-days 7 --max-skew-seconds 3600
+--observed-at fortigate 1800000000 1800000300 1800000600
+--observed-at paloalto 1800000120 1800000420 1800000720
+--observed-at checkpoint 1800000240 1800000540 1800000840
+```
+
+Supply a positive day limit and one set of times per profile together.
+The span limit is optional. Each timestamp must be positive and no later
+than the review clock. The parse must precede or coincide with both
+evaluations. Either revision can run first. Invalid or incomplete dates
+withhold the matrix (exit 2). Times are operator supplied and independent
+of the synthetic query window and alert delay.
+
+Check `age.expires_first` for every profile and input tied for the
+earliest deadline. `expires_at` is the first stale second, one second
+after the oldest timestamp plus the allowed days of 86,400 seconds.
+`stale_profiles` names all expired profiles. Inspect their `age.inputs`
+for individual deadlines. `age.skew_seconds` spans all nine observations,
+even if every input is current.
+
+An expired input or a span above the limit turns a passing matrix into
+`inconclusive` (exit 2). The report retains the measurements and
+`measured_verdict`. Staleness takes precedence over excessive span in
+`age.status`. A measured failure still exits 1.

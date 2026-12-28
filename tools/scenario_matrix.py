@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,65 @@ from replicant.config.settings import VENDORS
 from replicant.evidence.pack import plan_digest
 from tools import scenario_alerts, scenario_check
 from tools.review_inputs import Once
+
+
+def _ages(args: argparse.Namespace, now: int) -> dict[str, dict[str, Any]]:
+    days, limit = args.max_days, args.max_skew_seconds
+    if days is None and limit is None and not args.observed_at:
+        return {}
+    if days is None or days < 1 or (limit is not None and limit < 0):
+        raise ValueError("invalid age policy")
+    ages = {}
+    for vendor, *values in args.observed_at:
+        if (
+            vendor not in VENDORS
+            or vendor in ages
+            or any(not v.isascii() or not v.isdecimal() or len(v) > 19 for v in values)
+        ):
+            raise ValueError("invalid profile or timestamps")
+        ages[vendor] = scenario_alerts.observation_age(list(map(int, values)), days, now)
+    if set(ages) != set(VENDORS):
+        raise ValueError("missing profile")
+    return ages
+
+
+def _apply_age(result: dict[str, Any], ages: dict[str, dict[str, Any]], limit: int | None) -> None:
+    """Preserve measured failures when the evidence is stale or too far apart."""
+    oldest = min(ages.values(), key=lambda a: a["expires_at"])
+    expiry = oldest["expires_at"]
+    stale = []
+    first = {}
+    stamps: list[int] = []
+    for vendor, row in result["profiles"].items():
+        age = ages[vendor]
+        row.update(age=age, measured_verdict=row["verdict"])
+        if age["status"] == "stale":
+            stale.append(vendor)
+            if row["verdict"] == "no_regression":
+                row["verdict"] = "inconclusive"
+        inputs = age["inputs"]
+        stamps.extend(record["observed_at"] for record in inputs.values())
+        if age["expires_at"] == expiry:
+            first[vendor] = [k for k, record in inputs.items() if record["expires_at"] == expiry]
+    skew = max(stamps) - min(stamps)
+    status = "stale" if stale else "current"
+    if not stale and limit is not None and skew > limit:
+        status = "skew_exceeded"
+    result.update(
+        measured_verdict=result["verdict"],
+        stale_profiles=stale,
+        age=dict(
+            as_of=oldest["as_of"],
+            max_days=oldest["max_days"],
+            expires_at=expiry,
+            expires_first=first,
+            skew_seconds=skew,
+            max_skew_seconds=limit,
+            status=status,
+        ),
+    )
+    if status != "current" and result["verdict"] == "pass":
+        result["verdict"] = "inconclusive"
 
 
 def review(args: argparse.Namespace) -> dict[str, Any]:
@@ -45,7 +105,15 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
     ):
         return dict(
             result,
-            reason="Supply one input set per profile, one seed and an optional nonnegative delay.",
+            reason="Supply one input set per profile, one seed and each limit once.",
+        )
+
+    try:
+        ages = _ages(args, int(time.time()))
+    except ValueError:
+        return dict(
+            result,
+            reason="Check observation times for all profiles, positive age and nonnegative skew.",
         )
 
     rows = {}
@@ -98,8 +166,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         )
 
     failed = [vendor for vendor, row in rows.items() if row["regressions"]]
-    return dict(
-        result,
+    result.update(
         plan_sha256=expected,
         profiles=rows,
         max_delay_seconds=args.max_delay_seconds,
@@ -107,6 +174,9 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         failed_profiles=failed,
         verdict="fail" if failed else "pass",
     )
+    if ages:
+        _apply_age(result, ages, args.max_skew_seconds)
+    return result
 
 
 def main() -> int:
@@ -114,6 +184,21 @@ def main() -> int:
     cli.add_argument("--scenario", choices=("SCEN-004", "SCEN-005"), required=True, action=Once)
     cli.add_argument("--seed", type=int, default=1337, action=Once)
     cli.add_argument("--max-delay-seconds", type=int, action=Once)
+    cli.add_argument("--max-days", type=int, action=Once, help="Maximum age of every saved input")
+    cli.add_argument(
+        "--max-skew-seconds",
+        type=int,
+        action=Once,
+        help="Maximum span across all nine observation times",
+    )
+    cli.add_argument(
+        "--observed-at",
+        nargs=4,
+        action="append",
+        default=[],
+        metavar=("VENDOR", "PARSED", "BASELINE", "CANDIDATE"),
+        help="Unix seconds for each profile's three observations. Requires --max-days",
+    )
     cli.add_argument(
         "--profile",
         nargs=4,
