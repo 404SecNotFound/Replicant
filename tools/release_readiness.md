@@ -113,6 +113,28 @@ complete. The checker still verifies the supplied files.
   accepts repeated `--observed-at` values and uses the oldest for both
   comparisons. Both formats allow multiple `--require-check` options.
 
+## Limit the time between observations
+
+A 30-day age limit can admit parser results taken weeks before the
+rule tests. Add `--max-skew-seconds 600` to the individually dated
+example to require all four observations within ten minutes of one
+another. Both parser observations and both rule observations count.
+The plan has a separate freshness check. Its completion time does
+not describe when the exports were measured.
+
+- Supply one nonnegative whole number of seconds. A span of exactly
+  600 seconds passes this check. A zero limit requires all four times
+  to match. A shared `--observed-at` cannot establish the span.
+- `export_skew` gives the limit, the elapsed seconds from earliest to
+  latest and the input names at both ends, including ties. Missing,
+  nonpositive or future times leave `skew_seconds` and `within_limit`
+  null. Closely spaced observations can still be stale.
+- At 601 seconds, `untested.export_skew` explains why the observations
+  cannot support a combined pass. Current pairs still show independent
+  results. A measured failure blocks release (exit 1). Otherwise the
+  review is inconclusive (exit 2). Neither outcome grants an expiry
+  date for a passing review.
+
 ## Read the report
 
 | Exit | Verdict | Decision |

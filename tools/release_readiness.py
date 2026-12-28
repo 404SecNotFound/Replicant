@@ -120,6 +120,22 @@ def _rules(
     return result
 
 
+def _export_skew(times: dict[str, int], maximum: int) -> dict[str, Any]:
+    """Only four valid export dates can establish the span of a comparison."""
+    if len(times) != 4:
+        return dict(
+            max_skew_seconds=maximum, skew_seconds=None, earliest=[], latest=[], within_limit=None
+        )
+    first, last = min(times.values()), max(times.values())
+    return dict(
+        max_skew_seconds=maximum,
+        skew_seconds=last - first,
+        earliest=[name for name, stamp in times.items() if stamp == first],
+        latest=[name for name, stamp in times.items() if stamp == last],
+        within_limit=last - first <= maximum,
+    )
+
+
 def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     failed: list[str] = []
     gaps: dict[str, str] = {}
@@ -158,6 +174,10 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     separate = any(pair is not None for pair in pairs.values())
     if getattr(args, "repeated", False) or (separate and observations):
         gaps["policy"] = "supply each option once and use one observation time format"
+        return dict(report, verdict="inconclusive")
+    max_skew = getattr(args, "max_skew_seconds", None)
+    if max_skew is not None and (max_skew < 0 or not separate):
+        gaps["policy"] = "a nonnegative skew limit requires individual export times"
         return dict(report, verdict="inconclusive")
     if args.max_days < 1 or min(report["limits"].values()) < 0 or not 0 <= args.seed < 2**32:
         gaps["policy"] = "check seed, maximum age and nonnegative limits"
@@ -212,6 +232,13 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
             export_freshness=freshness,
             observed_at=min(times.values()) if len(times) == 4 else None,
         )
+        if max_skew is not None:
+            skew = _export_skew(times, max_skew)
+            report["export_skew"] = skew
+            if skew["within_limit"] is None:
+                gaps["export_skew"] = "supply four valid observation times"
+            elif not skew["within_limit"]:
+                gaps["export_skew"] = "repeat observations within the requested time span"
     elif (
         observed is None
         or observed <= 0
@@ -298,6 +325,12 @@ def main() -> int:
             help=f"Actual {pair} observation times in Unix seconds, in export order",
         )
     cli.add_argument("--max-days", action=Once, type=int, default=30)
+    cli.add_argument(
+        "--max-skew-seconds",
+        action=Once,
+        type=int,
+        help="Maximum span across the four individually dated parser and rule observations",
+    )
     cli.add_argument("--max-missed-positives", action=Once, type=int, default=0)
     cli.add_argument("--max-false-alerts", action=Once, type=int, default=0)
     cli.add_argument(

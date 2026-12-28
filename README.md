@@ -529,7 +529,10 @@ the plan, parser revisions and synthetic rule exports. The report lists
 failures and untested requirements separately. It identifies newly broken
 parser fields even when totals are unchanged and shows when a passing
 review expires. [Date each export separately](tools/release_readiness.md#date-each-export-separately)
-to see which input needs a retest. [Set delay and repeat limits](tools/release_readiness.md#limit-candidate-delay-and-repeats)
+to see which input needs a retest.
+[Limit the time between observations](tools/release_readiness.md#limit-the-time-between-observations)
+to keep all four exports within one review window.
+[Set delay and repeat limits](tools/release_readiness.md#limit-candidate-delay-and-repeats)
 to block late or repeated alerts even if the baseline has the same fault.
 [Limit false alerts by role](tools/release_readiness.md#limit-false-alerts-by-role)
 to catch persistent noise within an otherwise acceptable total.
