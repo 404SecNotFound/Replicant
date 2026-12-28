@@ -414,6 +414,8 @@ separately to keep a selected tactic current.
 [Require current local evidence](tools/attack_gaps.md#require-current-evidence-for-selected-mappings)
 for every exact focus match with `--require-current-focus`. The check
 returns a separate exit status for gaps and inconclusive evidence.
+[Require time before expiry](tools/attack_gaps.md#require-time-before-expiry)
+to identify evidence due for renewal during a planned review.
 A newer stale result blocks an older pass. Inspect its reasons in the
 [refresh plan](tools/coverage_snapshot.md#plan-a-targeted-refresh).
 [Set a warning period](tools/coverage_snapshot.md#plan-ahead-of-expiry)

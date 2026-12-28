@@ -86,7 +86,7 @@ affect this decision.
 | Exit | Decision | Meaning |
 |---|---|---|
 | 0 | `current` | All matched entries have current, passing plans and local receipts for the selected preset and transport. |
-| 1 | `action_required` | At least one matched entry is missing, stale or failed. Review `focus_check.gaps` by catalog ID. |
+| 1 | `action_required` | Review `focus_check.gaps` for missing, stale or failed entries and `shortfalls` for an unmet time requirement. |
 | 2 | `inconclusive` | Check the options, unmapped IDs, invalid packs or suspect clocks and request identities. |
 
 The `current` list includes expiring pairs until their first stale second.
@@ -100,6 +100,36 @@ and `focus_check.uncertain_runs`. Invalid options can return a top-level
 inconclusive verdict without an inventory. A local pass leaves detection
 unmeasured. Mappings do not guarantee that every behavior occurs at
 the chosen intensity.
+
+### Require time before expiry
+
+A pair that passes now may expire during a change review. Add
+`--min-remaining-seconds` to the read-only focus check. For a one-hour
+review of T1133, require both REP-011 and REP-046 to stay current for
+at least 3,600 seconds.
+
+```sh
+python -m tools.attack_gaps manifests/evidence --vendor fortigate \
+  --seed 1337 --intensity low --transport tcp --max-days 30 \
+  --focus T1133 --require-current-focus --min-remaining-seconds 3600
+```
+
+The checker subtracts the review time from the earlier of the plan
+and receipt expiry times. A pair with exactly 3,600 seconds left passes.
+A pair with 3,599 seconds left is still in `focus_check.current` but
+requires action (exit 1). The check cannot extend either deadline.
+
+- `focus_check.minimum_remaining_seconds` records the requested minimum.
+  `shortfalls` lists affected pairs once, earliest expiry first. Read
+  `seconds_remaining`, `short_by_seconds` and `expires_first` to see
+  whether the plan, receipt or both limit the pair.
+- Missing, failed and already stale measurements remain under `gaps`.
+  An inconclusive inventory withholds the shortfall list. Only a passing
+  decision supplies an overall `focus_check.expires_at`.
+- Supply a nonnegative integer once. Zero checks current evidence only.
+  Omit this option to retain the previous output. Warning labels do not
+  change the minimum. The calculation assumes no new failures or changes
+  to the evidence or checkout during the review.
 
 ## Export the next checks
 
