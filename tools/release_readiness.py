@@ -138,6 +138,27 @@ def _export_skew(times: dict[str, int], maximum: int) -> dict[str, Any]:
     )
 
 
+def _release_window(report: dict[str, Any], times: dict[str, int], through: int) -> dict[str, Any]:
+    """Check the inclusive release second without advancing the evidence review clock."""
+    ended = report.get("plan", {}).get("ended")
+    if ended is not None and ended <= report["as_of"]:
+        times = {"plan": ended, **times}
+    refresh = []
+    for name, stamp in sorted(times.items(), key=lambda entry: entry[1]):
+        expiry = coverage_snapshot.expires_at(stamp, report["max_days"])
+        if expiry <= through:
+            refresh.append(
+                dict(input=name, expires_at=expiry, short_by_seconds=through - expiry + 1)
+            )
+    unverified = [key for key in ("plan", "parser", "rules") if key in report["untested"]]
+    return dict(
+        valid_through=through,
+        refresh=refresh,
+        unverified=unverified,
+        covered=None if unverified else not refresh,
+    )
+
+
 def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     failed: list[str] = []
     gaps: dict[str, str] = {}
@@ -176,6 +197,10 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     separate = any(pair is not None for pair in pairs.values())
     if getattr(args, "repeated", False) or (separate and observations):
         gaps["policy"] = "supply each option once and use one observation time format"
+        return dict(report, verdict="inconclusive")
+    through = getattr(args, "valid_through", None)
+    if through is not None and (type(through) is not int or through < now):
+        gaps["policy"] = "use a release deadline at or after the current Unix second"
         return dict(report, verdict="inconclusive")
     max_skew = getattr(args, "max_skew_seconds", None)
     if max_skew is not None and (max_skew < 0 or not separate):
@@ -241,16 +266,13 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
                 gaps["export_skew"] = "supply four valid observation times"
             elif not skew["within_limit"]:
                 gaps["export_skew"] = "repeat observations within the requested time span"
-    elif (
-        observed is None
-        or observed <= 0
-        or max(observations) > now
-        or now >= coverage_snapshot.expires_at(observed, args.max_days)
-    ):
-        gaps["freshness"] = "supply fresh exports and their oldest observation time"
-        unavailable.update(pairs)
     else:
-        times["exports"] = observed
+        shared = export_age(observed, now, args.max_days)
+        if shared["expires_at"] is not None and max(observations) <= now:
+            times["exports"] = shared["observed_at"]
+        if not times or shared["status"] != "current":
+            gaps["freshness"] = "supply fresh exports and their oldest observation time"
+            unavailable.update(pairs)
 
     if not args.parser or "plan" in gaps or "plan" in failed or "parser" in unavailable:
         gaps["parser"] = "requires a current passing plan and two current parser exports"
@@ -298,6 +320,12 @@ def review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         except INPUT_ERRORS:
             gaps["rules"] = "check fixture seed, parsed rows, query windows and rule revisions"
 
+    if through is not None:
+        window = _release_window(report, times, through)
+        report["release_window"] = window
+        if window["refresh"]:
+            gaps["release_window"] = "refresh the listed evidence before the planned release"
+
     report["verdict"] = "blocked" if failed else "inconclusive" if gaps else "offline_pass"
     if report["verdict"] == "offline_pass":
         # The last second of the selected age limit is still current.
@@ -332,6 +360,13 @@ def main() -> int:
             help=f"Actual {pair} observation times in Unix seconds, in export order",
         )
     cli.add_argument("--max-days", action=Once, type=int, default=30)
+    cli.add_argument(
+        "--valid-through",
+        action=Once,
+        type=int,
+        metavar="EPOCH",
+        help="Require plan and export evidence to remain current through this Unix second",
+    )
     cli.add_argument(
         "--max-skew-seconds",
         action=Once,
