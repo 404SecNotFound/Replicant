@@ -157,6 +157,34 @@ not describe when the exports were measured.
   review is inconclusive (exit 2). Neither outcome grants an expiry
   date for a passing review.
 
+## Check evidence through a planned release
+
+A review can pass now and expire before a scheduled change. Add
+`--valid-through "$release_epoch"` to either dated command. Supply the
+last Unix second for which you need current evidence. The value must be
+at or after the review clock. The checker still rejects future observation
+times. Repeating the option or supplying a past deadline returns exit 2
+before opening evidence.
+
+If the first stale second is 1,800,000,001, a deadline of 1,800,000,000
+fits. A deadline one second later requires a refresh. The report gives
+the timing decision under `release_window`.
+
+- `refresh` lists every known input that expires too early, soonest first.
+  Each entry gives the input, its first stale second and the shortfall in
+  seconds. Tied deadlines stay together. Individual dates identify each
+  parser and rule revision. Shared dates give one `exports` entry based
+  on the oldest observation. Plan completion always has its own deadline.
+- `covered` is true when the reviewed evidence lasts through the requested
+  second. A shortfall makes it false. If a plan, parser comparison or
+  rule comparison could not be verified, `covered` is null and
+  `unverified` names the missing checks. Known shortfalls remain visible.
+- Use the top-level verdict for sign-off. Coverage only checks timing.
+  An outstanding refresh makes an otherwise passing review inconclusive
+  (exit 2). A measured failure still blocks release (exit 1). Neither
+  grants a passing review deadline. Repeat the review with current evidence
+  after renewal. Omitting the option retains the current-time check.
+
 ## Read the report
 
 | Exit | Verdict | Decision |

@@ -353,6 +353,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Limit observation spacing](tools/release_readiness.md#limit-the-time-between-observations)
   to withhold an offline pass when current parser and rule exports
   were measured too far apart. Independent failures remain visible.
+- [Check evidence through a planned release](tools/release_readiness.md#check-evidence-through-a-planned-release)
+  with `--valid-through EPOCH`. See which plans and exports expire too soon
+  and how many seconds each falls short.
 
 ### Exercise the REP-001 comparison without lab exports
 

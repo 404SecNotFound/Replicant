@@ -544,6 +544,8 @@ failures and untested requirements separately. It identifies newly broken
 parser fields even when totals are unchanged and shows when a passing
 review expires. [Date each export separately](tools/release_readiness.md#date-each-export-separately)
 to see which input needs a retest.
+[Check the planned release time](tools/release_readiness.md#check-evidence-through-a-planned-release)
+to catch evidence that will expire before the change.
 [Limit the time between observations](tools/release_readiness.md#limit-the-time-between-observations)
 to keep all four exports within one review window.
 [Set delay and repeat limits](tools/release_readiness.md#limit-candidate-delay-and-repeats)
