@@ -933,6 +933,9 @@ The next milestone is a paired [REP-001 lab test](tasks/lab-test-runbook.md) aga
 [Check the current pilot scope](docs/detection-specs/pilot-review.md#check-the-current-pilot-scope)
 before using an earlier result for the deployed rule and parser.
 
+[Compare normal and assisted review times](docs/detection-specs/pilot-review.md#compare-decision-times)
+to separate time to flag a regression from time spent on both decisions.
+
 Use the [current workflows](#workflows-for-detection-engineers) for checkout tools.
 The [September roadmap](docs/roadmap-2026-09.md), [earlier proposal review](docs/10x-roadmap-triage.md)
 and [execution plan](tasks/detection-validation-roadmap.md) preserve historical
