@@ -221,6 +221,26 @@ all limits preserves the original output. These limits apply only to this
 invocation. Coverage and scorecard checks still require their own current
 scope and baseline. Keep the review and source records private.
 
+### Check the planned sign-off time
+
+Add `--valid-through "$sign_off_epoch"` to a review with `--max-days`.
+Use the last Unix second the evidence must cover. For example, a review
+with `checks.age.expires_at` of 1,800,000,001 covers a sign-off at
+1,800,000,000. One second later it falls short. A future sign-off time
+does not move the review clock or permit future observations.
+
+`checks.sign_off` reports the requested second, `covered` and
+`short_by_seconds`. Both measurements are null without a complete pair.
+An otherwise passing result that expires too soon exits 2. A current
+delay or repeat failure still exits 1. An already stale pair follows
+the existing age policy. Omit the flag to check only the present time.
+
+Use a single deadline at or after the current second. A past deadline,
+repeated option or missing age limit stops the review before it opens
+private files. With `--actions-only`, a current pair that expires too
+soon gets a renewal action with the shortfall in seconds. The planned
+timestamp stays private.
+
 ## Prioritize repairs
 
 Run the same private pilot review with `--actions-only` to get an

@@ -404,6 +404,7 @@ def review(directory: Path, now: int, *, current_scope: Path | None = None) -> d
 
 def _limited_review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     days = args.max_days
+    through = args.valid_through
     limits = {
         "delay_seconds": args.max_delay_seconds,
         "positive_repeats": args.max_positive_repeats,
@@ -411,6 +412,7 @@ def _limited_review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     if (
         getattr(args, "repeated", False)
         or (days is not None and days < 1)
+        or (through is not None and (days is None or through < now))
         or any(value is not None and value < 0 for value in limits.values())
     ):
         return dict(verdict="inconclusive", stage="limits")
@@ -437,6 +439,14 @@ def _limited_review(args: argparse.Namespace, now: int) -> dict[str, Any]:
     if days is not None:
         age = export_age(ended, now, days)
         checks["age"] = dict(age, max_days=days)
+        if through is not None:
+            expiry = age["expires_at"]
+            short = None if expiry is None else max(0, through - expiry + 1)
+            checks["sign_off"] = dict(
+                valid_through=through,
+                short_by_seconds=short,
+                covered=None if short is None else short == 0,
+            )
         if age["status"] != "current" and measured == "pass":
             verdict = "inconclusive"
     for name, maximum in limits.items():
@@ -447,6 +457,9 @@ def _limited_review(args: argparse.Namespace, now: int) -> dict[str, Any]:
         checks[name] = dict(maximum=maximum, observed=observed, passed=passed)
         if verdict == "pass" and passed is not True:
             verdict = "fail" if passed is False else "inconclusive"
+    # A future shortfall cannot erase a failure measured on a current pair.
+    if through is not None and verdict == "pass" and not checks["sign_off"]["covered"]:
+        verdict = "inconclusive"
     return dict(result, measured_verdict=measured, verdict=verdict, checks=checks, as_of=now)
 
 
@@ -461,6 +474,13 @@ def main() -> int:
     )
     parser.add_argument(
         "--max-days", type=int, action=Once, help="Maximum age in days from the earlier run end"
+    )
+    parser.add_argument(
+        "--valid-through",
+        type=int,
+        action=Once,
+        metavar="EPOCH",
+        help="Require paired evidence to remain current through this Unix second with --max-days",
     )
     parser.add_argument(
         "--max-delay-seconds",

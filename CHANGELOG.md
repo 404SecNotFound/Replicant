@@ -398,6 +398,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - Check evidence age from the earlier run end, first alert delay and
   repeat alerts. Preserve the measured verdict and show each requested
   check. A later query cannot renew stale evidence.
+- [Check a pilot deadline](docs/detection-specs/pilot-review.md#check-the-planned-sign-off-time)
+  with `--valid-through` and `--max-days`. The private review reports the
+  shortfall and adds a renewal action when the pair expires too soon.
 
 ### Check REP-001 alert delays and repeats per entity
 
