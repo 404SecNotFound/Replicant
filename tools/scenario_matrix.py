@@ -86,6 +86,34 @@ def _apply_age(result: dict[str, Any], ages: dict[str, dict[str, Any]], limit: i
         result["verdict"] = "inconclusive"
 
 
+def _benign_support(by_vendor: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Align source lines only after all three parses match the same plan."""
+    grouped: dict[tuple[int, str, str], dict[str, Any]] = {}
+    for vendor, citations in by_vendor.items():
+        for item in citations:
+            key = item["line"], item["stage"], item["kind"]
+            if key not in grouped:
+                grouped[key] = dict(
+                    line=item["line"],
+                    stage=item["stage"],
+                    kind=item["kind"],
+                    baseline={},
+                    candidate={},
+                    increased_on=[],
+                    decreased_on=[],
+                )
+            row = grouped[key]
+            for side in ("baseline", "candidate"):
+                if item[side]:
+                    row[side][vendor] = item[side]
+            if item["delta"] > 0:
+                row["increased_on"].append(vendor)
+            elif item["delta"] < 0:
+                row["decreased_on"].append(vendor)
+    # Sort by affected profiles, so repeats on one profile cannot inflate reach.
+    return sorted(grouped.values(), key=lambda r: (-len(r["candidate"]), r["line"], r["kind"]))
+
+
 def review(args: argparse.Namespace) -> dict[str, Any]:
     result: dict[str, Any] = dict(
         scope="Synthetic scenario alerts only",
@@ -119,6 +147,8 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         )
 
     rows = {}
+    trace = getattr(args, "trace_benign", False)
+    support = {}
     identity = None
     current: str | None = None
     try:
@@ -153,6 +183,8 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
                 max_delay=args.max_delay_seconds,
                 max_delay_increase=increase,
             )
+            if trace:
+                support[vendor] = comparison["benign_support"]
             rows[vendor] = dict(
                 parsed_sha256=report["export_sha256"],
                 telemetry_sha256=report["telemetry_sha256"],
@@ -170,6 +202,8 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
             result, vendor=current, reason="Check inputs, attribution, query coverage and delay."
         )
 
+    if trace:
+        result["benign_support"] = _benign_support(support)
     unmeasured = []
     if increase is not None:
         unmeasured = [
@@ -194,6 +228,11 @@ def main() -> int:
     cli = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     cli.add_argument("--scenario", choices=("SCEN-004", "SCEN-005"), required=True, action=Once)
     cli.add_argument("--seed", type=int, default=1337, action=Once)
+    cli.add_argument(
+        "--trace-benign",
+        action="store_true",
+        help="Show which profiles cited each benign source line in each revision",
+    )
     cli.add_argument(
         "--max-delay-increase",
         type=int,

@@ -250,8 +250,8 @@ parser. Both rule exports must identify the exact parsed file bytes.
   no other alerts. An unchanged miss or repeated alert still fails.
 - Exit 1 lists `failed_profiles`. Read each profile's `regressions`
   and `delay_delta_seconds`. `clean_profiles` counts correct chain and
-  alert support before applying a timing limit. Use the single-profile
-  comparison to trace the contributing source lines.
+  alert support before applying a timing limit. Add `--trace-benign`
+  to locate contributing benign records across profiles.
 - Exit 2 withholds the matrix for an incomplete set, invalid parse,
   mismatched identity, incomplete observation or unsupported timing
   window. The reported vendor identifies where comparison stopped.
@@ -260,6 +260,35 @@ parser. Both rule exports must identify the exact parsed file bytes.
 This comparison does not execute a rule. All three profiles share one
 plan and cannot establish production detection rates or live device
 behavior. The default comparison leaves age unchecked.
+
+### Trace benign lines across profiles
+
+Add `--trace-benign` to the matrix command to see which records the
+three profiles cite in common. Try the following with the same exercises.
+All three candidates cite line 2 from REP-046 in a benign-only alert,
+so the comparison exits 1. The unchanged example has an empty trace.
+
+```bash
+python -m tools.scenario_matrix --scenario SCEN-005 --seed 1337 --trace-benign \
+  --profile fortigate "$f/local.json" "$f/baseline.json" "$f/noisy.json" \
+  --profile paloalto "$p/local.json" "$p/baseline.json" "$p/noisy.json" \
+  --profile checkpoint "$c/local.json" "$c/baseline.json" "$c/noisy.json"
+```
+
+Read `benign_support` in order of how many profiles cite each record in
+the candidate, then by source line and kind. Each row identifies the
+one-based plan line, technique and alert kind. Benign-only alerts
+(`false_alerts`) and alerts mixing both streams (`mixed`) stay separate.
+The `baseline` and `candidate` maps give citation counts per profile.
+An omitted profile has zero citations on that side. Check `increased_on`
+and `decreased_on` for changes, including a record that replaced another
+without changing the total.
+
+One alert can cite several lines. Use the profile totals for alert counts.
+Shared lines identify common evidence to inspect. They cannot establish a
+common cause. Alert IDs and event values stay out of the trace. Invalid
+input on any profile withholds the entire trace. The option leaves the
+verdict unchanged, including any age or delay decision.
 
 ### Date all nine exports
 

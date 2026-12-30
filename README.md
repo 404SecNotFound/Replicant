@@ -261,6 +261,8 @@ on any one of the five scenario plans to isolate shared and profile-specific
 faults. The report prioritizes missing and repeated records before field fixes.
 For SCEN-004 and SCEN-005, [compare the same rule across all profiles](tools/scenario_alerts.md#compare-the-same-rule-across-profiles)
 to find missing chains, extra alerts and late detections on each parsed input.
+[Trace benign lines across profiles](tools/scenario_alerts.md#trace-benign-lines-across-profiles)
+to see which false alerts cite the same underlying records.
 [Date all nine exports](tools/scenario_alerts.md#date-all-nine-exports) to
 catch old evidence or observations collected too far apart.
 
