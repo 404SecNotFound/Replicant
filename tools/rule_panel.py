@@ -200,7 +200,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         "baseline_false_alerts",
         "candidate_false_alerts",
     )
-    panel = dict(
+    panel: dict[str, Any] = dict(
         result,
         samples=rows,
         totals={name: sum(row[name] for row in rows) for name in fields},
