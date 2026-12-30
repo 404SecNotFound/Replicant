@@ -594,6 +594,8 @@ first-alert timing and repeat counts.
 to keep a quiet run from masking alerts on workstations or services elsewhere.
 [Check the age of every sample](tools/specificity.md#check-the-age-of-every-sample)
 to find the first expiring baseline or candidate export.
+[Limit the time across samples](tools/specificity.md#limit-the-time-across-all-samples)
+to catch fresh pairs collected too far apart for a combined pass.
 
 [Track synthetic rule quality over time](tools/specificity.md#track-changes-across-revisions)
 to compare each revision with its predecessor and the first observation.

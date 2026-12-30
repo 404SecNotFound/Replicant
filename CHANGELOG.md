@@ -300,6 +300,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - [Set false alert limits by role on every sample](tools/specificity.md#limit-each-role-on-every-sample)
   with `tools.rule_panel --max-role-alerts ROLE COUNT`. A single noisy
   sample can fail the comparison even if the total meets its limit.
+- [Limit observation spacing](tools/specificity.md#limit-the-time-across-all-samples)
+  with `tools.rule_panel --max-skew-seconds`. The report identifies every
+  seed and revision at the two ends of the observation window.
 
 ### Review rule fields across multiple seeds
 
