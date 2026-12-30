@@ -570,6 +570,27 @@ invalid observation pairs, future times and nonpositive age limits
 produce exit 2 without totals. Omit both flags for a comparison with
 no freshness decision.
 
+### Limit the time across all samples
+
+Add `--max-skew-seconds 1800` to the dated command above to require
+all observations within half an hour. The example spans exactly 1,800
+seconds, so it meets that limit. The historical dates still expire.
+Each pair spans only 600 seconds. A 900-second limit would therefore
+allow each pair on its own but withhold a combined pass even if all
+observations were fresh.
+
+`export_skew` lists every earliest and latest seed and side, the span
+in seconds and whether it fits. Each sample reports its own `skew_seconds`.
+An overlong pair loses its pass. A gap between otherwise qualifying
+pairs affects only the panel. Check `age.status` for `skew_exceeded` or,
+if any observation has expired, `stale`. A measured failure still exits 1.
+An inconclusive comparison exits 2.
+
+Use the option once with a nonnegative integer, `--max-days` and all
+observation pairs. Zero requires identical timestamps. Invalid policies
+withhold all totals before any export is opened. Omit the option to
+keep the original age check.
+
 ## Track changes across revisions
 
 Use `tools.quality_trends` with two or more complete [rule exports](#compare-rule-revisions).

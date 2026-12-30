@@ -57,6 +57,9 @@ def _ages(
     args: argparse.Namespace, seeds: set[int], now: int
 ) -> dict[int, dict[str, dict[str, Any]]]:
     """Bind owner-supplied times by plan, never by argument position or file mtime."""
+    limit = getattr(args, "max_skew_seconds", None)
+    if limit is not None and (limit < 0 or args.max_days is None):
+        raise ValueError("a nonnegative skew limit requires --max-days and all observation times")
     if args.max_days is None and not args.observed_at:
         return {}
     if args.max_days is None or args.max_days < 1:
@@ -110,6 +113,31 @@ def _summary(
     if roles:
         row["role_checks"] = checks
     return row
+
+
+def _check_skew(panel: dict[str, Any], limit: int) -> None:
+    """Check both within-sample and across-sample timing, including all ties."""
+    inputs = []
+    for row in panel["samples"]:
+        pair = row["age"]
+        for side, record in pair.items():
+            inputs.append((record["observed_at"], dict(seed=row["seed"], side=side)))
+        span = abs(pair["candidate"]["observed_at"] - pair["baseline"]["observed_at"])
+        row["skew_seconds"] = span
+        if span > limit and row["verdict"] == "pass":
+            row["verdict"] = "inconclusive"
+
+    stamps = [stamp for stamp, _ in inputs]
+    first, last = min(stamps), max(stamps)
+    panel["export_skew"] = dict(
+        max_skew_seconds=limit,
+        skew_seconds=last - first,
+        earliest=[source for stamp, source in inputs if stamp == first],
+        latest=[source for stamp, source in inputs if stamp == last],
+        within_limit=last - first <= limit,
+    )
+    if last - first > limit and panel["age"]["status"] == "current":
+        panel["age"]["status"] = "skew_exceeded"
 
 
 def review(args: argparse.Namespace) -> dict[str, Any]:
@@ -172,7 +200,7 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
         "baseline_false_alerts",
         "candidate_false_alerts",
     )
-    panel = dict(
+    panel: dict[str, Any] = dict(
         result,
         samples=rows,
         totals={name: sum(row[name] for row in rows) for name in fields},
@@ -198,7 +226,9 @@ def review(args: argparse.Namespace) -> dict[str, Any]:
                 item["status"] == "stale" for item in row["age"].values()
             ):
                 row["verdict"] = "inconclusive"
-        if panel["verdict"] == "pass" and now >= expiry:
+        if (limit := getattr(args, "max_skew_seconds", None)) is not None:
+            _check_skew(panel, limit)
+        if panel["verdict"] == "pass" and panel["age"]["status"] != "current":
             panel["verdict"] = "inconclusive"
     return panel
 
@@ -236,6 +266,12 @@ def main() -> int:
     )
     parser.add_argument(
         "--max-days", type=int, action=Once, help="Maximum age of every observation in days"
+    )
+    parser.add_argument(
+        "--max-skew-seconds",
+        type=int,
+        action=Once,
+        help="Maximum time between the earliest and latest observations across all samples",
     )
     parser.add_argument(
         "--observed-at",
