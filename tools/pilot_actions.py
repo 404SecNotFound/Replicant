@@ -63,7 +63,7 @@ _ADVICE = {
     ),
     "plan": Advice(
         1,
-        "Compare the recorded parameters and counts with the matching generator revision.",
+        "Check the entity summary, parameters and counts against the matching generator revision.",
         "Rebuild the expected control and verify every planned row.",
     ),
     "observation": Advice(
