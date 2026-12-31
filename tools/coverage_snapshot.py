@@ -302,20 +302,25 @@ def _run(
 
 
 def pilot_status(
-    result: dict[str, Any],
-    current: dict[str, Any],
+    pilot: Path,
+    current_scope: Path,
     key: str,
-    baseline: dict[str, Any],
     now: int,
     days: int,
 ) -> dict[str, Any]:
-    """The two pilot runs are distinct from any full-preset loopback runs."""
+    """Use the same checked scope for approval and for both observation windows."""
     stale = {"parsed": "stale", "alerted": "stale"}
     inconclusive = {"parsed": "inconclusive", "alerted": "inconclusive"}
+    checker = import_module("tools.rep001_pilot")
+    result = checker.review(pilot, now, current_scope=current_scope)
+    # Only a valid, separate approval gets a digest, even when its settings differ.
+    if "current_scope_sha256" not in result:
+        raise ValueError("provide valid recorded and independently approved pilot scopes")
+    if result.get("stage") == "current_scope":
+        return dict(stale, reason="scope")
+    baseline = load_evidence((pilot / "baseline.json").read_bytes())
     if not result.get("revision"):
         return inconclusive
-    if result["revision"] != current.get("revision") or result.get("owner") != current.get("owner"):
-        return dict(stale, reason="scope")
     if baseline.get("pilot_key") != key:
         return dict(stale, reason="components")
     sides = [result.get(k, {}) for k in ("positive", "negative")]
@@ -435,18 +440,7 @@ def snapshot(
     if pilot or current_scope:
         if not (pilot and current_scope and vendor == "fortigate"):
             raise ValueError("pilot requires FortiGate, --pilot and --current-scope together")
-        recorded_path = pilot / "scope.json"
-        if current_scope.samefile(recorded_path):
-            raise ValueError("provide a separate, independently approved current scope file")
-        checker = import_module("tools.rep001_pilot")
-        scope = checker.Scope.model_validate(load_evidence(current_scope.read_bytes())).model_dump()
-        recorded = checker.Scope.model_validate(
-            load_evidence(recorded_path.read_bytes())
-        ).model_dump()
-        baseline = load_evidence((pilot / "baseline.json").read_bytes())
-        lab = pilot_status(checker.review(pilot, now), scope, key, baseline, now, days)
-        if scope != recorded:
-            lab = {"parsed": "stale", "alerted": "stale", "reason": "scope"}
+        lab = pilot_status(pilot, current_scope, key, now, days)
     return dict(
         schema="replicant-coverage-1",
         vendor=vendor,
