@@ -23,7 +23,14 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any, Literal, NamedTuple, get_args
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
 
 from replicant.config.settings import Settings
 from replicant.core.models import CollectorProfile, RunManifest, RunRequest, load_catalog
@@ -42,9 +49,18 @@ Control = Literal["positive", "negative"]
 class Manifest(RunManifest):
     """Older manifests omit these fields. Never infer them from the filename."""
 
+    run_id: str = Field(pattern=r"^RUN-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$")
+    replicant_version: str = Field(pattern=r"\S")
     controls: Control
     planned_control_counts: dict[str, int]
     emitted_control_counts: dict[str, int]
+
+    @field_validator("run_id")
+    @classmethod
+    def _valid_stamp(cls, value: str) -> str:
+        # The generator embeds a UTC timestamp. Keep observation times independent.
+        datetime.fromisoformat(value.split("-")[1])
+        return value
 
 
 def _manifest_issues(manifest: Manifest) -> list[str]:
@@ -171,8 +187,7 @@ def prepare_run(
     if issues:
         return dict(report, issues=issues)
     if not (
-        run.startswith("RUN-")
-        and manifest.technique_id == "REP-001"
+        manifest.technique_id == "REP-001"
         and manifest.vendor == "fortigate"
         and manifest.intensity == "medium"
         and manifest.seed == 1337

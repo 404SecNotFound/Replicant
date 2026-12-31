@@ -251,6 +251,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - Require explicit completion fields, a consistent collector and marker,
   and complete send counters before scoring a private pilot. Missing
   evidence now leaves the affected control inconclusive.
+- [Pilot manifests](docs/detection-specs/pilot-review.md#check-final-manifests)
+  require generated run IDs and nonblank generator versions. Invalid IDs
+  can no longer produce passing pilot results that the Coverage board rejects.
 
 ### Correct session identifier mappings and receipt checks
 
