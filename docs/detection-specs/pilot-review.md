@@ -91,6 +91,13 @@ Keep the original final record for each control. If the review stops at
 `manifest`, check the preset, run ID, timing, control counts and any
 reported issues.
 
+Use the original generated run ID, for example `RUN-20250616T010101Z-a3f9c1`.
+It needs a valid UTC date and time and six lowercase hexadecimal digits.
+Both manifests must name the same nonblank Replicant version. A malformed
+ID or blank version stops the review at `inputs` even if the exports repeat
+the same value. The ID timestamp identifies the run. Use the recorded
+observation times for query boundaries and evidence age.
+
 | Issue | What the final record must show |
 | --- | --- |
 | `final_state` | Explicit `status` of `done`, `partial` false, `error` null, recorded `speed` of 1 and a positive rate. The last `updated_at` must equal `ended_at`. |
