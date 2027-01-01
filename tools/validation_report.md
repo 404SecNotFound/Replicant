@@ -199,7 +199,9 @@ for a local inventory only.
   the [paired pilot review](../docs/detection-specs/pilot-review.md).
   Provide the pre-run baseline and a separately verified current scope.
   Reusing the recorded file, including via a hard link or symlink,
-  exits 2 before either page is written.
+  exits 2 before either page is written. If two valid scopes differ,
+  both pages show a stale pilot result. The reviewer leaves the pilot
+  baseline, manifests and exports unopened.
   Only that pair can support a lab result for the specific observation
   window. Neither plan replay nor the synthetic benchmark establishes one.
 

@@ -278,7 +278,9 @@ Only include the FortiGate pilot with REP-001 in the selection. Follow
 [the private review procedure](coverage_snapshot.md#optional-private-pilot)
 for the baseline, pair and independently obtained current scope.
 Reusing the recorded file directly or through a link makes the
-scorecard inconclusive (exit 2).
+scorecard inconclusive (exit 2). If two valid scopes differ, the
+pilot is stale with reason `scope`. The scorecard skips the private
+baseline and run files and gives the pair no expiration date.
 
 ```bash
 python -m tools.scorecard manifests/evidence --technique REP-001 \

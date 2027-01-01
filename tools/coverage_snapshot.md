@@ -148,7 +148,14 @@ python -m tools.coverage_snapshot manifests/evidence --vendor fortigate \
   --pilot /private/pilot --current-scope /private/current.json > /private/coverage.json
 ```
 
-The helper rechecks both exports. An incomplete
+The snapshot, scorecard and validation report read each scope once.
+If the two valid scopes differ, both pilot results are `stale` with
+reason `scope`. The tools skip the pilot baseline, manifests and exports
+in that case. Missing or invalid scopes still give exit 2.
+
+For matching scopes, the reviewer uses the same approved observation
+allowance to check both exports. Keep the whole directory unchanged
+during review. An incomplete
 [final send record](../docs/detection-specs/pilot-review.md#check-final-manifests)
 cannot establish parsing or rule coverage. A positive observation overlapping
 the benign start or event anchor leaves the pair inconclusive. So do

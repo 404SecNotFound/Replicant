@@ -392,6 +392,10 @@ Claims that have not been validated against a live vendor build or a real host a
 - The [private reviewer](docs/detection-specs/pilot-review.md#check-the-current-pilot-scope)
   accepts an independent `--current-scope` file. Detect changes to settings
   and revisions before reading the run manifests or alert exports.
+- [Coverage](tools/coverage_snapshot.md#optional-private-pilot), scorecards
+  and validation reports now use the same scope check. A changed scope
+  leaves private pilot evidence unopened. A second read of the recorded
+  scope can no longer shorten the approved observation window.
 
 ### Prioritize repairs for an incomplete or failed REP-001 pilot
 

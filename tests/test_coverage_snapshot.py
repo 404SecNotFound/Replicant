@@ -87,24 +87,22 @@ def test_scenario_joins_fail_independently():
     assert joins(wrong_exit) == dict(vpn_to_path=True, path_to_shares=False)
 
 
-def test_stale_pilot_and_benign_failures():
-    revision = dict(rule_id="fixture", rule_revision="2", parser_revision="3")
-    current = dict(revision=revision, owner="lab")
-    side = dict(stage="rule", started=850, ended=950, observed_through=1000)
-    result = dict(
-        **current,
-        verdict="fail",
-        positive=dict(**side, run_id="a"),
-        negative=dict(**side, run_id="b"),
+def test_stale_pilot_and_missed_positive(tmp_path):
+    pilot = make_pair(tmp_path)
+    current = independent_scope(pilot)
+    baseline = dict(
+        schema="replicant-coverage-1", vendor="fortigate", pilot_key="hash", as_of=NOW - 4001
     )
-    baseline = dict(schema="replicant-coverage-1", vendor="fortigate", pilot_key="hash", as_of=800)
-    row = pilot_status(result, current, "hash", baseline, 1200, 30)
+    (pilot / "baseline.json").write_text(json.dumps(baseline))
+    path = pilot / "positive.json"
+    data = json.loads(path.read_bytes())
+    data["alerts"] = []
+    path.write_text(json.dumps(data))
+    row = pilot_status(pilot, current, "hash", NOW, 30)
     assert row["parsed"] == "pass" and row["alerted"] == "fail"
-    for field in ("rule_revision", "parser_revision"):
-        updated = dict(current, revision={**revision, field: "changed"})
-        assert pilot_status(result, updated, "hash", baseline, 1200, 30)["alerted"] == "stale"
-    assert pilot_status(result, current, "changed", baseline, 1200, 30)["parsed"] == "stale"
-    assert pilot_status({}, current, "hash", baseline, 1200, 30)["alerted"] == "inconclusive"
+    assert pilot_status(pilot, current, "changed", NOW, 30)["parsed"] == "stale"
+    path.write_text("{}")
+    assert pilot_status(pilot, current, "hash", NOW, 30)["alerted"] == "inconclusive"
 
 
 def test_pilot_age_starts_at_the_earliest_run_end_even_with_later_queries(tmp_path):
@@ -131,20 +129,15 @@ def test_pilot_age_starts_at_the_earliest_run_end_even_with_later_queries(tmp_pa
     assert late["alerted"] == "stale" and late["reason"] == "baseline"
 
 
-@pytest.mark.parametrize("stamp", [None, False, True, -1, "100", 0, 200.5, 851])
-def test_unusable_baseline_cannot_promote_a_pilot(stamp):
-    current = dict(revision=dict(rule_id="x", rule_revision="2", parser_revision="3"), owner="lab")
-    side = dict(stage="rule", started=850, ended=950, observed_through=1000)
-    result = dict(
-        **current,
-        verdict="pass",
-        positive=dict(**side, run_id="a"),
-        negative=dict(**side, run_id="b"),
-    )
+@pytest.mark.parametrize("stamp", [None, False, True, -1, "100", 0, 200.5, NOW - 3999])
+def test_unusable_baseline_cannot_promote_a_pilot(stamp, tmp_path):
+    pilot = make_pair(tmp_path)
+    current = independent_scope(pilot)
     baseline = dict(
         schema="replicant-coverage-1", vendor="fortigate", pilot_key="hash", as_of=stamp
     )
-    status = pilot_status(result, current, "hash", baseline, 1200, 30)
+    (pilot / "baseline.json").write_text(json.dumps(baseline))
+    status = pilot_status(pilot, current, "hash", NOW, 30)
     assert status["alerted"] == status["parsed"] == "stale"
     assert status["reason"] == "baseline"
 
@@ -247,3 +240,104 @@ def test_incomplete_send_record_cannot_promote_coverage(tmp_path):
     path.write_text(json.dumps(data))
     row = snapshot(root, "fortigate", NOW, 1, pilot, independent_scope(pilot))["pilot"]
     assert row["parsed"] == row["alerted"] == "inconclusive"
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        "owner",
+        "settle_seconds",
+        "clocks_checked",
+        "state_isolated",
+        "lab",
+        "parser",
+        "parser_revision",
+        "rule_id",
+        "rule_revision",
+    ],
+)
+def test_scope_drift_leaves_private_run_files_unopened(tmp_path, monkeypatch, field):
+    root = tmp_path / "packs"
+    root.mkdir()
+    pilot = make_pair(tmp_path)
+    current = independent_scope(pilot)
+    data = json.loads(current.read_bytes())
+    target = data if field in data else data["revision"]
+    target[field] = {"settle_seconds": 60, "clocks_checked": False, "state_isolated": False}.get(
+        field, "changed"
+    )
+    current.write_text(json.dumps(data))
+    baseline = snapshot(root, "fortigate", NOW - 4001, 30)
+    (pilot / "baseline.json").write_text(json.dumps(baseline))
+
+    original = Path.read_bytes
+    opened = []
+
+    def track(path):
+        if path.parent == pilot:
+            opened.append(path.name)
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", track)
+    row = snapshot(root, "fortigate", NOW, 30, pilot, current)["pilot"]
+    assert row == dict(parsed="stale", alerted="stale", reason="scope")
+    assert sorted(opened) == ["current.json", "scope.json"]
+
+
+def test_coverage_uses_one_copy_of_the_approved_observation_allowance(tmp_path, monkeypatch):
+    # Both queries end one second short of the owner-approved allowance.
+    root = tmp_path / "packs"
+    root.mkdir()
+    pilot = make_pair(tmp_path)
+    current = independent_scope(pilot)
+    recorded = pilot / "scope.json"
+    shorter = recorded.read_bytes()
+    scope = json.loads(shorter)
+    scope["settle_seconds"] += 1
+    recorded.write_text(json.dumps(scope))
+    current.write_text(json.dumps(scope, indent=2))
+    baseline = snapshot(root, "fortigate", NOW - 4001, 30)
+    (pilot / "baseline.json").write_text(json.dumps(baseline))
+    original = Path.read_bytes
+    reads = []
+
+    def replace_after_first_read(path):
+        raw = original(path)
+        if path in (recorded, current):
+            reads.append(path)
+        if path == recorded:
+            recorded.write_bytes(shorter)
+        return raw
+
+    monkeypatch.setattr(Path, "read_bytes", replace_after_first_read)
+    row = snapshot(root, "fortigate", NOW, 30, pilot, current)["pilot"]
+    assert row == dict(parsed="inconclusive", alerted="inconclusive")
+    assert sorted(reads) == sorted([recorded, current])
+
+
+@pytest.mark.parametrize("tool", ["snapshot", "scorecard", "report"])
+def test_stale_scope_does_not_need_the_old_pilot_baseline(tmp_path, monkeypatch, capsys, tool):
+    from tests.test_scorecard import check
+    from tests.test_validation_report import run
+
+    root = tmp_path / "packs"
+    root.mkdir()
+    pilot = make_pair(tmp_path)
+    current = independent_scope(pilot)
+    current.write_text(json.dumps(dict(json.loads(current.read_bytes()), owner="private-value")))
+    flags = ["--pilot", str(pilot), "--current-scope", str(current)]
+    monkeypatch.setattr(time, "time", lambda: NOW)
+    if tool == "report":
+        pages = run(root, tmp_path / "out", monkeypatch, capsys, *flags)
+        for page in pages:
+            assert "Lab rule outcome</dt><dd>Stale</dd>" in page
+            assert "RUN-20250616" not in page
+        return
+    if tool == "scorecard":
+        data = check(root, monkeypatch, capsys, *flags)
+        assert data["verdict"] == "action_required" and data["next_expiry"] is None
+    else:
+        monkeypatch.setattr(sys, "argv", ["coverage_snapshot", str(root), *flags])
+        assert main() == 0
+        data = json.loads(capsys.readouterr().out)
+    assert data["pilot"] == dict(parsed="stale", alerted="stale", reason="scope")
