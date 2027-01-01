@@ -10,6 +10,12 @@ copy of the worksheet. Keep lab exports, addresses and credentials out of GitHub
 Before the first pilot run, prepare the [paired evidence review](../docs/detection-specs/pilot-review.md).
 Missing exports leave the rule result inconclusive.
 
+Use the [private inventory](../docs/detection-specs/pilot-review.md#inventory-the-pilot-files)
+to track outstanding evidence as you collect it. Run
+`python -m tools.pilot_inventory /private/pilot` from the checkout with
+your own private directory. A complete inventory is ready for review.
+Record the actual pilot outcome separately.
+
 ## Choose the right run
 
 | Goal | Settings | Evidence |

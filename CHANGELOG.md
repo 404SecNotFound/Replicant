@@ -381,6 +381,12 @@ Claims that have not been validated against a live vendor build or a real host a
   can check a single export or candidate against explicit maxima.
   Unchanged but unacceptable results now fail when limits are set.
 
+### Inventory private REP-001 inputs
+
+- [Check all five pilot files](docs/detection-specs/pilot-review.md#inventory-the-pilot-files)
+  and an optional current approval with `tools.pilot_inventory`. The checklist
+  reports missing or inconsistent inputs without printing lab identifiers.
+
 ### Check the scope of a previous REP-001 pilot before scoring
 
 - The [private reviewer](docs/detection-specs/pilot-review.md#check-the-current-pilot-scope)

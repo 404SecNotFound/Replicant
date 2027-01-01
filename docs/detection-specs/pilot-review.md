@@ -51,6 +51,40 @@ review procedure. No live rule result is recorded here.
    Keep the recorded `scope.json` intact. A link to it is rejected and
    a copy alone cannot establish current approval.
 
+## Inventory the pilot files
+
+From the checkout, run a read-only inventory on the private directory.
+An empty or absent directory lists the five missing inputs. Add the
+second option when you have a separate owner-approved current scope.
+
+```bash
+python -m tools.pilot_inventory /private/pilot
+python -m tools.pilot_inventory /private/pilot --current-scope /private/approved.json
+```
+
+The inventory reports a `ready` count, the status of each expected file
+and all `outstanding` items in collection order. The optional sixth item
+is labelled `current_scope`. Output excludes paths, file contents, hashes
+and lab identifiers. The tool writes no files and makes no SIEM requests.
+
+| Status | Next check |
+|---|---|
+| `missing` or `unreadable` | Locate the original regular file and confirm it can be read. |
+| `invalid` | Check the JSON schema and duplicate keys. |
+| `incomplete` | Verify the scope prerequisites, terminal send record or export completion flag. |
+| `same_file` | Obtain an independent current approval. A link to the recorded scope cannot establish approval. |
+| `mismatch` | Reconcile the scope, control, run ID or revision against the originals. |
+| `unchecked` | Resolve the scope first. The file exists but its contents were left unopened. |
+| `ready` | The file passed the inventory checks available for it. |
+
+Exit 2 means the inventory is inconclusive. Resolve outstanding items
+and repeat. Exit 0 means `ready_for_review`. Run `tools.rep001_pilot` next
+on the same originals with the agreed scope and limits. A structurally
+complete export can contain a missed alert. The inventory leaves plan
+replay, timing, receipt, parsed fields and rule outcomes to that review.
+For coverage, keep the separate current approval and pre-run baseline
+in addition to the five pilot inputs.
+
 ## Check final manifests
 
 Keep the original final record for each control. If the review stops at
