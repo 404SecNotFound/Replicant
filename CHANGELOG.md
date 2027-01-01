@@ -701,6 +701,9 @@ new benign stream and the spec's 0.25 threshold. The REP-016 entropy test in
   checks that both methods reviewed the same evidence. It records regression
   catches and distinguishes time to approval from time to withhold. The
   paired evidence report now includes the start of each query window.
+- [Compare time to flag and total decision time](docs/detection-specs/pilot-review.md#compare-decision-times)
+  on correct, separately timed reviews. Overlapping decisions retain
+  their correctness scores and withhold timing differences.
 
 ### Prioritize offline evidence by ATT&CK mapping
 

@@ -375,7 +375,33 @@ a flag during the review and withheld approval. The reference needs
 correct observations and approval without a flag. The missing data case
 must be inconclusive. The report keeps time to sign-off and time to
 withhold separate. It subtracts assisted seconds from normal seconds
-for each revision only when both reviewers got every decision right.
+for each revision only when both reviewers got every decision right
+and timed their two decisions separately. Supply `--form` only once.
+
+### Compare decision times
+
+Read `timing.status` before comparing speed. When it is `comparable`,
+`timing.normal_minus_assisted` reports two differences in seconds.
+
+- `seconds_to_flag` compares how soon each reviewer identified the
+  regression after starting that revision.
+- `decision_seconds` compares the sum of the two decision durations.
+  It excludes idle time between reviews. Time to flag is already part
+  of the review and is never added again.
+
+Positive values mean the assisted review took less time. Negative values
+mean it took longer. A tie gives zero. For example, two 80-second normal
+decisions and two 50-second assisted decisions give a 60-second difference.
+If both reviewers flagged the regression after 20 seconds, the difference
+in time to flag is zero.
+
+When the two intervals for one method overlap, `overlapping_methods` lists
+that method. Decisions may touch at a boundary and either revision may
+come first. The two reviewers may work concurrently. An incorrect answer
+(`incorrect`) or overlapping intervals (`overlap`) leave both the timing
+differences and `normal_minus_assisted_seconds` null. Correctness and
+individual times remain available. Incorrect answers take precedence
+when both issues apply.
 
 Exit 0 means the requested form or score was produced. Check
 `caught_regression` and `all_correct` for each method. Exit 2 means the

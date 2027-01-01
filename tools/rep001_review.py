@@ -27,6 +27,7 @@ from pydantic import Field, ValidationError
 
 from tools.evidence_json import load_evidence
 from tools.rep001_pilot import Export, Name, Record, review
+from tools.review_inputs import Once
 
 Outcome = Literal["match", "quiet", "inconclusive"]
 CONTROLS = ("positive", "negative")
@@ -161,6 +162,7 @@ def evaluate(root: Path, now: int, form: str | None = None) -> dict[str, Any]:
             expected_gap="inconclusive",
             normal_minus_assisted_seconds=None,
         )
+        overlaps = []
         for method in METHODS:
             stage = method
             data = (root / f"{method}.json").read_bytes()
@@ -169,12 +171,29 @@ def evaluate(root: Path, now: int, form: str | None = None) -> dict[str, Any]:
                 raise ValueError("form belongs to a different method or packet")
             result[method] = _score(record, result["expected"], regressed, observed, now)
             result[method]["form_sha256"] = hashlib.sha256(data).hexdigest()
-        if all(result[m]["all_correct"] for m in METHODS):
+            # Each method times two separate decisions. Different methods may run in parallel.
+            if max(record.a.started_at, record.b.started_at) < min(
+                record.a.decided_at, record.b.decided_at
+            ):
+                overlaps.append(method)
+        correct = all(result[m]["all_correct"] for m in METHODS)
+        timing: dict[str, Any] = dict(
+            status="incorrect" if not correct else "overlap" if overlaps else "comparable",
+            overlapping_methods=overlaps,
+            normal_minus_assisted=None,
+        )
+        result["timing"] = timing
+        if correct and not overlaps:
             deltas = {}
             for side in SIDES:
                 key = "withheld_seconds" if side == regressed else "sign_off_seconds"
                 deltas[side] = result["normal"][side][key] - result["assisted"][side][key]
             result["normal_minus_assisted_seconds"] = deltas
+            timing["normal_minus_assisted"] = dict(
+                seconds_to_flag=result["normal"][regressed]["seconds_to_flag"]
+                - result["assisted"][regressed]["seconds_to_flag"],
+                decision_seconds=sum(deltas.values()),
+            )
         return result
     except (OSError, ValidationError):
         reason = "unreadable or invalid record"
@@ -184,11 +203,14 @@ def evaluate(root: Path, now: int, form: str | None = None) -> dict[str, Any]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--form", choices=METHODS, help="print an empty review form")
+    parser.add_argument("--form", action=Once, choices=METHODS, help="print an empty review form")
     args = parser.parse_args()
-    result = evaluate(args.directory, int(time.time()), args.form)
+    if getattr(args, "repeated", False):
+        result = dict(verdict="inconclusive", stage="options", reason="supply --form once")
+    else:
+        result = evaluate(args.directory, int(time.time()), args.form)
     print(json.dumps(result, indent=2))
     return 2 if result.get("verdict") == "inconclusive" else 0
 
