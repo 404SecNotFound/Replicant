@@ -28,7 +28,8 @@ class Advice(NamedTuple):
 _ADVICE = {
     "limits": Advice(
         1,
-        "Supply each option once. Use positive days and nonnegative alert limits.",
+        "Use each option once, positive days and nonnegative alert limits. "
+        "A sign-off deadline needs an age limit and cannot be in the past.",
         "Rerun the review with the agreed settings.",
     ),
     "inputs": Advice(
@@ -91,6 +92,11 @@ _ADVICE = {
         "Check event clocks, earlier rule state and alert attribution.",
         "Verify the first positive alert follows eligibility at the eighth event.",
     ),
+    "renew_before_sign_off": Advice(
+        1,
+        "Collect a fresh pair before the planned sign-off.",
+        "Verify the earlier run remains current through the requested second.",
+    ),
     "refresh": Advice(
         1,
         "Preserve the historical result and collect a fresh pair under approved settings.",
@@ -144,6 +150,12 @@ def action_plan(result: dict[str, Any]) -> dict[str, Any]:
         stale = checks.get("age", {}).get("status") == "stale"
         if stale:
             add("refresh", "pair")
+        elif checks.get("sign_off", {}).get("covered") is False:
+            add(
+                "renew_before_sign_off",
+                "pair",
+                short_by_seconds=checks["sign_off"]["short_by_seconds"],
+            )
         for control in ("positive", "negative"):
             row = result[control]
             stage = row["stage"]

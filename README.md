@@ -565,6 +565,8 @@ to catch synthetic alerts that stay late across revisions. Use
 For a private REP-001 pair, [set pilot acceptance limits](docs/detection-specs/pilot-review.md#set-pilot-acceptance-limits)
 on evidence age, first alert delay and repeat alerts. The review retains
 the measured result alongside the decision under those limits.
+[Check the planned sign-off time](docs/detection-specs/pilot-review.md#check-the-planned-sign-off-time)
+to identify a pair that will expire before approval.
 
 [Try two review queues](tools/specificity.md#prioritize-alerts-with-earlier-observations)
 to check how earlier traffic changes alert priority. The trial retains
