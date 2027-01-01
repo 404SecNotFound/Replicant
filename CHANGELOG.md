@@ -204,6 +204,9 @@ Claims that have not been validated against a live vendor build or a real host a
 - Calculate the latest query start, minimum observation end and remaining
   wait from one completed run and its scope. The local helper shares the
   pilot reviewer's timeline and gives no detection credit.
+- Withhold query windows and [pilot scoring](docs/detection-specs/pilot-review.md#diagnose-a-failed-or-incomplete-pair)
+  when the recorded entity summary differs from the default replay.
+  A different host pool could previously look like a parser fault.
 
 ### Check one session timeout across independent samples
 

@@ -327,6 +327,7 @@ Keep the original files intact while investigating.
 | `current_scope` | Confirm the current owner-approved file and inspect the changed field names before reusing evidence. |
 | `inputs` | Check the indicated file and field path. Array positions start at zero. Unknown keys are hidden. |
 | `pair` | Check `issues` for `duplicate_run`, `collector_mismatch`, `version_mismatch`, `syslog_format`, `syslog_timezone` or `overlapping_runs`. Verify the original settings and timing before repeating the pair. |
+| `plan` | Compare the preset, counts and matching checkout. An `entity_summary` issue means the recorded pools differ from the default summary used for replay. Repeat the pair with default entities before diagnosing a parser fault. |
 | `observation` | Read every entry in `issues`. Verify run and revision identity, the completeness flag, clocks, run end and both query bounds. For a short window, `shortfall_seconds` is the gap between the required deadline and the supplied observation end. Extend the search and obtain a complete export. |
 | `receipt` | `receipt_delta` equals raw count minus rendered count. A negative number flags missing receipts. A positive number flags excess receipts. Check marker scope and collection before investigating parsing. |
 | `mapping` | Compare `exact_rows`, `missing` and `unexpected` with the counts below. Review the named fields in the original export. |
@@ -339,6 +340,12 @@ For example, if the benign run starts at 12:00:00 and its anchor is
 or missing or inconsistent header settings leaves the pair
 inconclusive and prevents worksheet creation. Keep the original
 timestamps and settings intact.
+
+The manifest records pool sizes, resolver and parent names. It omits
+individual host addresses. A matching summary alone cannot verify the
+address pools. The reviewer still compares every exported event with
+the reconstructed plan. A summary mismatch also prevents the query
+planner from suggesting observation times.
 
 **Mapping counts include repeated rows.** Exact matches plus missing rows
 equal the plan count. Exact matches plus unexpected rows equal the parsed

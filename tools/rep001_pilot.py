@@ -203,7 +203,13 @@ def prepare_run(
     ):
         return report
 
-    plan = Orchestrator(load_catalog(TECHNIQUE_CATALOG), Settings()).build_plan(
+    orch = Orchestrator(load_catalog(TECHNIQUE_CATALOG), Settings())
+    # Compare JSON types too. Python treats 254 and 254.0 as equal.
+    if json.dumps(manifest.entities, sort_keys=True) != json.dumps(
+        orch.entities.summary(), sort_keys=True
+    ):
+        return dict(report, stage="plan", issues=["entity_summary"])
+    plan = orch.build_plan(
         RunRequest(
             technique_id="REP-001",
             seed=1337,
